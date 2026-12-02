@@ -10,6 +10,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The v0.3.0 baseline in [Baselines](docs/baselines.md): retrieval, citation and answer correctness
+  scores for the v0.3.0 release, with its answer run in `eval/baselines/v0.3.0/`, so that later
+  changes can be compared with it.
+- A `grades` command in `scripts/judge_answers.py`, which reports a run's answer correctness from
+  hand grades instead of a judge. It accepts a run other than the graded one when every graded answer
+  is the same.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

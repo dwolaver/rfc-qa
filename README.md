@@ -76,7 +76,7 @@ Sources:
   |
  [1] Walking skeleton: parse + chunk + keyword search + LLM + citations (complete)
   |
- [2] Small golden question set, including stale-citation traps
+ [2] Small golden question set, including stale-citation traps (complete)
   |
  [3] Embeddings / hybrid search, then status-aware retrieval
   |
@@ -98,6 +98,7 @@ Sources:
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
 | [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the open questions |
 | [Evaluation](docs/evaluation.md) | The golden question set, scoring retrieval and answers against it, judging answers against key facts, and adding a question |
+| [Baselines](docs/baselines.md) | The evaluation scores recorded for each release, starting with v0.3.0, for later changes to compare with |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setting up, the tests, the lint, type and secret checks, and how a change reaches `main` |
 | [Releasing](docs/releasing.md) | The release steps, including updating `ARCHITECTURE.md` |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release, and what's changed since the last one |
