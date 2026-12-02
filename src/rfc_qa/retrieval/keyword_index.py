@@ -155,6 +155,28 @@ def list_sections(path: str) -> set[tuple[int, str]]:
     return {(int(number), str(section)) for number, section in rows}
 
 
+def read_section_texts(path: str) -> dict[tuple[int, str], str]:
+    """Return each section's text, keyed by ``(rfc_number, section_number)``.
+
+    A section split into several chunks gets their texts joined by newlines, in the order they were
+    indexed. Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the index is missing or can't be
+    read.
+    """
+    connection = _connect_read_only(path)
+    try:
+        rows = connection.execute(
+            "SELECT rfc_number, section_number, text FROM chunks ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise _unreadable("read", path, exc) from exc
+    finally:
+        connection.close()
+    parts: dict[tuple[int, str], list[str]] = {}
+    for number, section, text in rows:
+        parts.setdefault((int(number), str(section)), []).append(str(text))
+    return {key: "\n".join(texts) for key, texts in parts.items()}
+
+
 def _to_match_expression(query_text: str) -> str:
     """Quote each token, so that user text can't be read as FTS query syntax."""
     tokens = re.findall(r"\w+", query_text)

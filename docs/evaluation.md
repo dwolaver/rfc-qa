@@ -3,7 +3,7 @@
 [Back to README](../README.md)
 
 The golden question set, [`eval/golden.toml`](../eval/golden.toml), is a fixed list of questions,
-each labeled with the RFC sections that answer it. Two scripts score against it:
+each labeled with the RFC sections that answer it. Three scripts score against it:
 
 - `scripts/score_retrieval.py` searches the index with each question and reports where the first
   correct section ranks. Each change to retrieval runs it before and after, so the change can show
@@ -11,6 +11,8 @@ each labeled with the RFC sections that answer it. Two scripts score against it:
   same result on every run against the same index.
 - `scripts/score_answers.py` asks each question through `query()` and scores the answer by the
   sections it cites, as described in [Scoring answers](#scoring-answers). It needs Ollama.
+- `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
+  a judge model, as described in [Judging answers](#judging-answers). It needs Ollama.
 
 ## Running the scores
 
@@ -96,6 +98,9 @@ names another file.
 The first line describes the run: the model and its digest, the Ollama address, the number of
 passages per query, the commit and whether the working tree had changes, the golden set and the
 index. Each later line is one question, with its retrieval rank, the full response and its scores.
+Paths are recorded without your home directory, so a run file can be committed: a file in the
+repository is relative to its root, such as `eval/golden.toml`, and one elsewhere in your home
+directory starts with `~`, such as `~/.local/share/rfc-qa/index.db`.
 
 ### Reading the output
 
@@ -138,11 +143,152 @@ citations out of the traps; correct abstentions out of the `out-of-corpus` quest
 abstentions out of the answerable ones, where declining is a miss; and rejected answers and errors
 out of every question. A table by kind follows.
 
-"Cited correctly" is not "answered correctly". A later step checks each answer's facts.
+"Cited correctly" is not "answered correctly". [Judging answers](#judging-answers) checks each
+answer's facts.
 
 The model runs at temperature 0, but its answers can still vary a little between runs. Compare runs
 question by question, with each run file's model, digest and commit beside it, rather than reading a
 small change in a total as an effect.
+
+## Judging answers
+
+Answer judging grades what an answer says. Each answerable golden question lists one to three key
+facts, statements that a correct answer makes. For each fact of each answer in a saved run, a judge
+model says whether the answer states the fact, leaves it out, or contradicts it.
+
+It reads a run file that answer scoring saved, rather than asking the questions again, so two judges
+can grade the very same answers, and an old run can be judged later. It needs the index, Ollama and
+the judge model, so it runs locally on demand and isn't part of CI:
+
+```
+python -m scripts.judge_answers judge RUN --judge-model MODEL
+```
+
+`RUN` is the run file. `--judge-model` names the judge model in Ollama. It's required, because no
+local judge has passed calibration yet: see [Calibrating the judge](#calibrating-the-judge).
+`--data-dir`, `--config-dir`, `--golden` and `-v` work as they do for answer scoring. The Ollama
+address and timeout come from the query configuration, so `OLLAMA_BASE_URL` works the same way. A
+judge of 12 to 27B takes two to four minutes for about 80 facts on an RTX 4090.
+
+Before the first fact it checks the golden set, checks every label and key-fact quote against the
+index, reads the run file, and asks Ollama for the judge model. If any of these fails, it judges
+nothing and exits with status 1. A reply from the judge that isn't a verdict becomes a `judge-error`
+for that fact, and judging goes on. If Ollama stops working partway, judging stops with status 1,
+keeping the questions it finished. Otherwise it exits with status 0, whatever the outcomes. A
+question ID that the golden set no longer has is reported and left out.
+
+### The judged file
+
+Each judged run is saved as JSON Lines, one line as each question finishes. By default it goes next
+to the run file, named for the run and the judge, such as
+`answers-20261128T144235Z.judged-qwen2.5-14b.jsonl`, so two judges on one run don't overwrite each
+other. `--output` names another file.
+
+The first line records the run file and its SHA-256, the run's model and digest, the judge model and
+its digest, the Ollama address, the commit and whether the working tree had changes, and the golden
+set and its SHA-256. The golden set's hash shows which key facts the verdicts were given for. Each
+later line is one question, with its outcome and, for each fact, the statement, the verdict and the
+judge's one-sentence reason. Its paths are recorded the same way as a run file's.
+
+### Reading the judgment
+
+```
+id                             kind              answer      outcome        stated
+api-error-details              direct            wrong-cite  partial        1/3
+tcp-data-in-syn                direct            correct     wrong          0/3
+tcp-blind-reset                direct            wrong-cite  incomplete     0/3
+http-header-format             direct            abstained   not attempted  -
+...
+
+correct        3/33 (0.09)
+partial        13/33 (0.39)
+...
+facts  stated 22/78 (0.28), missing 47/78 (0.60), contradicted 9/78 (0.12), judge-error 0/78 (0.00)
+```
+
+- **answer:** the question's outcome in answer scoring. Only `correct` and `wrong-cite` answers are
+  judged: they are the answers given to answerable questions. `out-of-corpus` questions are left
+  out, because answer scoring already grades them.
+- **Fact verdicts:**
+  - `stated`: the answer itself says the fact, in any wording. Mentioning the same topic isn't
+    enough, and neither is something the fact could be worked out from.
+  - `missing`: the answer doesn't say the fact, and says nothing against it.
+  - `contradicted`: the answer says something that can't be true if the fact is true, including a
+    different mechanism, value or rule for what the fact describes.
+  - `judge-error`: the judge's reply wasn't a verdict with a reason.
+- **outcome:**
+  - `wrong`: any fact is contradicted.
+  - `judge-error`: a fact has a judge error, and none is contradicted.
+  - `correct`: every fact is stated.
+  - `partial`: some facts are stated, and the rest are missing.
+  - `incomplete`: every fact is missing.
+  - `not attempted`: the question wasn't answered, so it wasn't judged.
+- **stated:** the question's facts stated, out of its facts.
+
+The totals give the share of answerable questions with each outcome, overall and by kind, leaving
+`judge-error` questions out of the shares, so that an unreliable judge shows as errors rather than
+as wrong answers. The fact totals count every verdict.
+
+`correct` here means every key fact is stated. It isn't answer scoring's `correct`, which means the
+answer cites an expected section. The two disagree often: an answer can cite the right section and
+say something wrong, or answer correctly from a section that isn't labeled.
+
+A judge only checks the key facts. An extra claim that contradicts none of them, such as a made-up
+reason, goes unnoticed.
+
+### Calibrating the judge
+
+A judge's verdicts count only when they agree with hand grades. Calibration measures that against
+the run committed in `eval/calibration/`, `answers-20261128T144235Z.jsonl`, and its graded sheet,
+`answers-20261128T144235Z.grades.toml`.
+
+To grade a run by hand, write its grading sheet, a TOML file with one `[[grade]]` entry per fact the
+judge would judge:
+
+```
+python -m scripts.judge_answers sheet RUN
+```
+
+Each entry shows the question, the answer and the fact, and leaves `verdict = ""` to be set to
+`stated`, `missing` or `contradicted`, defined as above. The sheet goes next to the run, as
+`<run>.grades.toml`, unless `--output` names another file, and an existing file is never replaced.
+
+Then judge the run and compare the judged file with the sheet:
+
+```
+python -m scripts.judge_answers judge eval/calibration/answers-20261128T144235Z.jsonl --judge-model MODEL
+python -m scripts.judge_answers compare eval/calibration/answers-20261128T144235Z.grades.toml JUDGED
+```
+
+`compare` reports the facts the judge agrees on, the share of facts graded `contradicted` that the
+judge also marked `contradicted` (contradiction recall), a table of the judge's verdicts against the
+hand grades, and each disagreement with the judge's reason. A `judge-error` counts as a
+disagreement. It refuses to compare, with status 1, when the sheet and the judged file are for
+different runs, when an entry is ungraded or misspelled, or when an entry's fact no longer matches
+the golden set. It exits with status 0 after a comparison, whether the judge passes or not.
+
+**The bar:** a judge passes with at least 85% agreement and at least 80% contradiction recall. The
+bar is fixed in the script. With no fact graded `contradicted`, recall can't be measured, and the
+judge fails.
+
+Calibrate again for a new judge, for a new digest of the same judge, and when a key fact of a graded
+question changes. `compare` names each entry whose fact has changed, which needs a new grade.
+
+### Calibration results
+
+The calibration sheet has 78 facts from 29 answered questions: 27 graded `stated`, 44 `missing` and
+7 `contradicted`. Judged on 2026-12-02 (UTC), with the judge prompt in `scripts/judge_answers.py`:
+
+| Judge | Digest | Agreement | Contradiction recall | Result |
+| --- | --- | --- | --- | --- |
+| `qwen2.5:14b` | `7cdf5a0187d5` | 58/78 (0.74) | 3/7 (0.43) | fails |
+| `gemma3:12b` | `b92b218582c5` | 51/78 (0.65) | 5/7 (0.71) | fails |
+| `gemma3:27b` | `6be2e2ba6843` | 53/78 (0.68) | 5/7 (0.71) | fails |
+
+No local judge has passed, so the script has no default judge, and correctness scores from these
+judges are unvalidated. Each judge marked facts `stated` that the answer doesn't say, reading them
+into a short answer from the question or the fact, and each missed at least two contradictions. Try
+a stronger judge, such as the cloud model chosen for step 6, the same way.
 
 ## The kinds of question
 
@@ -196,7 +342,29 @@ obsolete = [
    `rfcs/` folder of the data directory, so the reviewer can find it with `grep -F`. RFC text wraps at
    about 72 characters and often has two spaces after a full stop, so a quote that crosses a line
    won't be found.
-4. **Check which RFC is current.** An RFC's text never says that a later RFC replaced it. Only the
+4. **Write its key facts.** An answerable question lists one to three, each a statement that a
+   correct answer makes, with one of the question's expected sections and a quote from it:
+
+   ```toml
+   key_facts = [
+       { fact = "The receiver sends WINDOW_UPDATE frames to open the window as it consumes data", rfc = 9113, section = "5.2.1", quote = "WINDOW_UPDATE frame" },
+   ]
+   ```
+
+   - **Say it so that leaving it out and contradicting it are both clear.** "It uses TCP Fast Open"
+     works. "It's fast" doesn't.
+   - **State the fact, not the answer to the question's wording.** "Every three-digit code from 100
+     to 599 is valid", not "Yes".
+   - **For a list, write one fact that any item satisfies**, such as "…, and naming any of them
+     states this fact: …", rather than one fact per chosen item. Otherwise a correct answer that
+     names other items is graded as missing them.
+   - **For a `version-specific` question,** describe the earlier version.
+   - **Copy the quote from the section, as for labels.** The label check confirms it's in the
+     section's text in the index, ignoring line breaks and extra spaces.
+
+   `out-of-corpus` questions have none. Changing a fact of a question in the calibration sheet means
+   grading it again: see [Calibrating the judge](#calibrating-the-judge).
+5. **Check which RFC is current.** An RFC's text never says that a later RFC replaced it. Only the
    newer RFC records it, in its `Obsoletes:` header near the top:
 
    ```
@@ -215,12 +383,12 @@ obsolete = [
    2616's status codes moved to RFC 7231, but their `replaced_by` is still 7230. Section numbers can
    change between an RFC and its replacement, as RFC 8446's section 4.6.1 became RFC 9846's section
    4.7.1, so check each one.
-5. **Run the checks.** `pytest tests/scripts/test_score_retrieval.py` checks the file's structure,
+6. **Run the checks.** `pytest tests/scripts/test_score_retrieval.py` checks the file's structure,
    and that every RFC it names is in the corpus. `python scripts/score_retrieval.py` checks that
-   every section is in the index, then scores it.
+   every section is in the index and every key-fact quote is in its section, then scores it.
 
-The repository owner reviews each new question, its labels and quotes, in the pull request that
-adds it.
+The repository owner reviews each new question, its labels, key facts and quotes, in the pull
+request that adds it.
 
 ## When the corpus changes
 

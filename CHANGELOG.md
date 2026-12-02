@@ -25,16 +25,27 @@ All notable changes to this project are recorded here. The format follows
 - `scripts/score_answers.py`, which asks each golden question through `query()` and scores the answer
   by its citations: whether it cites a section that answers the question, whether a stale-citation
   trap cites the obsolete RFC, and whether a question the corpus doesn't answer is declined. Each miss
-  is put down to retrieval or to generation, and each run is saved as JSON Lines. It needs Ollama, and
-  runs locally on demand.
+  is put down to retrieval or to generation, and each run is saved as JSON Lines, with paths that don't
+  name the home directory. It needs Ollama, and runs locally on demand.
 - `QueryResponse.answer_rejected`, which is true when a not-found result came from an answer the
   service rejected, because it cited no passage the model was sent or was blank, rather than from the
   model declining.
+- Key facts for each answerable question in the golden set: one to three statements a correct
+  answer makes, each with a quote from one of the question's expected sections.
+- `scripts/judge_answers.py`, which grades the answers in a saved run against the key facts with a
+  local judge model, fact by fact, and reports each answer as correct, partial, incomplete or wrong.
+  It also writes a grading sheet for hand grades, and compares a judge with them against a fixed
+  bar. It needs Ollama, and runs locally on demand. No local judge has passed the bar yet, so the
+  judge model must be named.
+- A calibration run and its hand grades in `eval/calibration/`, with the results of three candidate
+  judges in [Evaluation](docs/evaluation.md).
 
 ### Changed
 
 - With `-v`, `rfc-query` logs a rejected answer as rejected. It used to say that the model found no
   answer.
+- The scoring scripts' label check also confirms that each key fact's quote is in its section's text
+  in the index, and scores nothing if one isn't.
 
 ## [0.2.0] - 2026-11-21
 

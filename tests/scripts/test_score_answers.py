@@ -490,6 +490,25 @@ def test_a_missing_label_stops_before_any_question(run, capsys):
     assert not os.path.exists(run.output)
 
 
+def test_a_key_fact_quote_missing_from_the_index_stops_before_any_question(run, capsys):
+    run.golden.write_text(
+        GOLDEN.replace(
+            'quote = "No representation." }]\n',
+            'quote = "No representation." }]\n'
+            'key_facts = [{ fact = "Nothing is there", rfc = 9110, section = "15.5.5", quote = "Gone." }]\n',
+        )
+    )
+    assert run.main("--output", run.output) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "question 'not-found': key fact 1's quote isn't in RFC 9110 section 15.5.5.",
+        "Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.",
+    ]
+    assert (run.sent, run.model_list_calls) == ({}, 0)
+    assert not os.path.exists(run.output)
+
+
 def test_an_unreachable_ollama_stops_before_any_question(run, capsys):
     run.model_list = requests.ConnectionError("refused")
     assert run.main("--output", run.output) == 1

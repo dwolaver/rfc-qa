@@ -29,7 +29,7 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.query import QueryErrorCode, QueryResponse, load_query_config, query
-from rfc_qa.retrieval.keyword_index import list_sections, search
+from rfc_qa.retrieval.keyword_index import search
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
@@ -40,8 +40,9 @@ from scripts.score_retrieval import (
     GoldenSetError,
     Question,
     Score,
+    check_labels,
     load_golden_set,
-    missing_labels,
+    recorded_path,
     score_question,
 )
 
@@ -376,9 +377,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         config_dir = paths.resolve_config_dir(args.config_dir)
         index_path = data_dir.file(paths.INDEX_FILE)
         questions = load_golden_set(args.golden)
-        missing = missing_labels(questions, list_sections(index_path))
-        if missing:
-            for message in missing:
+        problems = check_labels(questions, index_path)
+        if problems:
+            for message in problems:
                 report_error(message)
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
         config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
@@ -410,8 +411,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "retrieval_limit": config.retrieval_limit,
                 "commit": commit,
                 "working_tree_changed": changed,
-                "golden": os.path.abspath(args.golden),
-                "index": index_path,
+                "golden": recorded_path(args.golden),
+                "index": recorded_path(index_path),
             },
         )
         print(

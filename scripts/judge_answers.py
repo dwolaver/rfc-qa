@@ -1,0 +1,852 @@
+"""Judge the answers in a saved run against the golden set's key facts.
+
+Usage: python -m scripts.judge_answers judge RUN [--judge-model MODEL] [--output FILE] [--golden FILE]
+                                                 [--data-dir DIR] [--config-dir DIR] [-v]
+
+Run it from the repository root. RUN is a run file that scripts.score_answers saved. For each key fact
+of each answered question, a judge model says whether the answer states the fact, leaves it out, or
+contradicts it, and each question gets a correctness outcome. It needs a built index, Ollama and the
+judge model, and writes the verdicts to a judged file next to the run. docs/evaluation.md describes
+how to read the output.
+"""
+
+import argparse
+import dataclasses
+import datetime
+import hashlib
+import json
+import logging
+import os
+import sys
+import tomllib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import IO, Any
+
+import requests
+
+from rfc_qa import paths
+from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
+from rfc_qa.errors import RfcQaError
+from rfc_qa.generation.answer_generator import ModelSettings
+from rfc_qa.query import load_query_config
+from scripts.score_answers import CORRECT as CITED_CORRECT
+from scripts.score_answers import WRONG_CITE, ScoringError, commit_state, model_digest
+from scripts.score_retrieval import (
+    DEFAULT_GOLDEN,
+    KINDS,
+    OUT_OF_CORPUS,
+    GoldenSetError,
+    KeyFact,
+    Question,
+    check_labels,
+    load_golden_set,
+    recorded_path,
+)
+
+# Under the package's logger, so that -v shows these records as it does the commands'.
+logger = logging.getLogger("rfc_qa.judge_answers")
+
+# The judge used without --judge-model: one that passed calibration against the committed hand grades.
+# None until a judge passes, and then --judge-model is required.
+DEFAULT_JUDGE: str | None = None
+
+# Fact verdicts. JUDGE_ERROR is given when the judge's reply isn't a verdict.
+STATED = "stated"
+MISSING = "missing"
+CONTRADICTED = "contradicted"
+JUDGE_ERROR = "judge-error"
+VERDICTS = (STATED, MISSING, CONTRADICTED)
+
+# Correctness outcomes of an answerable question. JUDGE_ERROR is one too.
+CORRECT = "correct"
+PARTIAL = "partial"
+INCOMPLETE = "incomplete"
+WRONG = "wrong"
+NOT_ATTEMPTED = "not attempted"
+OUTCOMES = (CORRECT, PARTIAL, INCOMPLETE, WRONG, NOT_ATTEMPTED)
+
+# The answer scoring outcomes of a found answer to an answerable question, the only ones judged.
+JUDGED_ANSWER_OUTCOMES = (CITED_CORRECT, WRONG_CITE)
+
+JUDGE_SYSTEM_PROMPT = """You grade one answer to a question about IETF RFCs against one key fact.
+Give a verdict and a one-sentence reason:
+- stated: the answer itself says the fact, in any wording. Mentioning the same topic isn't enough, and
+  neither is something the fact could be worked out from.
+- missing: the answer doesn't say the fact, and says nothing against it.
+- contradicted: the answer says something that can't be true if the fact is true. That includes an
+  answer that gives a different mechanism, value or rule for what the fact describes.
+Grade only this fact. Ignore anything else the answer gets right or wrong.
+The RFC wording only explains what the fact means. It isn't part of the answer."""
+
+_VERDICT_SCHEMA = {
+    "type": "object",
+    "properties": {"verdict": {"type": "string", "enum": list(VERDICTS)}, "reason": {"type": "string"}},
+    "required": ["verdict", "reason"],
+}
+# A verdict and one sentence fit well within this. The prompt is short, so the context window can be too.
+JUDGE_MAX_TOKENS = 200
+JUDGE_NUM_CTX = 4096
+
+
+@dataclass(frozen=True)
+class FactVerdict:
+    fact: str
+    verdict: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class RunAnswer:
+    """One question's line in a run file, as judging needs it."""
+
+    id: str
+    answer: str | None
+    outcome: str
+
+
+@dataclass(frozen=True)
+class JudgedQuestion:
+    """One answerable question's correctness. ``verdicts`` is empty when it wasn't judged."""
+
+    question: Question
+    answer_outcome: str
+    outcome: str
+    verdicts: tuple[FactVerdict, ...]
+
+    @property
+    def stated(self) -> int:
+        return sum(verdict.verdict == STATED for verdict in self.verdicts)
+
+
+class JudgingError(Exception):
+    """A problem that stops judging before or during a run, ready to show."""
+
+
+# --- Verdicts and outcomes ---
+
+
+def is_judged(question: Question, answer_outcome: str) -> bool:
+    """Whether a question with this answer scoring outcome is sent to the judge."""
+    return question.kind != OUT_OF_CORPUS and answer_outcome in JUDGED_ANSWER_OUTCOMES
+
+
+def parse_verdict(content: object) -> tuple[str, str]:
+    """Return (verdict, reason) from the judge's reply, or ``JUDGE_ERROR`` with what was wrong."""
+    if not isinstance(content, str):
+        return JUDGE_ERROR, "The judge's reply has no content."
+    try:
+        output = json.loads(content)
+    except ValueError:
+        return JUDGE_ERROR, "The judge's reply isn't JSON."
+    verdict, reason = (
+        (output.get("verdict"), output.get("reason")) if isinstance(output, dict) else (None, None)
+    )
+    if verdict not in VERDICTS:
+        return JUDGE_ERROR, f"The judge's verdict {verdict!r} isn't one of {', '.join(VERDICTS)}."
+    if not isinstance(reason, str) or not reason.strip():
+        return JUDGE_ERROR, "The judge gave no reason."
+    return verdict, reason.strip()
+
+
+def question_outcome(verdicts: Sequence[str]) -> str:
+    """The outcome of a judged question from its facts' verdicts, of which there is at least one."""
+    if not verdicts:
+        raise ValueError("a judged question has at least one fact.")
+    if CONTRADICTED in verdicts:
+        return WRONG
+    if JUDGE_ERROR in verdicts:
+        return JUDGE_ERROR
+    stated = verdicts.count(STATED)
+    if stated == len(verdicts):
+        return CORRECT
+    return PARTIAL if stated else INCOMPLETE
+
+
+@dataclass(frozen=True)
+class OutcomeCounts:
+    """How many questions had each outcome. Shares leave out ``judge_errors``."""
+
+    kind: str | None
+    questions: int
+    judge_errors: int
+    counts: dict[str, int]
+
+    @property
+    def shared(self) -> int:
+        return self.questions - self.judge_errors
+
+
+@dataclass(frozen=True)
+class CorrectnessSummary:
+    overall: OutcomeCounts
+    by_kind: tuple[OutcomeCounts, ...]
+    facts: dict[str, int]
+
+    @property
+    def facts_judged(self) -> int:
+        return sum(self.facts.values())
+
+
+def _count(kind: str | None, judged: Sequence[JudgedQuestion]) -> OutcomeCounts:
+    return OutcomeCounts(
+        kind,
+        len(judged),
+        sum(j.outcome == JUDGE_ERROR for j in judged),
+        {outcome: sum(j.outcome == outcome for j in judged) for outcome in OUTCOMES},
+    )
+
+
+def summarize(judged: Sequence[JudgedQuestion]) -> CorrectnessSummary:
+    """Total the outcomes, overall and by kind, and the fact verdicts."""
+    verdicts = [verdict.verdict for j in judged for verdict in j.verdicts]
+    return CorrectnessSummary(
+        overall=_count(None, judged),
+        by_kind=tuple(
+            _count(kind, group) for kind in KINDS if (group := [j for j in judged if j.question.kind == kind])
+        ),
+        facts={verdict: verdicts.count(verdict) for verdict in (*VERDICTS, JUDGE_ERROR)},
+    )
+
+
+# --- The report ---
+
+
+def _ratio(count: int, total: int) -> str:
+    return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
+
+
+_KIND_WIDTH = max(len(kind) for kind in KINDS)
+_ANSWER_WIDTH = max(len("answer"), *(len(outcome) for outcome in (CITED_CORRECT, WRONG_CITE, "abstained")))
+_OUTCOME_WIDTH = max(len(outcome) for outcome in (*OUTCOMES, JUDGE_ERROR))
+_RATIO_WIDTH = len("00/00 (0.00)")
+
+
+def id_width(questions: Sequence[Question]) -> int:
+    return max([len("id"), *(len(question.id) for question in questions)])
+
+
+def format_header(width: int) -> str:
+    """The per-question table's heading, for IDs up to ``width`` characters."""
+    return (
+        f"{'id':<{width}}  {'kind':<{_KIND_WIDTH}}  {'answer':<{_ANSWER_WIDTH}}  "
+        f"{'outcome':<{_OUTCOME_WIDTH}}  stated"
+    )
+
+
+def format_row(judged: JudgedQuestion, width: int) -> str:
+    """One question's row: its answer scoring outcome, correctness outcome and facts stated."""
+    question = judged.question
+    stated = f"{judged.stated}/{len(judged.verdicts)}" if judged.verdicts else "-"
+    return (
+        f"{question.id:<{width}}  {question.kind:<{_KIND_WIDTH}}  {judged.answer_outcome:<{_ANSWER_WIDTH}}  "
+        f"{judged.outcome:<{_OUTCOME_WIDTH}}  {stated}"
+    )
+
+
+def format_totals(summary: CorrectnessSummary) -> str:
+    """The outcome totals, the totals by kind and the fact totals, printed after the table."""
+    overall = summary.overall
+    lines = [
+        f"{outcome:<{_OUTCOME_WIDTH}}  {_ratio(overall.counts[outcome], overall.shared)}"
+        for outcome in OUTCOMES
+    ]
+    lines.append(f"{JUDGE_ERROR:<{_OUTCOME_WIDTH}}  {overall.judge_errors}, left out of the shares above")
+    if summary.by_kind:
+        heading = "  ".join(f"{outcome:<{_RATIO_WIDTH}}" for outcome in OUTCOMES)
+        lines += ["", f"{'kind':<{_KIND_WIDTH}}  {heading}".rstrip()]
+        lines += [
+            f"{counts.kind:<{_KIND_WIDTH}}  "
+            + "  ".join(
+                f"{_ratio(counts.counts[outcome], counts.shared):<{_RATIO_WIDTH}}" for outcome in OUTCOMES
+            ).rstrip()
+            for counts in summary.by_kind
+        ]
+    total = summary.facts_judged
+    lines += [
+        "",
+        "facts  "
+        + ", ".join(f"{verdict} {_ratio(count, total)}" for verdict, count in summary.facts.items()),
+        "",
+        "Correct means every key fact is stated, unlike answer scoring's correct, which is about citations.",
+    ]
+    return "\n".join(lines)
+
+
+# --- The judge ---
+
+
+def build_messages(question: str, answer: str, fact: KeyFact) -> list[dict[str, str]]:
+    """The chat messages that ask the judge about one fact of one answer."""
+    return [
+        {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": f"Question: {question}\n\nAnswer: {answer}\n\nKey fact: {fact.fact}\n\n"
+            f'RFC wording (RFC {fact.rfc} section {fact.section}): "{fact.quote}"',
+        },
+    ]
+
+
+def _request_body(question: str, answer: str, fact: KeyFact, settings: ModelSettings) -> dict[str, Any]:
+    return {
+        "model": settings.model,
+        "messages": build_messages(question, answer, fact),
+        "format": _VERDICT_SCHEMA,
+        "stream": False,
+        "options": {"temperature": 0, "num_ctx": JUDGE_NUM_CTX, "num_predict": JUDGE_MAX_TOKENS},
+    }
+
+
+def _post_chat(url: str, body: dict[str, Any], timeout: float) -> requests.Response:
+    """Send one chat request to the judge. This is the judge's only network call, so tests replace it."""
+    return requests.post(url, json=body, timeout=timeout)
+
+
+def _ollama_error(response: requests.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text
+    error = body.get("error", "") if isinstance(body, dict) else ""
+    return error if isinstance(error, str) else str(error)
+
+
+def judge_fact(question: str, answer: str, fact: KeyFact, settings: ModelSettings) -> FactVerdict:
+    """Ask the judge whether ``answer`` states ``fact``.
+
+    A reply that isn't a verdict gives ``JUDGE_ERROR``. Raises :class:`JudgingError` when the judge
+    can't be reached or doesn't have the model, which every later fact would hit too.
+    """
+    url = settings.base_url.rstrip("/") + "/api/chat"
+    logger.debug("Asking judge %r about %r", settings.model, fact.fact)
+    try:
+        response = _post_chat(url, _request_body(question, answer, fact, settings), settings.timeout_seconds)
+    except requests.Timeout as exc:
+        raise JudgingError(f"The judge didn't respond within {settings.timeout_seconds} seconds.") from exc
+    except requests.RequestException as exc:
+        raise JudgingError(
+            f"Can't reach Ollama at {settings.base_url}. Start Ollama, for example with `ollama serve`."
+        ) from exc
+    if response.status_code == 404 and "not found" in _ollama_error(response):
+        raise JudgingError(
+            f"Model {settings.model!r} isn't installed in Ollama. Run `ollama pull {settings.model}`."
+        )
+    if response.status_code != 200:
+        raise JudgingError(f"Ollama returned HTTP {response.status_code}: {_ollama_error(response)}")
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    verdict, reason = parse_verdict(message.get("content") if isinstance(message, dict) else None)
+    return FactVerdict(fact.fact, verdict, reason)
+
+
+def judge_question(question: Question, run_answer: RunAnswer, settings: ModelSettings) -> JudgedQuestion:
+    """Judge one answerable question's answer, or mark it not attempted when it wasn't answered."""
+    if not is_judged(question, run_answer.outcome):
+        return JudgedQuestion(question, run_answer.outcome, NOT_ATTEMPTED, ())
+    answer = run_answer.answer or ""
+    verdicts = tuple(judge_fact(question.question, answer, fact, settings) for fact in question.key_facts)
+    outcome = question_outcome([verdict.verdict for verdict in verdicts])
+    return JudgedQuestion(question, run_answer.outcome, outcome, verdicts)
+
+
+# --- Files ---
+
+
+def read_run(path: str) -> tuple[dict[str, Any], list[RunAnswer]]:
+    """Read a run file: its first line's metadata, and each question's answer and outcome."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            records = [json.loads(line) for line in file if line.strip()]
+    except (OSError, ValueError) as exc:
+        raise JudgingError(f"Can't read the run file {path!r}: {exc}") from exc
+    if not records or not isinstance(records[0], dict) or records[0].get("type") != "run":
+        raise JudgingError(f"{path!r} isn't a run file: its first line isn't the run's metadata.")
+    answers = []
+    for number, record in enumerate(records[1:], start=2):
+        response = record.get("response") if isinstance(record, dict) else None
+        if (
+            not isinstance(record, dict)
+            or record.get("type") != "question"
+            or not isinstance(record.get("id"), str)
+            or not isinstance(record.get("outcome"), str)
+            or not isinstance(response, dict)
+        ):
+            raise JudgingError(f"{path!r} line {number} isn't a question's line.")
+        answer = response.get("answer")
+        answers.append(
+            RunAnswer(record["id"], answer if isinstance(answer, str) else None, record["outcome"])
+        )
+    return records[0], answers
+
+
+def default_judged_path(run_path: str, judge_model: str) -> str:
+    """``<run stem>.judged-<model>.jsonl`` next to the run, with ``:`` and ``/`` in the model as ``-``."""
+    stem = os.path.basename(run_path)
+    stem = stem.removesuffix(".jsonl")
+    model = judge_model.replace(":", "-").replace("/", "-")
+    return os.path.join(os.path.dirname(os.path.abspath(run_path)), f"{stem}.judged-{model}.jsonl")
+
+
+def file_sha256(path: str) -> str:
+    with open(path, "rb") as file:
+        return hashlib.sha256(file.read()).hexdigest()
+
+
+def question_record(judged: JudgedQuestion) -> dict[str, Any]:
+    """One question's line in the judged file."""
+    return {
+        "type": "question",
+        "id": judged.question.id,
+        "kind": judged.question.kind,
+        "answer_outcome": judged.answer_outcome,
+        "outcome": judged.outcome,
+        "facts": [dataclasses.asdict(verdict) for verdict in judged.verdicts],
+    }
+
+
+def _write_line(file: IO[str], record: dict[str, Any]) -> None:
+    file.write(json.dumps(record, ensure_ascii=False) + "\n")
+    file.flush()
+
+
+def select_questions(
+    answers: Sequence[RunAnswer], by_id: dict[str, Question]
+) -> tuple[list[tuple[RunAnswer, Question]], int]:
+    """The run's answerable questions to give an outcome, and how many out-of-corpus ones were left out.
+
+    A question ID the golden set doesn't have, and an answered question with no key facts, are
+    reported and left out.
+    """
+    selected = []
+    out_of_corpus = 0
+    for answer in answers:
+        question = by_id.get(answer.id)
+        if question is None:
+            report_error(f"Question {answer.id!r} isn't in the golden set, so it was left out.")
+        elif question.kind == OUT_OF_CORPUS:
+            out_of_corpus += 1
+        elif is_judged(question, answer.outcome) and not question.key_facts:
+            report_error(f"Question {answer.id!r} has no key facts, so it was left out.")
+        else:
+            selected.append((answer, question))
+    return selected, out_of_corpus
+
+
+# --- The grading sheet ---
+
+SHEET_HEADER = """\
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+"""
+
+
+def _toml_string(text: str) -> str:
+    """``text`` as a one-line TOML basic string. JSON's string escapes are all valid in TOML."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def _toml_multiline(text: str) -> str:
+    """``text`` as a multi-line TOML basic string, so that an answer reads as it was written."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = "".join(
+        f"\\u{ord(char):04X}" if (ord(char) < 0x20 and char not in "\n\t") or ord(char) == 0x7F else char
+        for char in escaped
+    )
+    return f'"""\n{escaped}"""'
+
+
+def format_sheet(run_path: str, run_sha256: str, selected: Sequence[tuple[RunAnswer, Question]]) -> str:
+    """The grading sheet for a run: one entry, with an empty verdict, per fact that ``judge`` would judge."""
+    lines = [
+        SHEET_HEADER,
+        f"run = {_toml_string(os.path.basename(run_path))}",
+        f'run_sha256 = "{run_sha256}"',
+    ]
+    for answer, question in selected:
+        if not is_judged(question, answer.outcome):
+            continue
+        for position, fact in enumerate(question.key_facts, start=1):
+            lines += [
+                "",
+                "[[grade]]",
+                f"id = {_toml_string(question.id)}",
+                f"fact = {position}",
+                f"question = {_toml_string(question.question)}",
+                f"answer = {_toml_multiline(answer.answer or '')}",
+                f"key_fact = {_toml_string(fact.fact)}",
+                'verdict = ""',
+            ]
+    return "\n".join(lines) + "\n"
+
+
+def default_sheet_path(run_path: str) -> str:
+    """``<run stem>.grades.toml`` next to the run."""
+    stem = os.path.basename(run_path).removesuffix(".jsonl")
+    return os.path.join(os.path.dirname(os.path.abspath(run_path)), f"{stem}.grades.toml")
+
+
+# --- Comparing a judge with hand grades ---
+
+# A judge passes at or above both. Fixed here, so that a result can't pass by changing the bar.
+AGREEMENT_BAR = Fraction(85, 100)
+RECALL_BAR = Fraction(80, 100)
+
+
+@dataclass(frozen=True)
+class Grade:
+    """One fact's hand grade and the judge's verdict on it."""
+
+    id: str
+    position: int
+    fact: str
+    hand: str
+    judge: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Comparison:
+    grades: tuple[Grade, ...]
+
+    @property
+    def agreed(self) -> int:
+        return sum(grade.hand == grade.judge for grade in self.grades)
+
+    @property
+    def contradictions(self) -> int:
+        return sum(grade.hand == CONTRADICTED for grade in self.grades)
+
+    @property
+    def caught(self) -> int:
+        return sum(grade.hand == CONTRADICTED and grade.judge == CONTRADICTED for grade in self.grades)
+
+    @property
+    def passes(self) -> bool:
+        if not self.grades or not self.contradictions:
+            return False
+        return (
+            Fraction(self.agreed, len(self.grades)) >= AGREEMENT_BAR
+            and Fraction(self.caught, self.contradictions) >= RECALL_BAR
+        )
+
+
+def read_sheet(path: str) -> dict[str, Any]:
+    try:
+        with open(path, "rb") as file:
+            sheet = tomllib.load(file)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise JudgingError(f"Can't read the grading sheet {path!r}: {exc}") from exc
+    if not isinstance(sheet.get("run_sha256"), str) or not isinstance(sheet.get("grade"), list):
+        raise JudgingError(f"{path!r} isn't a grading sheet: it needs run_sha256 and [[grade]] entries.")
+    return sheet
+
+
+def read_judged(path: str) -> tuple[dict[str, Any], dict[tuple[str, int], FactVerdict]]:
+    """Read a judged file: its first line, and each fact's verdict by question ID and fact position."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            records = [json.loads(line) for line in file if line.strip()]
+    except (OSError, ValueError) as exc:
+        raise JudgingError(f"Can't read the judged file {path!r}: {exc}") from exc
+    if not records or not isinstance(records[0], dict) or records[0].get("type") != "judged":
+        raise JudgingError(f"{path!r} isn't a judged file: its first line isn't the judging's metadata.")
+    verdicts = {}
+    for number, record in enumerate(records[1:], start=2):
+        facts = record.get("facts") if isinstance(record, dict) else None
+        if not isinstance(facts, list) or not isinstance(record.get("id"), str):
+            raise JudgingError(f"{path!r} line {number} isn't a question's line.")
+        for position, fact in enumerate(facts, start=1):
+            verdicts[record["id"], position] = FactVerdict(fact["fact"], fact["verdict"], fact["reason"])
+    return records[0], verdicts
+
+
+def _entry_name(number: int, entry: object) -> str:
+    if isinstance(entry, dict):
+        return f"grade {number} ({entry.get('id')!r} fact {entry.get('fact')})"
+    return f"grade {number}"
+
+
+def compare_grades(
+    sheet: dict[str, Any], judged: dict[tuple[str, int], FactVerdict], questions: Sequence[Question]
+) -> tuple[Comparison | None, list[str]]:
+    """Match the sheet's hand grades to the judge's verdicts, or return every problem that prevents it."""
+    facts = {
+        (q.id, position): fact.fact for q in questions for position, fact in enumerate(q.key_facts, start=1)
+    }
+    problems = []
+    grades = []
+    for number, entry in enumerate(sheet["grade"], start=1):
+        name = _entry_name(number, entry)
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("id"), str)
+            or not isinstance(entry.get("fact"), int)
+        ):
+            problems.append(f"{name} needs an id and a fact position.")
+            continue
+        key = (entry["id"], entry["fact"])
+        hand = entry.get("verdict")
+        if hand not in VERDICTS:
+            problems.append(f"{name} has the verdict {hand!r}: set it to stated, missing or contradicted.")
+        if facts.get(key) != entry.get("key_fact"):
+            problems.append(f"{name} names a key fact the golden set no longer has, so it needs a new grade.")
+            continue
+        verdict = judged.get(key)
+        if verdict is None:
+            problems.append(f"{name} has no verdict in the judged file.")
+        elif verdict.fact != entry.get("key_fact"):
+            problems.append(f"{name} was judged with different wording, so judge the run again.")
+        elif hand in VERDICTS:
+            grades.append(Grade(key[0], key[1], verdict.fact, hand, verdict.verdict, verdict.reason))
+    return (None, problems) if problems else (Comparison(tuple(grades)), [])
+
+
+def format_comparison(comparison: Comparison) -> str:
+    """Agreement, contradiction recall, the verdict table, each disagreement, and pass or fail."""
+    total = len(comparison.grades)
+    recall = (
+        _ratio(comparison.caught, comparison.contradictions)
+        if comparison.contradictions
+        else "not measurable: no fact is graded contradicted"
+    )
+    width = max(len(verdict) for verdict in (*VERDICTS, JUDGE_ERROR))
+    lines = [
+        f"agreement             {_ratio(comparison.agreed, total)}",
+        f"contradiction recall  {recall}",
+        "",
+        f"{'judge':<{width}}  hand: " + "  ".join(f"{verdict:>12}" for verdict in VERDICTS),
+    ]
+    for judge in (*VERDICTS, JUDGE_ERROR):
+        counts = [sum(g.judge == judge and g.hand == hand for g in comparison.grades) for hand in VERDICTS]
+        lines.append(f"{judge:<{width}}        " + "  ".join(f"{count:>12}" for count in counts))
+    disagreements = [g for g in comparison.grades if g.hand != g.judge]
+    lines += ["", f"Disagreements: {len(disagreements)}"]
+    for grade in disagreements:
+        lines += [
+            f"  {grade.id} fact {grade.position}: hand {grade.hand}, judge {grade.judge}",
+            f"    fact:   {grade.fact}",
+            f"    reason: {grade.reason}",
+        ]
+    result = "passes" if comparison.passes else "fails"
+    lines += [
+        "",
+        f"The judge {result}. It needs agreement of at least {float(AGREEMENT_BAR):.2f} and contradiction "
+        f"recall of at least {float(RECALL_BAR):.2f}.",
+    ]
+    return "\n".join(lines)
+
+
+# --- The commands ---
+
+
+def _add_golden_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--golden", default=DEFAULT_GOLDEN, help="The golden set. Defaults to eval/golden.toml."
+    )
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.judge_answers",
+        description="Judge the answers in a saved run against the golden set's key facts.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    judge = commands.add_parser("judge", help="Judge a run file's answers. Needs Ollama and the judge model.")
+    judge.add_argument("run", help="A run file that scripts.score_answers saved.")
+    default = (
+        f"Defaults to {DEFAULT_JUDGE}." if DEFAULT_JUDGE else "Required until a judge passes calibration."
+    )
+    judge.add_argument("--judge-model", default=DEFAULT_JUDGE, help=f"The judge model in Ollama. {default}")
+    judge.add_argument(
+        "--output", help="The judged file to write. Defaults to <run>.judged-<model>.jsonl next to the run."
+    )
+    _add_golden_argument(judge)
+    judge.add_argument(
+        "--data-dir",
+        help=f"Directory holding {paths.INDEX_FILE}. Defaults to ${paths.DATA_DIR_ENV}, then the user data "
+        "directory.",
+    )
+    judge.add_argument(
+        "--config-dir",
+        help=f"Directory holding {paths.QUERY_CONFIG_FILE}, for the Ollama address and timeout. Defaults to "
+        f"${paths.CONFIG_DIR_ENV}, then the packaged defaults.",
+    )
+    add_verbose_argument(judge)
+
+    sheet = commands.add_parser("sheet", help="Write a grading sheet for hand grades of a run's answers.")
+    sheet.add_argument("run", help="A run file that scripts.score_answers saved.")
+    sheet.add_argument(
+        "--output",
+        help="The sheet to write, which mustn't exist. Defaults to <run>.grades.toml next to the run.",
+    )
+    _add_golden_argument(sheet)
+    add_verbose_argument(sheet)
+
+    compare = commands.add_parser(
+        "compare", help="Compare a judged file with a graded sheet of the same run."
+    )
+    compare.add_argument("sheet", help="A grading sheet with every verdict filled in.")
+    compare.add_argument("judged", help="A judged file of the same run.")
+    _add_golden_argument(compare)
+    add_verbose_argument(compare)
+    return parser.parse_args(argv)
+
+
+def run_judge(args: argparse.Namespace) -> int:
+    """Judge a run: 0 once every question is judged, 1 when judging can't finish."""
+    started = datetime.datetime.now(datetime.UTC)
+    if not args.judge_model:
+        return report_error("No judge has passed calibration yet, so name one with --judge-model.")
+    try:
+        data_dir = paths.resolve_data_dir(args.data_dir)
+        config_dir = paths.resolve_config_dir(args.config_dir)
+        index_path = data_dir.file(paths.INDEX_FILE)
+        questions = load_golden_set(args.golden)
+        problems = check_labels(questions, index_path)
+        if problems:
+            for message in problems:
+                report_error(message)
+            return report_error("Nothing was judged. Fix the labels, or rebuild the index with rfc-ingest.")
+        run, answers = read_run(args.run)
+        config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
+        settings = dataclasses.replace(config.model, model=args.judge_model)
+        digest = model_digest(settings)
+    except (GoldenSetError, RfcQaError, ScoringError, JudgingError) as exc:
+        return report_error(exc)
+
+    output = args.output or default_judged_path(args.run, args.judge_model)
+    commit, changed = commit_state()
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
+        judged_file = open(output, "w", encoding="utf-8")  # noqa: SIM115 - closed in the finally below
+    except OSError as exc:
+        return report_error(f"Can't write the judged file {output!r}: {exc}")
+
+    selected, out_of_corpus = select_questions(answers, {question.id: question for question in questions})
+    judged: list[JudgedQuestion] = []
+    current = ""
+    width = id_width([question for _, question in selected])
+    try:
+        _write_line(
+            judged_file,
+            {
+                "type": "judged",
+                "started_at": started.isoformat(timespec="seconds"),
+                "run": recorded_path(args.run),
+                "run_sha256": file_sha256(args.run),
+                "run_model": run.get("model"),
+                "run_model_digest": run.get("model_digest"),
+                "judge_model": args.judge_model,
+                "judge_model_digest": digest,
+                "ollama_base_url": settings.base_url,
+                "commit": commit,
+                "working_tree_changed": changed,
+                "golden": recorded_path(args.golden),
+                "golden_sha256": file_sha256(args.golden),
+            },
+        )
+        print(
+            f"Answer correctness for {args.run}, answered by {run.get('model')}, "
+            f"judged by {args.judge_model} ({digest[:12]})"
+        )
+        print()
+        print(format_header(width), flush=True)
+        for answer, question in selected:
+            current = answer.id
+            result = judge_question(question, answer, settings)
+            judged.append(result)
+            _write_line(judged_file, question_record(result))
+            print(format_row(result, width), flush=True)
+    except JudgingError as exc:
+        report_error(f"Stopped at question {current!r}: {exc}")
+        return report_error(f"The judged file keeps the {len(judged)} questions judged before it: {output}")
+    except OSError as exc:
+        return report_error(f"Can't write the judged file {output!r}: {exc}")
+    finally:
+        judged_file.close()
+
+    print()
+    print(format_totals(summarize(judged)))
+    if out_of_corpus:
+        print()
+        print(f"Left out {out_of_corpus} {OUT_OF_CORPUS} questions, which answer scoring grades.")
+    print()
+    print(f"Judged run saved to {output}")
+    return 0
+
+
+def run_sheet(args: argparse.Namespace) -> int:
+    """Write a grading sheet for a run: 0 once written, 1 when it can't be."""
+    output = args.output or default_sheet_path(args.run)
+    if os.path.exists(output):
+        return report_error(f"{output!r} already exists. Move it away first, so that no grades are lost.")
+    try:
+        questions = load_golden_set(args.golden)
+        _, answers = read_run(args.run)
+        run_sha256 = file_sha256(args.run)
+    except (GoldenSetError, JudgingError) as exc:
+        return report_error(exc)
+    selected, _ = select_questions(answers, {question.id: question for question in questions})
+    text = format_sheet(args.run, run_sha256, selected)
+    entries = sum(len(q.key_facts) for answer, q in selected if is_judged(q, answer.outcome))
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
+        with open(output, "x", encoding="utf-8") as file:
+            file.write(text)
+    except OSError as exc:
+        return report_error(f"Can't write the grading sheet {output!r}: {exc}")
+    print(f"Grading sheet with {entries} facts to grade saved to {output}")
+    return 0
+
+
+def run_compare(args: argparse.Namespace) -> int:
+    """Compare a judged file with hand grades: 0 after a comparison, pass or fail, 1 when none can be made."""
+    try:
+        questions = load_golden_set(args.golden)
+        sheet = read_sheet(args.sheet)
+        header, verdicts = read_judged(args.judged)
+    except (GoldenSetError, JudgingError) as exc:
+        return report_error(exc)
+    if header.get("run_sha256") != sheet["run_sha256"]:
+        graded, judged = sheet.get("run"), header.get("run")
+        return report_error(
+            f"The sheet grades {graded!r} but the judged file judged {judged!r}, a different run. "
+            "Nothing was compared."
+        )
+    comparison, problems = compare_grades(sheet, verdicts, questions)
+    if comparison is None:
+        for message in problems:
+            report_error(message)
+        return report_error("Nothing was compared.")
+    digest = str(header.get("judge_model_digest") or "unknown")
+    print(
+        f"Judge {header.get('judge_model')} ({digest[:12]}) against the hand grades in {args.sheet}, "
+        f"for {len(comparison.grades)} facts"
+    )
+    print()
+    print(format_comparison(comparison))
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parse_args(argv)
+    configure_logging(args.verbose)
+    commands = {"judge": run_judge, "sheet": run_sheet, "compare": run_compare}
+    return commands[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
