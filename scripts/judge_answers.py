@@ -2,12 +2,16 @@
 
 Usage: python -m scripts.judge_answers judge RUN [--judge-model MODEL] [--output FILE] [--golden FILE]
                                                  [--data-dir DIR] [--config-dir DIR] [-v]
+       python -m scripts.judge_answers sheet RUN [--output FILE] [--golden FILE] [-v]
+       python -m scripts.judge_answers compare SHEET JUDGED [--golden FILE] [-v]
+       python -m scripts.judge_answers grades SHEET RUN [--golden FILE] [-v]
 
 Run it from the repository root. RUN is a run file that scripts.score_answers saved. For each key fact
 of each answered question, a judge model says whether the answer states the fact, leaves it out, or
 contradicts it, and each question gets a correctness outcome. It needs a built index, Ollama and the
 judge model, and writes the verdicts to a judged file next to the run. docs/evaluation.md describes
-how to read the output.
+how to read the output. `sheet` writes a grading sheet for hand grades, `compare` measures a judge
+against them, and `grades` reports a run's correctness from them, without a judge.
 """
 
 import argparse
@@ -613,6 +617,67 @@ def compare_grades(
     return (None, problems) if problems else (Comparison(tuple(grades)), [])
 
 
+def grade_run(
+    sheet: dict[str, Any], selected: Sequence[tuple[RunAnswer, Question]]
+) -> tuple[list[JudgedQuestion] | None, list[str]]:
+    """Give each selected question its outcome from the sheet's hand grades, or return every problem.
+
+    Every key fact of every judged question needs a valid grade with the fact's current wording, for
+    the same answer, word for word, as the run's. An entry for anything else is a problem too.
+    """
+    problems = []
+    entries: dict[tuple[str, int], dict[str, Any]] = {}
+    for number, entry in enumerate(sheet["grade"], start=1):
+        name = _entry_name(number, entry)
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("id"), str)
+            or not isinstance(entry.get("fact"), int)
+        ):
+            problems.append(f"{name} needs an id and a fact position.")
+        elif (entry["id"], entry["fact"]) in entries:
+            problems.append(f"{name} grades a fact that an earlier entry already grades.")
+        else:
+            entries[(entry["id"], entry["fact"])] = entry | {"name": name}
+
+    graded: list[JudgedQuestion] = []
+    used = set()
+    for answer, question in selected:
+        if not is_judged(question, answer.outcome):
+            graded.append(JudgedQuestion(question, answer.outcome, NOT_ATTEMPTED, ()))
+            continue
+        verdicts = []
+        changed = False
+        for position, fact in enumerate(question.key_facts, start=1):
+            key = (question.id, position)
+            entry = entries.get(key)
+            if entry is None:
+                problems.append(f"{question.id!r} fact {position} has no grade in the sheet.")
+                continue
+            used.add(key)
+            if entry.get("key_fact") != fact.fact:
+                problems.append(
+                    f"{entry['name']} names a key fact the golden set no longer has, so it needs a new grade."
+                )
+            elif entry.get("verdict") not in VERDICTS:
+                problems.append(
+                    f"{entry['name']} has the verdict {entry.get('verdict')!r}: "
+                    "set it to stated, missing or contradicted."
+                )
+            else:
+                verdicts.append(FactVerdict(fact.fact, entry["verdict"], ""))
+            changed = changed or entry.get("answer") != answer.answer
+        if changed:
+            problems.append(f"{question.id!r}: the run's answer isn't the answer that was graded.")
+        if len(verdicts) == len(question.key_facts):
+            outcome = question_outcome([verdict.verdict for verdict in verdicts])
+            graded.append(JudgedQuestion(question, answer.outcome, outcome, tuple(verdicts)))
+    for key, entry in entries.items():
+        if key not in used:
+            problems.append(f"{entry['name']} isn't a key fact of a question the run answered.")
+    return (None, problems) if problems else (graded, [])
+
+
 def format_comparison(comparison: Comparison) -> str:
     """Agreement, contradiction recall, the verdict table, each disagreement, and pass or fail."""
     total = len(comparison.grades)
@@ -702,6 +767,16 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     compare.add_argument("judged", help="A judged file of the same run.")
     _add_golden_argument(compare)
     add_verbose_argument(compare)
+
+    grades = commands.add_parser(
+        "grades", help="Report a run's correctness from hand grades, without a judge."
+    )
+    grades.add_argument("sheet", help="A grading sheet with every verdict filled in.")
+    grades.add_argument(
+        "run", help="The graded run, or another run whose answers to the graded questions are the same."
+    )
+    _add_golden_argument(grades)
+    add_verbose_argument(grades)
     return parser.parse_args(argv)
 
 
@@ -841,10 +916,47 @@ def run_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_grades(args: argparse.Namespace) -> int:
+    """Report a run's correctness from hand grades: 0 after a report, 1 when the grades don't fit the run."""
+    try:
+        questions = load_golden_set(args.golden)
+        sheet = read_sheet(args.sheet)
+        run, answers = read_run(args.run)
+        same_run = file_sha256(args.run) == sheet["run_sha256"]
+    except (GoldenSetError, JudgingError) as exc:
+        return report_error(exc)
+    selected, out_of_corpus = select_questions(answers, {question.id: question for question in questions})
+    graded, problems = grade_run(sheet, selected)
+    if graded is None:
+        for message in problems:
+            report_error(message)
+        return report_error("No correctness was reported.")
+
+    print(
+        f"Answer correctness for {args.run}, answered by {run.get('model')}, "
+        f"from the hand grades in {args.sheet}"
+    )
+    if same_run:
+        print("The run is the one the sheet was written for.")
+    else:
+        print("The run isn't the one the sheet was written for, but every graded answer is the same.")
+    print()
+    width = id_width([question for _, question in selected])
+    print(format_header(width))
+    for result in graded:
+        print(format_row(result, width))
+    print()
+    print(format_totals(summarize(graded)))
+    if out_of_corpus:
+        print()
+        print(f"Left out {out_of_corpus} {OUT_OF_CORPUS} questions, which answer scoring grades.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     configure_logging(args.verbose)
-    commands = {"judge": run_judge, "sheet": run_sheet, "compare": run_compare}
+    commands = {"judge": run_judge, "sheet": run_sheet, "compare": run_compare, "grades": run_grades}
     return commands[args.command](args)
 
 

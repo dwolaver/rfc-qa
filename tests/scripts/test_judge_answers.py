@@ -1007,3 +1007,185 @@ def test_no_graded_contradictions_is_not_measurable_and_fails():
     report = format_comparison(comparison)
     assert "contradiction recall  not measurable: no fact is graded contradicted" in report
     assert "The judge fails." in report
+
+
+# --- Correctness from hand grades ---
+
+
+def _grades(judging, sheet_path, run=None):
+    return main(["grades", str(sheet_path), run or judging.run_path, "--golden", str(judging.golden_path)])
+
+
+def _graded_sheet(judging, tmp_path):
+    sheet = _sheet(judging, tmp_path)
+    _grade(sheet, STATED, MISSING, CONTRADICTED)
+    return sheet
+
+
+def _other_run(tmp_path, answers=None):
+    """A run that isn't the graded one: a different start time, and any answers replaced."""
+    lines = [dict(line) for line in RUN_LINES]
+    lines[0] = lines[0] | {"started_at": "2026-12-02T15:17:36+00:00"}
+    for line in lines[1:]:
+        if line["id"] in (answers or {}):
+            line["response"] = line["response"] | {"answer": answers[line["id"]]}
+    path = tmp_path / "other.jsonl"
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return str(path)
+
+
+def test_grades_reports_the_graded_run(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 0
+    out, err = capsys.readouterr()
+    assert out == textwrap.dedent(f"""\
+        Answer correctness for {judging.run_path}, answered by llama3.2, from the hand grades in {sheet}
+        The run is the one the sheet was written for.
+
+        id          kind              answer      outcome        stated
+        not-found   direct            correct     partial        1/2
+        resumption  stale-trap        wrong-cite  wrong          0/1
+        abstained   direct            abstained   not attempted  -
+
+        correct        0/3 (0.00)
+        partial        1/3 (0.33)
+        incomplete     0/3 (0.00)
+        wrong          1/3 (0.33)
+        not attempted  1/3 (0.33)
+        judge-error    0, left out of the shares above
+
+        kind              correct       partial       incomplete    wrong         not attempted
+        direct            0/2 (0.00)    1/2 (0.50)    0/2 (0.00)    0/2 (0.00)    1/2 (0.50)
+        stale-trap        0/1 (0.00)    0/1 (0.00)    0/1 (0.00)    1/1 (1.00)    0/1 (0.00)
+
+        facts  stated 1/3 (0.33), missing 1/3 (0.33), contradicted 1/3 (0.33), judge-error 0/3 (0.00)
+
+        Correct means every key fact is stated, unlike answer scoring's correct, which is about citations.
+
+        Left out 1 out-of-corpus questions, which answer scoring grades.
+        """)
+    assert err == ""
+
+
+def test_grades_prints_the_same_table_and_totals_as_the_judge(judging, tmp_path, capsys):
+    """The judge's verdicts in the fixture are the hand grades below, so the reports must agree."""
+    assert judging.main() == 0
+    judged = capsys.readouterr().out.splitlines()
+    sheet = _graded_sheet(judging, tmp_path)
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 0
+    graded = capsys.readouterr().out.splitlines()
+    assert graded[3:] == judged[2:-2]
+
+
+def test_grades_needs_no_ollama(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    judging.model_list = requests.ConnectionError("refused")
+    assert _grades(judging, sheet) == 0
+    assert judging.model_list_calls == 0
+    assert judging.asked == []
+
+
+def test_grades_accepts_another_run_with_the_same_answers(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    other = _other_run(tmp_path)
+    capsys.readouterr()
+    assert _grades(judging, sheet, other) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[1] == (
+        "The run isn't the one the sheet was written for, but every graded answer is the same."
+    )
+    assert "resumption  stale-trap        wrong-cite  wrong          0/1" in out
+
+
+def test_grades_refuses_a_run_whose_answer_changed(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    other = _other_run(tmp_path, {"resumption": "With a session ticket."})
+    capsys.readouterr()
+    assert _grades(judging, sheet, other) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "'resumption': the run's answer isn't the answer that was graded.",
+        "No correctness was reported.",
+    ]
+
+
+def test_grades_refuses_an_answered_question_without_grades(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    text = sheet.read_text(encoding="utf-8")
+    sheet.write_text(text[: text.rindex("[[grade]]")], encoding="utf-8")
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "'resumption' fact 1 has no grade in the sheet.",
+        "No correctness was reported.",
+    ]
+
+
+def test_grades_refuses_a_fact_changed_since_grading(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    judging.golden_path.write_text(GOLDEN.replace('"It may be temporary"', '"It may be lasting"'))
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "grade 2 ('not-found' fact 2) names a key fact the golden set no longer has, so it needs a new "
+        "grade.",
+        "No correctness was reported.",
+    ]
+
+
+def test_grades_refuses_ungraded_entries(judging, tmp_path, capsys):
+    sheet = _sheet(judging, tmp_path)
+    _grade(sheet, STATED, "Missing")
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "grade 2 ('not-found' fact 2) has the verdict 'Missing': set it to stated, missing or contradicted.",
+        "grade 3 ('resumption' fact 1) has the verdict '': set it to stated, missing or contradicted.",
+        "No correctness was reported.",
+    ]
+
+
+def test_grades_refuses_an_entry_for_an_unanswered_question(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    extra = '\n[[grade]]\nid = "abstained"\nfact = 1\nkey_fact = "Anything"\nverdict = "missing"\n'
+    sheet.write_text(sheet.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "grade 4 ('abstained' fact 1) isn't a key fact of a question the run answered.",
+        "No correctness was reported.",
+    ]
+
+
+def test_grades_refuses_a_fact_graded_twice(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    text = sheet.read_text(encoding="utf-8")
+    sheet.write_text(text + text[text.rindex("[[grade]]") - 1 :], encoding="utf-8")
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "grade 4 ('resumption' fact 1) grades a fact that an earlier entry already grades.",
+        "No correctness was reported.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["missing.toml", "RUN"], "Can't read the grading sheet"),
+        (["SHEET", "missing.jsonl"], "Can't read the run file"),
+    ],
+)
+def test_grades_refuses_files_it_cant_read(judging, tmp_path, capsys, args, message):
+    sheet = _graded_sheet(judging, tmp_path)
+    args = [{"SHEET": str(sheet), "RUN": judging.run_path}.get(arg, str(tmp_path / arg)) for arg in args]
+    capsys.readouterr()
+    assert main(["grades", *args, "--golden", str(judging.golden_path)]) == 1
+    assert message in capsys.readouterr().err

@@ -14,6 +14,8 @@ each labeled with the RFC sections that answer it. Three scripts score against i
 - `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
   a judge model, as described in [Judging answers](#judging-answers). It needs Ollama.
 
+Each release's scores are recorded in [Baselines](baselines.md), for later changes to compare with.
+
 ## Running the scores
 
 Build the index first, as described in [Building the index](usage.md#building-the-index). Then, from
@@ -289,6 +291,27 @@ No local judge has passed, so the script has no default judge, and correctness s
 judges are unvalidated. Each judge marked facts `stated` that the answer doesn't say, reading them
 into a short answer from the question or the fact, and each missed at least two contradictions. Try
 a stronger judge, such as the cloud model chosen for step 6, the same way.
+
+### Correctness from hand grades
+
+A fully graded sheet can stand in for a judge. `grades` prints the same table and totals as `judge`,
+with the verdicts taken from the sheet. It needs no Ollama, index or configuration, and writes
+nothing:
+
+```
+python -m scripts.judge_answers grades eval/calibration/answers-20261128T144235Z.grades.toml RUN
+```
+
+`RUN` can be the run the sheet was written for, or any other run in which each graded question's
+answer is the same, word for word. Generation runs at temperature 0, so a later run of the same code
+and model usually gives the same answers. The report's second line says which of the two it is.
+
+`grades` refuses, with status 1 and no report, when:
+
+- a run's answer differs from the graded answer, naming each such question;
+- an answered question has a key fact with no grade, or an ungraded or misspelled verdict;
+- an entry's fact no longer matches the golden set;
+- an entry grades a fact twice, or a question the run didn't answer.
 
 ## The kinds of question
 

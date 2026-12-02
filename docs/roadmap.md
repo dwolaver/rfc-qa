@@ -2,15 +2,16 @@
 
 [Back to README](../README.md)
 
-Basic CI and the walking skeleton are complete, so a question gets a cited answer from keyword
-search and a local model. The steps below improve and measure it, then deploy it.
+Basic CI, the walking skeleton and the golden set are complete, so a question gets a cited answer
+from keyword search and a local model, and [the v0.3.0 baseline](baselines.md#v030) records how well
+it does. The steps below improve and measure it, then deploy it.
 
 ```
  [0] Basic CI (complete)
   |
  [1] Walking skeleton: parse + chunk + keyword search + LLM + citations (complete)
   |
- [2] Small golden question set, including stale-citation traps
+ [2] Small golden question set, including stale-citation traps (complete)
   |
  [3] Embeddings / hybrid search, then status-aware retrieval
   |
