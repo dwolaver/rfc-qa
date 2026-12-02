@@ -2,8 +2,10 @@
 #  Golden question set: questions with the RFC sections that answer them
 # ==================================================================================================
 #
-#  Read by scripts/score_retrieval.py, which scores keyword search against it. docs/evaluation.md
-#  explains how to add a question and how to read the scores.
+#  Read by scripts/score_retrieval.py, which scores keyword search against it, by
+#  scripts/score_answers.py, which scores the answers to its questions, and by scripts/judge_answers.py,
+#  which grades those answers against the key facts. docs/evaluation.md explains how to add a question
+#  and how to read the scores.
 #
 #  Each question is a [[question]] table with these fields:
 #
@@ -12,12 +14,18 @@
 #      question   the question, worded the way a user would ask it
 #      expected   the sections that answer it: any one of them counts as a correct result
 #      obsolete   stale-trap only: sections of obsolete RFCs that also match the question
+#      key_facts  every kind but out-of-corpus: one to three statements that a correct answer makes
 #
 #  A section is { rfc = <number>, section = "<number>" }, with the section number as a string,
 #  exactly as the index records it. A result matches only its exact section: 15.5.5 isn't 15.5.
 #  Each expected section also has a quote, copied from one line of that section, as evidence for
 #  review. replaced_by names the newest RFC in the corpus whose Obsoletes: header names the
 #  section's RFC, by the month and year on its first page. A tie goes to the lowest number.
+#
+#  A key fact is { fact = "<statement>", rfc = <number>, section = "<number>", quote = "<text>" }.
+#  Its section is one of the question's expected sections, and its quote is copied from that section
+#  as evidence for the statement. Word a fact so that an answer that leaves it out and an answer that
+#  contradicts it are both easy to tell. A version-specific question's facts describe the old version.
 #
 #  The kinds:
 #
@@ -41,6 +49,11 @@ expected = [
     { rfc = 9457, section = "1", quote = "[JSON] and XML [XML] document formats to describe the specifics of a" },
     { rfc = 9457, section = "3", quote = "The canonical model for problem details is a JSON [JSON] object." },
 ]
+key_facts = [
+    { fact = "The error is described in a standard \"problem details\" document, in JSON or the equivalent XML form", rfc = 9457, section = "1", quote = "this specification defines simple JSON [JSON] and XML [XML] document formats to describe the specifics of a problem encountered" },
+    { fact = "The response uses a problem details media type: application/problem+json, or application/problem+xml for XML", rfc = 9457, section = "1", quote = "when serialized as a JSON document, it uses the \"application/problem+json\" media type. Appendix B defines an equivalent XML format, which uses the \"application/problem+xml\" media type." },
+    { fact = "The problem type is identified by a URI", rfc = 9457, section = "1", quote = "This specification identifies the specific \"problem type\" (e.g., \"out" },
+]
 
 [[question]]
 id       = "tcp-data-in-syn"
@@ -52,6 +65,11 @@ expected = [
     { rfc = 7413, section = "3", quote = "The client sends a SYN with data and the cookie in the Fast Open" },
     { rfc = 7413, section = "4.2.2", quote = "To open a TFO connection, the client MUST have obtained a cookie" },
 ]
+key_facts = [
+    { fact = "It uses TCP Fast Open (TFO)", rfc = 7413, section = "1", quote = "TCP Fast Open (TFO) is an experimental update to TCP that enables" },
+    { fact = "The client sends its data in the SYN with a Fast Open cookie it got from the server in an earlier connection", rfc = 7413, section = "3", quote = "The client requests a cookie in one regular TCP connection, then uses it for future TCP connections to exchange data during the 3WHS" },
+    { fact = "Applications must explicitly request to use TFO", rfc = 7413, section = "2", quote = "Therefore, TCP implementations MUST NOT use TFO by default, but only" },
+]
 
 [[question]]
 id       = "tls-application-protocol"
@@ -60,6 +78,11 @@ question = "How does a TLS client tell the server which application protocol it 
 expected = [
     { rfc = 7301, section = "1", quote = "layer to negotiate protocol selection within the TLS handshake." },
     { rfc = 7301, section = "3.1", quote = "\"ProtocolNameList\" contains the list of protocols advertised by the" },
+]
+key_facts = [
+    { fact = "It uses the ALPN (Application-Layer Protocol Negotiation) TLS extension", rfc = 7301, section = "1", quote = "This document specifies a TLS extension that permits the application" },
+    { fact = "The client lists the protocols it supports in its ClientHello", rfc = 7301, section = "1", quote = "With ALPN, the client sends the list of supported application" },
+    { fact = "The server picks one protocol and returns it in its ServerHello", rfc = 7301, section = "1", quote = "a protocol and sends the selected protocol as part of the TLS" },
 ]
 
 [[question]]
@@ -70,6 +93,11 @@ expected = [
     { rfc = 5961, section = "3.2", quote = "If the RST bit is set and the sequence number exactly matches the" },
     { rfc = 9293, section = "3.10.7.4", quote = "a \"challenge ACK\" to the remote peer:" },
 ]
+key_facts = [
+    { fact = "An RST resets the connection only if its sequence number exactly matches the next expected sequence number (RCV.NXT)", rfc = 5961, section = "3.2", quote = "next expected sequence number (RCV.NXT), then TCP MUST reset the" },
+    { fact = "An RST that is in the window but not an exact match gets a challenge ACK instead of a reset", rfc = 5961, section = "3.2", quote = "send an acknowledgment (challenge ACK):" },
+    { fact = "An RST outside the receive window is silently dropped", rfc = 5961, section = "3.2", quote = "current receive window, silently drop the segment." },
+]
 
 [[question]]
 id       = "websocket-close"
@@ -78,6 +106,11 @@ question = "What are the reasons that a websocket is closed?"
 expected = [
     { rfc = 6455, section = "7.1.5", quote = "contain a status code indicating a reason for closure.  A closing of" },
     { rfc = 6455, section = "7.4.1", quote = "Endpoints MAY use the following pre-defined status codes when sending" },
+]
+key_facts = [
+    { fact = "Either endpoint can start closing the connection", rfc = 6455, section = "7.1.5", quote = "the WebSocket connection may be initiated by either endpoint," },
+    { fact = "A Close frame can carry a status code that gives the reason for closing", rfc = 6455, section = "7.1.5", quote = "contain a status code indicating a reason for closure." },
+    { fact = "The RFC pre-defines status codes for specific reasons, and naming any of them states this fact: normal closure, going away, protocol error, unacceptable data type, data inconsistent with its message type, policy violation, message too big, missing extension, or an unexpected server condition", rfc = 6455, section = "7.4.1", quote = "Endpoints MAY use the following pre-defined status codes when sending a Close frame." },
 ]
 
 [[question]]
@@ -88,6 +121,11 @@ expected = [
     { rfc = 6455, section = "5.1", quote = "In the WebSocket Protocol, data is transmitted using a sequence of" },
     { rfc = 6455, section = "5.2", quote = "of the framing is given in the following figure.  In a case of" },
 ]
+key_facts = [
+    { fact = "Data is sent as a sequence of frames", rfc = 6455, section = "5.1", quote = "In the WebSocket Protocol, data is transmitted using a sequence of" },
+    { fact = "Each frame has an opcode and a payload length, followed by the payload data", rfc = 6455, section = "5.1", quote = "The base framing protocol defines a frame type with an opcode, a" },
+    { fact = "A client masks every frame it sends to the server, and a server never masks the frames it sends to the client", rfc = 6455, section = "5.1", quote = "a client MUST mask all frames that it sends to the server (see Section 5.3 for further details). (Note that masking is done whether or not the WebSocket Protocol is running over TLS.) The server MUST close the connection upon receiving a frame that is not masked. In this case, a server MAY send a Close frame with a status code of 1002 (protocol error) as defined in Section 7.4.1. A server MUST NOT mask any frames that it sends to the client." },
+]
 
 [[question]]
 id       = "http-header-format"
@@ -96,6 +134,10 @@ question = "Can I use JSON for an HTTP request header?"
 expected = [
     { rfc = 9651, section = "A.1", quote = "Earlier proposals for Structured Fields were based upon JSON" },
 ]
+key_facts = [
+    { fact = "HTTP Structured Fields were designed not to use JSON, and need their own parser and serializer", rfc = 9651, section = "A.1", quote = "Earlier proposals for Structured Fields were based upon JSON" },
+    { fact = "JSON causes interoperability problems in HTTP fields, and naming any of them states this fact: large numbers, objects with duplicate members, Unicode strings (e.g., in comparison), or nesting to arbitrary depths", rfc = 9651, section = "A.1", quote = "For example, JSON has specification issues around large numbers and" },
+]
 
 [[question]]
 id       = "http2-changes"
@@ -103,6 +145,9 @@ kind     = "direct"
 question = "What changed in HTTP/2 since its first version?"
 expected = [
     { rfc = 9113, section = "B", quote = "This revision includes the following substantive changes:" },
+]
+key_facts = [
+    { fact = "The revision made substantive changes, and naming any of them states this fact: use of TLS 1.3 is defined, the RFC 7540 priority scheme is deprecated, the HTTP/1.1 Upgrade mechanism is deprecated, field name and value validation is narrowed, experimental setting and frame type codepoints are open for general use, connection-specific header fields are identified more precisely, Host and :authority may no longer disagree, or the rules for Dynamic Table Size Updates are clarified", rfc = 9113, section = "B", quote = "This revision includes the following substantive changes:" },
 ]
 
 # --------------------------------------------------------------------------------------------------
@@ -118,6 +163,11 @@ expected = [
     { rfc = 6265, section = "4.1.2.4", quote = "The scope of each cookie is limited to a set of paths, controlled by" },
     { rfc = 6265, section = "5.4", quote = "The user agent includes stored cookies in the Cookie HTTP request" },
 ]
+key_facts = [
+    { fact = "With a Domain attribute, the cookie is sent to that domain and its subdomains", rfc = 6265, section = "4.1.2.3", quote = "\"example.com\", the user agent will include the cookie in the Cookie" },
+    { fact = "Without a Domain attribute, the cookie is sent only to the origin server", rfc = 6265, section = "4.1.2.3", quote = "agent will return the cookie only to the origin server." },
+    { fact = "The cookie is sent only when the request path matches the Path attribute or is below it", rfc = 6265, section = "4.1.2.4", quote = "path portion of the request-uri matches (or is a subdirectory of) the" },
+]
 
 [[question]]
 id       = "websocket-open-close"
@@ -130,6 +180,11 @@ expected = [
     { rfc = 6455, section = "7.1.1", quote = "cleanly closes the TCP connection, as well as the TLS session, if" },
     { rfc = 6455, section = "7.1.2", quote = "/reason/, an endpoint MUST send a Close control frame, as described" },
 ]
+key_facts = [
+    { fact = "The client opens the connection with an HTTP Upgrade request, the opening handshake", rfc = 6455, section = "1.3", quote = "handshake is an HTTP Upgrade request:" },
+    { fact = "To close cleanly, one peer sends a Close frame and the other answers with a Close frame", rfc = 6455, section = "1.4", quote = "Close frame in response, if it hasn't already sent one." },
+    { fact = "The underlying TCP connection is then closed, normally by the server first", rfc = 6455, section = "7.1.1", quote = "first by the server, so that it holds the TIME_WAIT state and not the" },
+]
 
 [[question]]
 id       = "websocket-message-fragmenting"
@@ -139,6 +194,11 @@ expected = [
     { rfc = 6455, section = "5.4", quote = "to split the message into smaller fragments to better share the" },
     { rfc = 6455, section = "6.2", quote = "a fragmented message, the \"Application data\" of the subsequent data" },
 ]
+key_facts = [
+    { fact = "A message can be split into several frames, or fragments, so it needn't be buffered whole", rfc = 6455, section = "5.4", quote = "The primary purpose of fragmentation is to allow sending a message" },
+    { fact = "The last fragment is marked by the FIN bit", rfc = 6455, section = "6.2", quote = "received as indicated by the FIN bit (frame-fin), it is said that _A" },
+    { fact = "The receiver rebuilds the message by joining the fragments' application data in order", rfc = 6455, section = "6.2", quote = "a fragmented message, the \"Application data\" of the subsequent data" },
+]
 
 [[question]]
 id       = "tcp-selective-ack"
@@ -147,6 +207,11 @@ question = "In the TCP selective acknowledgement specification, RFC 2018, what a
 expected = [
     { rfc = 2018, section = "4", quote = "for this connection, the data receiver MAY elect to generate SACK" },
     { rfc = 2018, section = "8", quote = "The data receiver MAY elect not to keep data which it has reported in" },
+]
+key_facts = [
+    { fact = "The receiver may send SACK options only if it received a SACK-Permitted option on the SYN", rfc = 2018, section = "4", quote = "If the data receiver has received a SACK-Permitted option on the SYN" },
+    { fact = "The first SACK block must report the block holding the segment that triggered the ACK", rfc = 2018, section = "4", quote = "block of data containing the segment which triggered this ACK," },
+    { fact = "The receiver may later discard data it has already reported in a SACK", rfc = 2018, section = "8", quote = "Note that the data receiver is permitted to discard data in its queue" },
 ]
 
 [[question]]
@@ -158,6 +223,11 @@ expected = [
     { rfc = 6265, section = "5.2", quote = "When a user agent receives a Set-Cookie header field in an HTTP" },
     { rfc = 6265, section = "5.3", quote = "The user agent stores the following fields about each cookie: name," },
 ]
+key_facts = [
+    { fact = "The server sends the cookie in a Set-Cookie header of its HTTP response", rfc = 6265, section = "4.1", quote = "The Set-Cookie HTTP response header is used to send cookies from the" },
+    { fact = "The user agent may ignore the Set-Cookie header, and otherwise parses it", rfc = 6265, section = "5.2", quote = "entirety, the user agent MUST parse the field-value of the Set-Cookie" },
+    { fact = "The user agent stores the cookie with its name, value, expiry time, domain and path", rfc = 6265, section = "5.3", quote = "The user agent stores the following fields about each cookie: name," },
+]
 
 [[question]]
 id       = "patch-headers"
@@ -168,6 +238,11 @@ expected = [
     { rfc = 5789, section = "2", quote = "document\" identified by a media type." },
     { rfc = 5789, section = "2.2", quote = "Accept-Patch response header as described in Section 3.1 to notify" },
 ]
+key_facts = [
+    { fact = "The server lists the patch formats it accepts in an Accept-Patch response header", rfc = 5789, section = "3.1", quote = "This specification introduces a new response header Accept-Patch used" },
+    { fact = "Accept-Patch should appear in the response to an OPTIONS request", rfc = 5789, section = "3.1", quote = "Accept-Patch SHOULD appear in the OPTIONS response for any resource" },
+    { fact = "The client identifies its patch document's format by a media type", rfc = 5789, section = "2", quote = "document\" identified by a media type." },
+]
 
 [[question]]
 id       = "alpn-design-security"
@@ -176,6 +251,11 @@ question = "Why does ALPN send the protocol choice in the clear, and what risk d
 expected = [
     { rfc = 7301, section = "4", quote = "The ALPN extension is intended to follow the typical design of TLS" },
     { rfc = 7301, section = "5", quote = "The ALPN extension does not impact the security of TLS session" },
+]
+key_facts = [
+    { fact = "It is in the clear so that network elements can give the connection differentiated service when the port doesn't identify the protocol", rfc = 7301, section = "4", quote = "provide differentiated service for the connection when the TCP or UDP" },
+    { fact = "In TLS 1.2 and below, the client sends the protocol identifiers in the clear", rfc = 7301, section = "5", quote = "consider that in TLS versions 1.2 and below the client sends these" },
+    { fact = "Visible identifiers can leak personally identifiable or sensitive information, or allow profiling", rfc = 7301, section = "5", quote = "identifiable information, or when such leakage may lead to profiling" },
 ]
 
 [[question]]
@@ -188,6 +268,10 @@ expected = [
     { rfc = 7413, section = "5", quote = "regular SYN packet.  We describe these new vulnerabilities of TFO and" },
     { rfc = 7413, section = "5.1.1", quote = "An attacker behind a NAT can easily obtain valid cookies to launch" },
     { rfc = 7413, section = "2.2", quote = "serious new vulnerabilities.  Applications serving ports that have" },
+]
+key_facts = [
+    { fact = "Floods of SYNs with data, using valid cookies, can exhaust the server's CPU and memory", rfc = 7413, section = "5.1", quote = "ports under attack, it may exhaust server CPU and memory resources." },
+    { fact = "Spoofed SYNs with data can make servers send larger responses to a victim, an amplified reflection attack", rfc = 7413, section = "5.2", quote = "cause through an amplified reflection attack from that server." },
 ]
 
 # --------------------------------------------------------------------------------------------------
@@ -210,6 +294,11 @@ obsolete = [
     { rfc = 5077, section = "3", replaced_by = 9846 },
     { rfc = 5077, section = "3.1", replaced_by = 9846 },
 ]
+key_facts = [
+    { fact = "After a handshake, the server sends a NewSessionTicket message, which ties a ticket to a PSK", rfc = 9846, section = "4.7.1", quote = "NewSessionTicket message creates a unique association between the" },
+    { fact = "The client resumes by sending the ticket in the pre_shared_key extension of its ClientHello", rfc = 9846, section = "4.7.1", quote = "ticket value in the \"pre_shared_key\" extension in its ClientHello" },
+    { fact = "TLS 1.2's session IDs and session tickets are obsolete in TLS 1.3", rfc = 9846, section = "2.2", quote = "Both mechanisms are obsoleted in TLS 1.3." },
+]
 
 [[question]]
 id       = "http2-flow-control"
@@ -227,6 +316,11 @@ obsolete = [
     { rfc = 7540, section = "6.9", replaced_by = 9113 },
     { rfc = 7540, section = "6.9.1", replaced_by = 9113 },
 ]
+key_facts = [
+    { fact = "The receiver advertises how many octets it will accept, per stream and for the whole connection", rfc = 9113, section = "5.2.1", quote = "advertise how many octets they are prepared to receive on a" },
+    { fact = "The sender must not send DATA larger than the space left in either window", rfc = 9113, section = "6.9.1", quote = "send a flow-controlled frame with a length that exceeds the space" },
+    { fact = "The receiver sends WINDOW_UPDATE frames to open the window as it consumes data", rfc = 9113, section = "6.9.1", quote = "The receiver of a frame sends a WINDOW_UPDATE frame as it consumes" },
+]
 
 [[question]]
 id       = "tcp-three-way-handshake"
@@ -237,6 +331,11 @@ expected = [
 ]
 obsolete = [
     { rfc = 793, section = "3.4", replaced_by = 9293 },
+]
+key_facts = [
+    { fact = "The initiating peer sends a SYN with its initial sequence number", rfc = 9293, section = "3.5", quote = "In line 2 of Figure 6, TCP Peer A begins by sending a SYN segment" },
+    { fact = "The other peer answers with its own SYN, which also acknowledges the first SYN", rfc = 9293, section = "3.5", quote = "TCP Peer B sends a SYN and acknowledges the" },
+    { fact = "The initiator then acknowledges the second SYN, and the connection is established", rfc = 9293, section = "3.5", quote = "At line 4, TCP Peer A responds with an empty segment containing an" },
 ]
 
 [[question]]
@@ -251,6 +350,11 @@ expected = [
 obsolete = [
     { rfc = 7231, section = "6.5", replaced_by = 9110 },
     { rfc = 7231, section = "6.6", replaced_by = 9110 },
+]
+key_facts = [
+    { fact = "An error response can carry a problem details JSON object, with media type application/problem+json", rfc = 9457, section = "3", quote = "the \"application/problem+json\" media type." },
+    { fact = "The object has members such as type, title, detail and instance", rfc = 9457, section = "3", quote = "occurrence with \"instance\", gives occurrence-specific details in" },
+    { fact = "For a 4xx or 5xx error, the server should send a representation explaining the error and whether it is temporary or permanent", rfc = 9110, section = "15.5", quote = "server SHOULD send a representation containing an explanation of the" },
 ]
 
 [[question]]
@@ -267,6 +371,11 @@ obsolete = [
     { rfc = 2818, section = "2.1", replaced_by = 9110 },
     { rfc = 7230, section = "2.7.2", replaced_by = 9110 },
 ]
+key_facts = [
+    { fact = "Send HTTP over TLS, that is, use HTTPS", rfc = 9112, section = "9.7", quote = "Conceptually, HTTP/TLS is simply sending HTTP messages over a" },
+    { fact = "The client completes a TLS handshake first, then sends all HTTP data as TLS application data", rfc = 9112, section = "9.7", quote = "HTTP data MUST be sent as TLS \"application data\" but is otherwise" },
+    { fact = "https URIs use TCP port 443 by default", rfc = 9110, section = "4.2.2", quote = "subcomponent is empty or not given, TCP port 443 (the reserved port" },
+]
 
 [[question]]
 id       = "tls-certificate-formats"
@@ -282,6 +391,11 @@ obsolete = [
     { rfc = 8446, section = "4.4.2.3", replaced_by = 9846 },
     { rfc = 5246, section = "7.4.6", replaced_by = 9846 },
 ]
+key_facts = [
+    { fact = "Certificates are X.509v3 unless another type is negotiated", rfc = 9846, section = "4.5.1.2", quote = "The certificate type MUST be X.509v3 [RFC5280], unless explicitly" },
+    { fact = "A raw public key can be sent instead of an X.509 certificate", rfc = 9846, section = "4.5.1", quote = "RawPublicKey(2)," },
+    { fact = "With the client_certificate_url extension, the client can send certificate URLs instead, as individual certificates or a PkiPath", rfc = 6066, section = "5", quote = "individual_certs(0), pkipath(1), (255)" },
+]
 
 [[question]]
 id       = "http1-status-codes"
@@ -293,6 +407,10 @@ expected = [
 obsolete = [
     { rfc = 7231, section = "6", replaced_by = 9110 },
     { rfc = 2616, section = "6.1.1", replaced_by = 7230 },
+]
+key_facts = [
+    { fact = "Every three-digit code from 100 to 599 is valid", rfc = 9110, section = "15", quote = "range of 100 to 599, inclusive." },
+    { fact = "A client that doesn't recognize 207 treats it as 200, the x00 code of its class", rfc = 9110, section = "15", quote = "the x00 status code of that class." },
 ]
 
 [[question]]
@@ -309,6 +427,11 @@ obsolete = [
     { rfc = 2616, section = "5.1.1", replaced_by = 7230 },
     { rfc = 2616, section = "9", replaced_by = 7230 },
 ]
+key_facts = [
+    { fact = "The standard methods are GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS and TRACE", rfc = 9110, section = "9.1", quote = "This specification defines a number of standardized methods that are" },
+    { fact = "PATCH is also a method, defined in RFC 5789", rfc = 5789, section = "2", quote = "The PATCH method requests that a set of changes described in the" },
+    { fact = "Methods can be extended: other methods are registered with IANA", rfc = 9110, section = "16.1.1", quote = "by IANA at <https://www.iana.org/assignments/http-methods>, registers" },
+]
 
 [[question]]
 id       = "rfc5246-replaced"
@@ -319,6 +442,11 @@ expected = [
 ]
 obsolete = [
     { rfc = 8446, section = "1.2", replaced_by = 9846 },
+]
+key_facts = [
+    { fact = "RFC 5246 specified TLS 1.2, which was replaced by TLS 1.3", rfc = 9846, section = "1.3", quote = "TLS 1.2 and TLS 1.3." },
+    { fact = "TLS 1.3 removed legacy encryption algorithms, keeping only AEAD algorithms", rfc = 9846, section = "1.3", quote = "remain are all Authenticated Encryption with Associated Data" },
+    { fact = "TLS 1.3 removed static RSA and Diffie-Hellman key exchange, so every key exchange gives forward secrecy", rfc = 9846, section = "1.3", quote = "Static RSA and Diffie-Hellman cipher suites have been removed; all" },
 ]
 
 # --------------------------------------------------------------------------------------------------
@@ -333,6 +461,11 @@ expected = [
     { rfc = 5246, section = "7.4.1.2", replaced_by = 9846, quote = "the ClientHello as its first message." },
     { rfc = 5246, section = "7.3", replaced_by = 9846, quote = "summarized as follows: The client sends a ClientHello message to" },
 ]
+key_facts = [
+    { fact = "The client's first message is a ClientHello", rfc = 5246, section = "7.4.1.2", quote = "the ClientHello as its first message." },
+    { fact = "The ClientHello lists the cipher suites the client supports, in order of preference", rfc = 5246, section = "7.4.1.2", quote = "This is a list of the cryptographic options supported by the" },
+    { fact = "The ClientHello includes a random value", rfc = 5246, section = "7.4.1.2", quote = "The ClientHello message includes a random structure, which is used" },
+]
 
 [[question]]
 id       = "http2-rfc7540-priority"
@@ -343,6 +476,11 @@ expected = [
     { rfc = 7540, section = "5.3.1", replaced_by = 9113, quote = "Each stream can be given an explicit dependency on another stream." },
     { rfc = 7540, section = "6.3", replaced_by = 9113, quote = "The PRIORITY frame (type=0x2) specifies the sender-advised priority" },
 ]
+key_facts = [
+    { fact = "A stream can be given an explicit dependency on another stream, its parent", rfc = 7540, section = "5.3.1", quote = "Each stream can be given an explicit dependency on another stream." },
+    { fact = "The dependency is sent in the HEADERS frame that opens the stream, or later in a PRIORITY frame", rfc = 7540, section = "5.3", quote = "prioritization information in the HEADERS frame (Section 6.2) that" },
+    { fact = "Each dependency has a weight that sets its share of resources among streams with the same parent", rfc = 7540, section = "5.3", quote = "assigned a relative weight, a number that is used to determine the" },
+]
 
 [[question]]
 id       = "rfc2616-purpose"
@@ -350,6 +488,11 @@ kind     = "version-specific"
 question = "Summarize the main purpose of creating the HTTP protocol in RFC 2616."
 expected = [
     { rfc = 2616, section = "1.1", replaced_by = 7230, quote = "not sufficiently take into consideration the effects of hierarchical" },
+]
+key_facts = [
+    { fact = "HTTP is an application-level protocol for distributed, collaborative, hypermedia information systems", rfc = 2616, section = "1.1", quote = "The Hypertext Transfer Protocol (HTTP) is an application-level" },
+    { fact = "RFC 2616 defines HTTP/1.1, which improves on HTTP/1.0", rfc = 2616, section = "1.1", quote = "This specification defines the protocol referred to as \"HTTP/1.1\"." },
+    { fact = "HTTP/1.1 deals with what HTTP/1.0 didn't: hierarchical proxies, caching, persistent connections and virtual hosts", rfc = 2616, section = "1.1", quote = "not sufficiently take into consideration the effects of hierarchical" },
 ]
 
 [[question]]
@@ -360,6 +503,10 @@ expected = [
     { rfc = 5077, section = "3.1", replaced_by = 9846, quote = "wishes to resume the session, it includes the ticket in the" },
     { rfc = 5077, section = "3.2", replaced_by = 9846, quote = "session, then it includes the ticket in the SessionTicket extension" },
 ]
+key_facts = [
+    { fact = "The client sends its ticket in the SessionTicket extension of its ClientHello", rfc = 5077, section = "3.2", quote = "session, then it includes the ticket in the SessionTicket extension" },
+    { fact = "The server issued the ticket earlier, in a NewSessionTicket message", rfc = 5077, section = "3.1", quote = "The ticket is distributed to the client using the NewSessionTicket" },
+]
 
 [[question]]
 id       = "rfc4346-required-ciphers"
@@ -367,6 +514,10 @@ kind     = "version-specific"
 question = "What are the ciphers that must be supported in RFC 4346?"
 expected = [
     { rfc = 4346, section = "9", replaced_by = 5246, quote = "otherwise, a TLS compliant application MUST implement the cipher" },
+]
+key_facts = [
+    { fact = "A compliant application must implement TLS_RSA_WITH_3DES_EDE_CBC_SHA", rfc = 4346, section = "9", quote = "suite TLS_RSA_WITH_3DES_EDE_CBC_SHA." },
+    { fact = "This applies unless an application profile standard says otherwise", rfc = 4346, section = "9", quote = "In the absence of an application profile standard specifying" },
 ]
 
 [[question]]
@@ -377,6 +528,9 @@ expected = [
     { rfc = 8446, section = "4.1.2", replaced_by = 9846, quote = "ClientHello as its first TLS message.  The client will also send a" },
     { rfc = 8446, section = "2", replaced_by = 9846, quote = "In the Key Exchange phase, the client sends the ClientHello" },
 ]
+key_facts = [
+    { fact = "The client's first message is a ClientHello", rfc = 8446, section = "4.1.2", quote = "ClientHello as its first TLS message." },
+]
 
 [[question]]
 id       = "rfc-1323-timestamp"
@@ -384,6 +538,9 @@ kind     = "version-specific"
 question = "How many timestamps should the receiver's state store according to RFC 1323?"
 expected = [
     { rfc = 1323, section = "3.4", replaced_by = 7323, quote = "should be required to retain at most one timestamp in the" },
+]
+key_facts = [
+    { fact = "The receiver keeps at most one timestamp", rfc = 1323, section = "3.4", quote = "should be required to retain at most one timestamp in the" },
 ]
 
 [[question]]
@@ -394,6 +551,11 @@ expected = [
     { rfc = 8312, section = "4.6", replaced_by = 9438, quote = "existing flows, the following mechanism called \"fast convergence\"" },
     { rfc = 8312, section = "5.6", replaced_by = 9438, quote = "CUBIC ensures convergence of competing CUBIC flows with the same RTT" },
     { rfc = 8312, section = "3", replaced_by = 9438, quote = "with the same RTT always converge to the same throughput independent" },
+]
+key_facts = [
+    { fact = "Competing CUBIC flows with the same RTT converge to equal throughput", rfc = 8312, section = "5.6", quote = "CUBIC ensures convergence of competing CUBIC flows with the same RTT" },
+    { fact = "Flows with different RTTs get throughput in inverse proportion to their RTTs", rfc = 8312, section = "5.6", quote = "proportional to the inverse of their RTT ratios." },
+    { fact = "With fast convergence, a flow whose W_max has shrunk lowers W_max further at a congestion event, releasing bandwidth to new flows", rfc = 8312, section = "4.6", quote = "Then we allow this flow to release more bandwidth by" },
 ]
 
 # --------------------------------------------------------------------------------------------------

@@ -1,0 +1,175 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Judge a saved run against the key facts
+
+Judging SHALL read a run file that answer scoring saved and judge it against the key facts in the
+golden set, without asking the query entry point again. It SHALL judge each key fact of each answered
+question that isn't `out-of-corpus`, and SHALL check the golden set and its labels against the index
+first, as answer scoring does.
+
+#### Scenario: Answered question is judged fact by fact
+
+- **WHEN** a run's question was answered and its golden question lists two key facts
+- **THEN** judging asks the judge model about each of the two facts separately
+
+#### Scenario: Question missing from the golden set
+
+- **WHEN** a run records a question ID that the golden set no longer has
+- **THEN** judging reports the ID, leaves the question out, and goes on
+
+### Requirement: Leave unanswered questions unjudged
+
+Judging SHALL NOT send to the judge model a question whose answer scoring outcome is `abstained`,
+`rejected` or `error`, or any `out-of-corpus` question. A question that isn't `out-of-corpus` and was
+not answered SHALL get the correctness outcome `not attempted`.
+
+#### Scenario: Abstained answer
+
+- **WHEN** an answerable question's outcome in the run is `abstained`
+- **THEN** no judge call is made for it, and its correctness outcome is `not attempted`
+
+#### Scenario: Out-of-corpus question
+
+- **WHEN** a run's question is `out-of-corpus`
+- **THEN** no judge call is made for it, and it is left out of the correctness totals
+
+### Requirement: Give each fact a verdict
+
+For each key fact, judging SHALL give the judge model the question, the answer, the fact and its
+quote, and SHALL accept only a verdict of `stated`, `missing` or `contradicted` with a one-sentence
+reason. A reply that isn't in that form SHALL make the fact's verdict `judge-error`.
+
+#### Scenario: Valid verdict
+
+- **WHEN** the judge replies with the verdict `contradicted` and a reason
+- **THEN** the fact's verdict is `contradicted`, and its reason is recorded
+
+#### Scenario: Reply that isn't a verdict
+
+- **WHEN** the judge's reply can't be read as one of the three verdicts with a reason
+- **THEN** the fact's verdict is `judge-error`, and judging goes on with the next fact
+
+### Requirement: Give each judged question a correctness outcome
+
+Judging SHALL give a judged question the outcome `wrong` when any fact is `contradicted`, `correct`
+when every fact is `stated`, `partial` when some are `stated` and the rest `missing`, and
+`incomplete` when every fact is `missing`. A question with a `judge-error` fact and no contradiction
+SHALL get the outcome `judge-error`.
+
+#### Scenario: Contradiction outweighs stated facts
+
+- **WHEN** an answer states two of its facts and contradicts the third
+- **THEN** its outcome is `wrong`
+
+#### Scenario: Some facts stated
+
+- **WHEN** an answer states one of its two facts and leaves out the other
+- **THEN** its outcome is `partial`
+
+#### Scenario: Judge error without a contradiction
+
+- **WHEN** one fact is `judge-error` and the others are `stated`
+- **THEN** the question's outcome is `judge-error`
+
+### Requirement: Report answer correctness
+
+Judging SHALL report, for each question, its ID, kind, answer scoring outcome, correctness outcome
+and its facts stated out of its facts. It SHALL then report the share of answerable questions with
+each correctness outcome, overall and by kind, and the facts `stated`, `missing`, `contradicted` and
+`judge-error` out of all facts judged.
+
+#### Scenario: Report after judging
+
+- **WHEN** judging finishes every question in the run
+- **THEN** it prints the per-question table followed by the outcome totals, the totals by kind and the fact totals
+
+### Requirement: Save each judged run
+
+Judging SHALL write a JSON Lines file, one line at a time as each question finishes. The first line
+SHALL record the run file it judged, that run's model and digest, the judge model and its digest, the
+golden set and the start time. Each later line SHALL record one question's ID, outcome and, for each
+fact, its statement, verdict and reason.
+
+#### Scenario: Default judged file
+
+- **WHEN** judging runs without `--output`
+- **THEN** it writes next to the run file, in a file named for the run and the judge model, and prints its path
+
+#### Scenario: Two judges on one run
+
+- **WHEN** a run is judged once with each of two judge models
+- **THEN** each judge's verdicts are written to a separate file, and neither replaces the other
+
+### Requirement: Run the judge locally
+
+Judging SHALL use the Ollama address from the query configuration and a judge model named by a flag
+or, without one, the default judge. Before the first fact it SHALL confirm that Ollama has the judge
+model, and exit with status 1 if not. A judge that becomes unavailable SHALL stop the run with status
+1, keeping the questions already saved. Judging SHALL NOT be part of the automated checks.
+
+#### Scenario: Judge model not pulled
+
+- **WHEN** Ollama doesn't have the judge model when judging starts
+- **THEN** judging reports the model, makes no judge call, and exits with status 1
+
+#### Scenario: Judged run
+
+- **WHEN** every question has been judged
+- **THEN** judging exits with status 0, whatever the outcomes
+
+### Requirement: Write a grading sheet for hand grades
+
+Judging SHALL write, for a run, a grading sheet with one entry per key fact it would judge. Each entry
+SHALL identify the question and the fact, show the question, the answer and the fact for reading, and
+leave the verdict empty for a person to fill in with `stated`, `missing` or `contradicted`.
+
+#### Scenario: Sheet for a run
+
+- **WHEN** a grading sheet is written for a run with 30 answered questions and 70 key facts among them
+- **THEN** the sheet has 70 entries with empty verdicts, and names the run it was written for
+
+### Requirement: Compare a judge with hand grades
+
+Judging SHALL compare a judged file with a grading sheet for the same run, and report how many facts
+they agree on, a table of the judge's verdicts against the hand grades, the share of hand-graded
+`contradicted` facts the judge also marked `contradicted` with its count, and each disagreement with
+the judge's reason.
+
+#### Scenario: Sheet for a different run
+
+- **WHEN** the judged file and the grading sheet name different runs
+- **THEN** judging reports the mismatch, compares nothing, and exits with status 1
+
+#### Scenario: Ungraded entry
+
+- **WHEN** an entry in the grading sheet has no verdict, or one that isn't a verdict
+- **THEN** judging reports the entry, compares nothing, and exits with status 1
+
+#### Scenario: Fact changed since grading
+
+- **WHEN** a grading sheet entry's fact text no longer matches that fact in the golden set
+- **THEN** judging reports the entry as needing a new grade, compares nothing, and exits with status 1
+
+### Requirement: Pass a judge that agrees with the hand grades
+
+A comparison SHALL pass a judge when it agrees with the hand grades on at least 85% of facts and marks
+`contradicted` at least 80% of the facts graded `contradicted`. The default judge SHALL be one that
+passed against the committed hand grades. A comparison SHALL exit with status 0 whether or not the
+judge passes.
+
+#### Scenario: Agreement high, contradictions missed
+
+- **WHEN** a judge agrees on 90% of facts but marks only 3 of 6 graded contradictions as `contradicted`
+- **THEN** the comparison reports that the judge fails, giving both measures and `3/6`
+
+#### Scenario: Both measures met
+
+- **WHEN** a judge agrees on 88% of facts and marks 5 of 6 graded contradictions as `contradicted`
+- **THEN** the comparison reports that the judge passes
+
+#### Scenario: No graded contradictions
+
+- **WHEN** no fact in the grading sheet is graded `contradicted`
+- **THEN** the comparison reports contradiction recall as not measurable, and that the judge fails

@@ -20,13 +20,30 @@ from typing import Any
 from rfc_qa import paths
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
-from rfc_qa.retrieval.keyword_index import SearchResult, list_sections, search
+from rfc_qa.retrieval.keyword_index import SearchResult, read_section_texts, search
 
 # Under the package's logger, so that -v shows these records as it does the commands'.
 logger = logging.getLogger("rfc_qa.score_retrieval")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GOLDEN = os.path.join(ROOT, "eval", "golden.toml")
+
+
+def recorded_path(path: str) -> str:
+    """The form of a path that a saved file records, which names no user's home directory.
+
+    A path in the repository is relative to its root, a path in the home directory starts with ~, and
+    any other path is absolute. Run files and judged files are committed, so they mustn't hold a
+    username.
+    """
+    absolute = os.path.abspath(path)
+    home = os.path.expanduser("~")
+    if os.path.commonpath([absolute, ROOT]) == ROOT:
+        return os.path.relpath(absolute, ROOT)
+    if home != "/" and os.path.commonpath([absolute, home]) == home:
+        return os.path.join("~", os.path.relpath(absolute, home))
+    return absolute
+
 
 DIRECT = "direct"
 MULTI_SECTION = "multi-section"
@@ -42,9 +59,13 @@ HIT_KS = (1, 5)
 # How many of each question's results -v shows.
 _LOGGED_RESULTS = 5
 
-_QUESTION_KEYS = {"id", "kind", "question", "expected", "obsolete"}
+# The most key facts a question can list. Answers are short, so more would be unfair to hold them to.
+MAX_KEY_FACTS = 3
+
+_QUESTION_KEYS = {"id", "kind", "question", "expected", "obsolete", "key_facts"}
 _EXPECTED_KEYS = {"rfc", "section", "quote", "replaced_by"}
 _OBSOLETE_KEYS = {"rfc", "section", "replaced_by"}
+_KEY_FACT_KEYS = {"fact", "rfc", "section", "quote"}
 
 
 class GoldenSetError(Exception):
@@ -62,12 +83,23 @@ class Label:
 
 
 @dataclass(frozen=True)
+class KeyFact:
+    """A statement a correct answer makes, with the expected section and quote that support it."""
+
+    fact: str
+    rfc: int
+    section: str
+    quote: str
+
+
+@dataclass(frozen=True)
 class Question:
     id: str
     kind: str
     question: str
     expected: tuple[Label, ...]
     obsolete: tuple[Label, ...]
+    key_facts: tuple[KeyFact, ...] = ()
 
 
 def _is_rfc_number(value: object) -> bool:
@@ -104,6 +136,46 @@ def _parse_labels(raw: dict[str, Any], key: str, where: str, allowed: set[str]) 
     if not isinstance(entries, list):
         raise GoldenSetError(f"{where}: '{key}' must be a list of sections.")
     return tuple(_parse_label(entry, f"{where}: {key} {i + 1}", allowed) for i, entry in enumerate(entries))
+
+
+def _parse_key_fact(raw: object, where: str) -> KeyFact:
+    if not isinstance(raw, dict):
+        raise GoldenSetError(
+            f"{where} must be a table, such as "
+            '{ fact = "...", rfc = 9110, section = "15.5.5", quote = "..." }.'
+        )
+    unknown = sorted(set(raw) - _KEY_FACT_KEYS)
+    if unknown:
+        raise GoldenSetError(f"{where} has unknown fields: {', '.join(unknown)}.")
+    fact = raw.get("fact")
+    if not isinstance(fact, str) or not fact.strip():
+        raise GoldenSetError(f"{where} needs the statement in 'fact'.")
+    quote = raw.get("quote")
+    if not isinstance(quote, str) or not quote.strip():
+        raise GoldenSetError(f"{where} needs a 'quote' from its section.")
+    label = _parse_label({"rfc": raw.get("rfc"), "section": raw.get("section")}, where, {"rfc", "section"})
+    return KeyFact(fact, label.rfc, label.section, quote)
+
+
+def _parse_key_facts(raw: dict[str, Any], where: str) -> tuple[KeyFact, ...]:
+    entries = raw.get("key_facts", [])
+    if not isinstance(entries, list):
+        raise GoldenSetError(f"{where}: 'key_facts' must be a list of facts.")
+    if len(entries) > MAX_KEY_FACTS:
+        raise GoldenSetError(f"{where}: lists {len(entries)} key facts, more than {MAX_KEY_FACTS}.")
+    return tuple(_parse_key_fact(entry, f"{where}: key fact {i + 1}") for i, entry in enumerate(entries))
+
+
+def _check_key_facts(question: Question, where: str) -> None:
+    if question.kind == OUT_OF_CORPUS and question.key_facts:
+        raise GoldenSetError(f"{where}: an {OUT_OF_CORPUS} question has no key facts.")
+    expected = {(label.rfc, label.section) for label in question.expected}
+    for position, fact in enumerate(question.key_facts, start=1):
+        if (fact.rfc, fact.section) not in expected:
+            raise GoldenSetError(
+                f"{where}: key fact {position} names RFC {fact.rfc} section {fact.section}, "
+                "which isn't one of its expected sections."
+            )
 
 
 def _check_kind_rules(question: Question, where: str) -> None:
@@ -162,8 +234,10 @@ def _parse_question(raw: object, index: int) -> Question:
         text,
         _parse_labels(raw, "expected", where, _EXPECTED_KEYS),
         _parse_labels(raw, "obsolete", where, _OBSOLETE_KEYS),
+        _parse_key_facts(raw, where),
     )
     _check_kind_rules(question, where)
+    _check_key_facts(question, where)
     return question
 
 
@@ -291,6 +365,32 @@ def missing_labels(questions: Sequence[Question], sections: set[tuple[int, str]]
     ]
 
 
+def _collapse(text: str) -> str:
+    return " ".join(text.split())
+
+
+def unsupported_quotes(questions: Sequence[Question], texts: dict[tuple[int, str], str]) -> list[str]:
+    """Return a message for each key fact whose quote isn't in its section's text, whitespace aside."""
+    collapsed = {key: _collapse(text) for key, text in texts.items()}
+    return [
+        f"question {question.id!r}: key fact {position}'s quote isn't in "
+        f"RFC {fact.rfc} section {fact.section}."
+        for question in questions
+        for position, fact in enumerate(question.key_facts, start=1)
+        if _collapse(fact.quote) not in collapsed.get((fact.rfc, fact.section), "")
+    ]
+
+
+def check_labels(questions: Sequence[Question], index_path: str) -> list[str]:
+    """Check the labels against the index: each section has a chunk, and each key-fact quote is there.
+
+    Returns a message for each problem. Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the
+    index is missing or can't be read.
+    """
+    texts = read_section_texts(index_path)
+    return missing_labels(questions, set(texts)) + unsupported_quotes(questions, texts)
+
+
 def _ratio(count: int, total: int) -> str:
     return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
 
@@ -354,9 +454,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     index_path = paths.resolve_data_dir(args.data_dir).file(paths.INDEX_FILE)
     try:
         questions = load_golden_set(args.golden)
-        missing = missing_labels(questions, list_sections(index_path))
-        if missing:
-            for message in missing:
+        problems = check_labels(questions, index_path)
+        if problems:
+            for message in problems:
                 report_error(message)
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
         scores = []

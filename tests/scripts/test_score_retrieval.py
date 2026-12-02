@@ -8,15 +8,19 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.retrieval.keyword_index import SearchResult, build_index
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
+    ROOT,
     SEARCH_DEPTH,
     GoldenSetError,
+    KeyFact,
     Label,
     Question,
     load_golden_set,
     main,
+    recorded_path,
     rfcs_outside,
     score_question,
     summarize,
+    unsupported_quotes,
 )
 
 VALID = """
@@ -100,6 +104,13 @@ def _obsolete(fields='rfc = 1, section = "1", replaced_by = 2'):
     return f"obsolete = [{{ {fields} }}]\n"
 
 
+def _facts(*entries):
+    return "key_facts = [\n" + "".join(f"    {{ {fields} }},\n" for fields in entries) + "]\n"
+
+
+FACT = 'fact = "It is so", rfc = 2, section = "1", quote = "x"'
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [
@@ -163,6 +174,44 @@ def _obsolete(fields='rfc = 1, section = "1", replaced_by = 2'):
             _head("direct") + _expected('rfc = 2, section = "1", quote = "x", title = "y"'),
             "question 'a': expected 1 has unknown fields: title.",
         ),
+        (
+            _head("out-of-corpus") + _facts(FACT),
+            "question 'a': an out-of-corpus question has no key facts.",
+        ),
+        (
+            _head("direct")
+            + _expected()
+            + _facts('fact = "It is so", rfc = 2, section = "1.1", quote = "x"'),
+            "question 'a': key fact 1 names RFC 2 section 1.1, which isn't one of its expected sections.",
+        ),
+        (
+            _head("direct") + _expected() + _facts('fact = "It is so", rfc = 3, section = "1", quote = "x"'),
+            "question 'a': key fact 1 names RFC 3 section 1, which isn't one of its expected sections.",
+        ),
+        (
+            _head("direct") + _expected() + _facts(FACT, FACT, FACT, FACT),
+            "question 'a': lists 4 key facts, more than 3.",
+        ),
+        (
+            _head("direct") + _expected() + _facts('fact = " ", rfc = 2, section = "1", quote = "x"'),
+            "question 'a': key fact 1 needs the statement in 'fact'.",
+        ),
+        (
+            _head("direct") + _expected() + _facts('fact = "It is so", rfc = 2, section = "1"'),
+            "question 'a': key fact 1 needs a 'quote' from its section.",
+        ),
+        (
+            _head("direct") + _expected() + _facts('fact = "It is so", section = "1", quote = "x"'),
+            "question 'a': key fact 1 needs an RFC number in 'rfc'.",
+        ),
+        (
+            _head("direct") + _expected() + _facts(FACT + ', note = "y"'),
+            "question 'a': key fact 1 has unknown fields: note.",
+        ),
+        (
+            _head("direct") + _expected() + 'key_facts = "x"\n',
+            "question 'a': 'key_facts' must be a list of facts.",
+        ),
     ],
 )
 def test_each_structure_rule_names_the_question(tmp_path, body, message):
@@ -170,6 +219,19 @@ def test_each_structure_rule_names_the_question(tmp_path, body, message):
     with pytest.raises(GoldenSetError) as excinfo:
         load_golden_set(path)
     assert str(excinfo.value) == f"Golden set {path!r}: {message}"
+
+
+def test_key_facts_load_in_order(tmp_path):
+    body = (
+        _head("direct") + _expected() + _facts(FACT, 'fact = "Also so", rfc = 2, section = "1", quote = "y"')
+    )
+    [question] = load_golden_set(_write(tmp_path, _with(body)))
+    assert question.key_facts == (KeyFact("It is so", 2, "1", "x"), KeyFact("Also so", 2, "1", "y"))
+
+
+def test_a_question_without_key_facts_has_none(tmp_path):
+    [question] = load_golden_set(_write(tmp_path, _with(_head("direct") + _expected())))
+    assert question.key_facts == ()
 
 
 def test_duplicate_ids_are_rejected(tmp_path):
@@ -207,6 +269,34 @@ def test_rfcs_outside_the_corpus_are_named(tmp_path):
     ]
 
 
+def _fact_question(quote, section="1"):
+    fact = KeyFact("It is so", 2, section, quote)
+    return Question("a", "direct", "Q?", (Label(2, section, "x"),), (), (fact,))
+
+
+def test_a_quote_across_a_line_break_is_found():
+    texts = {(2, "1"): "The client MUST have\n   obtained a cookie before it sends data."}
+    assert unsupported_quotes([_fact_question("MUST have obtained a cookie")], texts) == []
+
+
+def test_a_quote_split_between_a_sections_chunks_is_found():
+    texts = {(2, "1"): "ends with the first\nchunk, then goes on."}
+    assert unsupported_quotes([_fact_question("the first chunk, then")], texts) == []
+
+
+def test_a_quote_not_in_its_section_is_named():
+    texts = {(2, "1"): "Something else entirely.", (2, "2"): "It is so."}
+    assert unsupported_quotes([_fact_question("It is so.")], texts) == [
+        "question 'a': key fact 1's quote isn't in RFC 2 section 1."
+    ]
+
+
+def test_a_quote_for_a_section_not_in_the_index_is_named():
+    assert unsupported_quotes([_fact_question("x", section="9")], {}) == [
+        "question 'a': key fact 1's quote isn't in RFC 2 section 9."
+    ]
+
+
 # --- The repository's golden set (task 2.2) ---
 
 
@@ -218,6 +308,12 @@ def _corpus_numbers():
 def test_the_golden_set_has_a_valid_structure():
     questions = load_golden_set(DEFAULT_GOLDEN)
     assert questions
+
+
+def test_every_answerable_golden_question_has_key_facts():
+    # The loader already rejects more than MAX_KEY_FACTS, and facts outside the expected sections.
+    without = [q.id for q in load_golden_set(DEFAULT_GOLDEN) if q.kind != "out-of-corpus" and not q.key_facts]
+    assert without == []
 
 
 def test_the_golden_set_names_only_rfcs_in_the_corpus():
@@ -431,6 +527,22 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys):
     assert err == ""
 
 
+GOLDEN_WITH_FACTS = GOLDEN.replace(
+    'expected = [{ rfc = 9846, section = "2.2", quote = "A ticket can resume a session." }]\n',
+    'expected = [{ rfc = 9846, section = "2.2", quote = "A ticket can resume a session." }]\n'
+    'key_facts = [{ fact = "A ticket resumes it", rfc = 9846, section = "2.2", '
+    'quote = "A ticket can resume" }]\n',
+)
+
+
+def test_key_facts_do_not_change_the_scores(data_dir, tmp_path, capsys):
+    assert GOLDEN_WITH_FACTS != GOLDEN
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    without = capsys.readouterr().out
+    assert _run(data_dir, _write(tmp_path, GOLDEN_WITH_FACTS)) == 0
+    assert capsys.readouterr().out == without
+
+
 def test_main_exits_0_when_nothing_is_found(data_dir, tmp_path, capsys):
     golden = _write(
         tmp_path, _with(_head("direct", "zebra") + _expected('rfc = 9110, section = "8.6", quote = "x"'))
@@ -447,6 +559,19 @@ def test_main_stops_before_scoring_for_a_label_missing_from_the_index(data_dir, 
     assert out == ""
     assert err.splitlines() == [
         "question 'a': RFC 9110 section 99.9 isn't in the index.",
+        "Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.",
+    ]
+
+
+def test_main_stops_before_scoring_for_a_quote_missing_from_the_index(data_dir, tmp_path, capsys):
+    golden = _write(
+        tmp_path, GOLDEN_WITH_FACTS.replace('quote = "A ticket can resume" }', 'quote = "A cookie" }')
+    )
+    assert _run(data_dir, golden) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        "question 'resumption': key fact 1's quote isn't in RFC 9846 section 2.2.",
         "Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.",
     ]
 
@@ -485,3 +610,25 @@ def test_v_shows_each_questions_top_results(data_dir, tmp_path, capsys):
 def test_without_v_nothing_is_logged(data_dir, tmp_path, capsys):
     assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_a_path_in_the_repository_is_recorded_relative_to_its_root():
+    assert recorded_path(DEFAULT_GOLDEN) == os.path.join("eval", "golden.toml")
+
+
+def test_a_relative_path_is_recorded_relative_to_the_repository(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    assert recorded_path(os.path.join("eval", "calibration", "run.jsonl")) == os.path.join(
+        "eval", "calibration", "run.jsonl"
+    )
+
+
+def test_a_path_in_the_home_directory_is_recorded_without_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    index = tmp_path / ".local" / "share" / "rfc-qa" / "index.db"
+    assert recorded_path(str(index)) == os.path.join("~", ".local", "share", "rfc-qa", "index.db")
+
+
+def test_a_path_elsewhere_is_recorded_whole(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert recorded_path(str(tmp_path / "data" / "index.db")) == str(tmp_path / "data" / "index.db")
