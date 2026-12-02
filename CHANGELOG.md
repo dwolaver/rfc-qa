@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Added
 
 - A golden question set, `eval/golden.toml`, of questions labeled with the RFC sections that answer
@@ -113,6 +115,7 @@ All notable changes to this project are recorded here. The format follows
 - CI that runs the tests on every pull request, and a check that a pull request's OpenSpec change
   is archived before it merges.
 
-[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dwolaver/rfc-qa/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dwolaver/rfc-qa/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/dwolaver/rfc-qa/releases/tag/v0.1.0
