@@ -13,6 +13,9 @@ each labeled with the RFC sections that answer it. Three scripts score against i
   sections it cites, as described in [Scoring answers](#scoring-answers). It needs Ollama.
 - `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
   a judge model, as described in [Judging answers](#judging-answers). It needs Ollama.
+- `scripts/compare_embeddings.py` scores embedding models, and their hybrid with keyword search, the
+  way `score_retrieval.py` scores keyword search, as described in
+  [Comparing embedding models](#comparing-embedding-models). It needs Ollama.
 
 Each release's scores are recorded in [Baselines](baselines.md), for later changes to compare with.
 
@@ -312,6 +315,53 @@ and model usually gives the same answers. The report's second line says which of
 - an answered question has a key fact with no grade, or an ungraded or misspelled verdict;
 - an entry's fact no longer matches the golden set;
 - an entry grades a fact twice, or a question the run didn't answer.
+
+## Comparing embedding models
+
+`scripts/compare_embeddings.py` measures how well an embedding model would retrieve, before the
+product uses one. For each variant, which is an Ollama embedding model with the text it's given, it
+embeds every chunk in the index and every answerable golden question. It ranks the chunks for each
+question by cosine similarity, and scores the first 20 exactly as `score_retrieval.py` does, so its
+ranks and totals compare directly with keyword search's. It never changes the index.
+
+From the repository root, with Ollama running and the models pulled:
+
+```
+python -m scripts.compare_embeddings --variant nomic-embed-text
+```
+
+Without `--variant` it runs every variant in the script's table: `nomic-embed-text` with and without
+its task prefixes and section heading line, `embeddinggemma`, `qwen3-embedding:0.6b` and `bge-m3`,
+each with the prefixes its model card asks for. `--variant` can be repeated. A name that isn't in the
+table runs that Ollama model with no prefixes, and the output says so. `--data-dir`, `--golden` and
+`-v` work as they do for `score_retrieval.py`, and Ollama's address comes from `query.toml`, or
+`OLLAMA_BASE_URL` when it's set.
+
+The output begins with what was compared: each variant's model, digest, size, context and prefixes,
+the index's chunk count and settings, and the golden set's SHA-256. Then come keyword search's ranks
+and totals, each variant's, and each hybrid's, in the form described in
+[Reading the output](#reading-the-output). A side-by-side table of the totals ends it, with a column
+for how many of the questions keyword search doesn't find in its first 20 each ranking finds in its
+first 20, and in its first 5.
+
+- **The hybrid:** each model's first 20 results fused with keyword search's first 20 by reciprocal
+  rank fusion, so that a chunk at rank r in a list adds 1 / (60 + r) to its score. It shows how well a
+  model complements keyword search. It isn't the product's hybrid search, which chooses its own
+  settings.
+- **Texts too long:** the script asks Ollama not to truncate, so a text longer than the model's
+  context fails loudly. Ollama counts tokens for a whole request, so the script also embeds the chunks
+  likeliest to be longest one at a time, and reports the longest it finds against the context.
+- **The cache:** each variant's chunk vectors are kept in `eval-runs/embeddings/` in the data
+  directory, so a rerun embeds only the questions. They're embedded again when the index file, the
+  model's digest, the chunk prefix or the heading rule changes. Delete the folder to start fresh.
+
+It exits with status 1 before embedding anything when a model isn't installed, naming the
+`ollama pull` to run, and before calling Ollama for a missing index or a label problem. When a text is
+too long, it names the model and the text, says nothing was scored for that variant, and exits with
+status 1. It exits with status 0 once every variant is scored.
+
+The first comparison, which chose `nomic-embed-text` for step 3 of the roadmap, is saved in
+[`eval/experiments/compare-embeddings-2026-12-03.txt`](../eval/experiments/compare-embeddings-2026-12-03.txt).
 
 ## The kinds of question
 

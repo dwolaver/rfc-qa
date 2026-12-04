@@ -13,6 +13,7 @@ from rfc_qa.retrieval.keyword_index import (
     build_index,
     list_sections,
     main,
+    read_chunks,
     read_metadata,
     read_section_texts,
     search,
@@ -207,8 +208,19 @@ def test_read_section_texts_of_an_empty_index(tmp_path):
     assert read_section_texts(path) == {}
 
 
+def test_read_chunks_returns_every_chunk_in_index_order(index_path):
+    assert read_chunks(index_path) == CHUNKS
+
+
+def test_read_chunks_of_an_empty_index(tmp_path):
+    path = str(tmp_path / "index.db")
+    build_index([], METADATA, path)
+    assert read_chunks(path) == []
+
+
 @pytest.mark.parametrize(
-    "read", [lambda path: search(path, "handshake"), read_metadata, list_sections, read_section_texts]
+    "read",
+    [lambda path: search(path, "handshake"), read_metadata, list_sections, read_section_texts, read_chunks],
 )
 def test_missing_index_raises_and_is_not_created(tmp_path, capsys, read):
     path = str(tmp_path / "missing.db")
@@ -221,7 +233,12 @@ def test_missing_index_raises_and_is_not_created(tmp_path, capsys, read):
 
 @pytest.mark.parametrize(
     ("read", "action"),
-    [(lambda path: search(path, "handshake"), "search"), (read_metadata, "read"), (list_sections, "read")],
+    [
+        (lambda path: search(path, "handshake"), "search"),
+        (read_metadata, "read"),
+        (list_sections, "read"),
+        (read_chunks, "read"),
+    ],
 )
 def test_unreadable_index_raises_with_the_database_error(tmp_path, capsys, read, action):
     path = tmp_path / "index.db"
