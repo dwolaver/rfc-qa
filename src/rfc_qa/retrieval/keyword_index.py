@@ -177,6 +177,24 @@ def read_section_texts(path: str) -> dict[tuple[int, str], str]:
     return {key: "\n".join(texts) for key, texts in parts.items()}
 
 
+def read_chunks(path: str) -> list[Chunk]:
+    """Return every chunk in the index, in the order they were indexed.
+
+    Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the index is missing or can't be read.
+    """
+    connection = _connect_read_only(path)
+    try:
+        rows = connection.execute(
+            "SELECT chunk_id, rfc_number, rfc_title, family, section_number, section_title, text"
+            " FROM chunks ORDER BY id"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise _unreadable("read", path, exc) from exc
+    finally:
+        connection.close()
+    return [Chunk(*row) for row in rows]
+
+
 def _to_match_expression(query_text: str) -> str:
     """Quote each token, so that user text can't be read as FTS query syntax."""
     tokens = re.findall(r"\w+", query_text)

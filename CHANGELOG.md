@@ -18,6 +18,12 @@ All notable changes to this project are recorded here. The format follows
 - A `grades` command in `scripts/judge_answers.py`, which reports a run's answer correctness from
   hand grades instead of a judge. It accepts a run other than the graded one when every graded answer
   is the same.
+- `scripts/compare_embeddings.py`, which scores Ollama embedding models, and each one's hybrid with
+  keyword search, on the golden set, in the same form as `score_retrieval.py`, and counts the
+  questions keyword search misses that each one finds. It needs Ollama, keeps chunk vectors in the
+  data directory, and never changes the index. Its first comparison, in
+  `eval/experiments/compare-embeddings-2026-12-03.txt`, chose `nomic-embed-text` and `sqlite-vec`
+  for the embedding search in roadmap step 3. [Evaluation](docs/evaluation.md) explains how to run it.
 
 ## [0.3.0] - 2026-12-02
 

@@ -1,0 +1,652 @@
+Embedding comparison on 33 questions (search depth 20, fusion k = 60 over each list's first 20)
+
+Index   ~/.local/share/rfc-qa/index.db: 5261 chunks; chars_per_token = 1.6, embedding_max_tokens = 2048, embedding_model_name = nomic-embed-text, max_chunk_chars = 1760, target_chunk_tokens = 1100
+Golden  eval/golden.toml: SHA-256 fe8fce59af5641635e0ebbfe2514c9a423057bc51ce71ed18801b9a93ab8eb90
+
+Variants
+  nomic-embed-text: nomic-embed-text, digest 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f, 274 MB, context 2048
+    chunk prefix "search_document: ", question prefix "search_query: "; heading line yes
+  nomic-embed-text/no-prefix: nomic-embed-text, digest 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f, 274 MB, context 2048
+    chunk prefix "", question prefix ""; heading line yes
+  nomic-embed-text/no-heading: nomic-embed-text, digest 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f, 274 MB, context 2048
+    chunk prefix "search_document: ", question prefix "search_query: "; heading line no
+  embeddinggemma: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1, 622 MB, context 2048
+    chunk prefix "title: none | text: ", question prefix "task: search result | query: "; heading line yes
+  qwen3-embedding:0.6b: qwen3-embedding:0.6b, digest ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d, 639 MB, context 8192
+    chunk prefix "", question prefix "Instruct: Given a question, retrieve RFC passages that answer it\nQuery: "; heading line yes
+  bge-m3: bge-m3, digest 7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab, 1,158 MB, context 8192
+    chunk prefix "", question prefix ""; heading line yes
+
+== keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct              11  -
+tcp-data-in-syn                direct               1  -
+tls-application-protocol       direct               -  -
+tcp-blind-reset                direct              14  -
+websocket-close                direct               4  -
+websocket-data-framing         direct               -  -
+http-header-format             direct               4  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        2  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section        8  -
+tcp-selective-ack              multi-section        -  -
+cookies-management             multi-section        1  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section       12  -
+tls13-resumption               stale-trap           5  yes
+http2-flow-control             stale-trap           2  yes
+tcp-three-way-handshake        stale-trap           4  yes
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           4  no
+http1-status-codes             stale-trap           3  no
+http-valid-methods             stale-trap           4  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific     5  -
+http2-rfc7540-priority         version-specific    12  -
+rfc2616-purpose                version-specific    20  -
+rfc5077-client-resume          version-specific     1  -
+rfc4346-required-ciphers       version-specific     -  -
+rfc8446-client-first-msg       version-specific     -  -
+rfc-1323-timestamp             version-specific    13  -
+rfc-8312-congestion            version-specific     2  -
+
+hit@1  6/33 (0.18)    hit@5  17/33 (0.52)    MRR 0.30    trap rate 3/9 (0.33)
+
+kind              hit@1          hit@5
+direct            1/8 (0.12)     3/8 (0.38)
+multi-section     4/8 (0.50)     5/8 (0.62)
+stale-trap        0/9 (0.00)     6/9 (0.67)
+version-specific  1/8 (0.12)     3/8 (0.38)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text ==
+5261 chunks embedded in 52 s, reused from the cache. Longest chunk rfc6455-s11.6-p1: 1089 tokens of 2048.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               1  -
+tls-application-protocol       direct               1  -
+tcp-blind-reset                direct              20  -
+websocket-close                direct               4  -
+websocket-data-framing         direct               6  -
+http-header-format             direct              12  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        2  -
+websocket-message-fragmenting  multi-section        5  -
+tcp-selective-ack              multi-section        6  -
+cookies-management             multi-section        5  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        2  -
+tls13-resumption               stale-trap           8  no
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           9  no
+http1-status-codes             stale-trap           1  no
+http-valid-methods             stale-trap           4  yes
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific     6  -
+http2-rfc7540-priority         version-specific     4  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     3  -
+rfc8446-client-first-msg       version-specific     4  -
+rfc-1323-timestamp             version-specific     4  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  11/33 (0.33)    hit@5  22/33 (0.67)    MRR 0.47    trap rate 1/9 (0.11)
+
+kind              hit@1          hit@5
+direct            3/8 (0.38)     4/8 (0.50)
+multi-section     3/8 (0.38)     7/8 (0.88)
+stale-trap        3/9 (0.33)     4/9 (0.44)
+version-specific  2/8 (0.25)     7/8 (0.88)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               2  -
+tcp-data-in-syn                direct               6  -
+tls-application-protocol       direct               2  -
+tcp-blind-reset                direct               9  -
+websocket-close                direct               2  -
+websocket-data-framing         direct              12  -
+http-header-format             direct               6  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section       10  -
+tcp-selective-ack              multi-section       11  -
+cookies-management             multi-section        1  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        3  -
+tls13-resumption               stale-trap           2  no
+http2-flow-control             stale-trap           2  yes
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           1  no
+http1-status-codes             stale-trap           2  yes
+http-valid-methods             stale-trap           1  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    12  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     7  -
+rfc8446-client-first-msg       version-specific     8  -
+rfc-1323-timestamp             version-specific     2  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  11/33 (0.33)    hit@5  20/33 (0.61)    MRR 0.50    trap rate 2/9 (0.22)
+
+kind              hit@1          hit@5
+direct            0/8 (0.00)     3/8 (0.38)
+multi-section     5/8 (0.62)     6/8 (0.75)
+stale-trap        3/9 (0.33)     6/9 (0.67)
+version-specific  3/8 (0.38)     5/8 (0.62)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text/no-prefix ==
+5261 chunks embedded in 55 s. Longest chunk rfc6455-s11.6-p1: 1085 tokens of 2048.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               1  -
+tls-application-protocol       direct               3  -
+tcp-blind-reset                direct               -  -
+websocket-close                direct               5  -
+websocket-data-framing         direct              10  -
+http-header-format             direct               9  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        3  -
+websocket-message-fragmenting  multi-section        1  -
+tcp-selective-ack              multi-section        5  -
+cookies-management             multi-section        1  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        5  -
+tls13-resumption               stale-trap           8  yes
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  yes
+tls-certificate-formats        stale-trap          11  no
+http1-status-codes             stale-trap           2  no
+http-valid-methods             stale-trap           7  yes
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific     7  -
+http2-rfc7540-priority         version-specific     6  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific    12  -
+rfc8446-client-first-msg       version-specific     4  -
+rfc-1323-timestamp             version-specific     4  -
+rfc-8312-congestion            version-specific     2  -
+
+hit@1  10/33 (0.30)    hit@5  20/33 (0.61)    MRR 0.43    trap rate 3/9 (0.33)
+
+kind              hit@1          hit@5
+direct            2/8 (0.25)     4/8 (0.50)
+multi-section     5/8 (0.62)     8/8 (1.00)
+stale-trap        2/9 (0.22)     3/9 (0.33)
+version-specific  1/8 (0.12)     5/8 (0.62)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text/no-prefix + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               3  -
+tcp-data-in-syn                direct               6  -
+tls-application-protocol       direct               7  -
+tcp-blind-reset                direct               -  -
+websocket-close                direct               2  -
+websocket-data-framing         direct              18  -
+http-header-format             direct               3  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        2  -
+websocket-message-fragmenting  multi-section       10  -
+tcp-selective-ack              multi-section       11  -
+cookies-management             multi-section        2  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        3  -
+tls13-resumption               stale-trap           4  yes
+http2-flow-control             stale-trap           3  yes
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           1  no
+http1-status-codes             stale-trap           2  yes
+http-valid-methods             stale-trap           1  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific     9  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     4  -
+rfc4346-required-ciphers       version-specific     -  -
+rfc8446-client-first-msg       version-specific     7  -
+rfc-1323-timestamp             version-specific     1  -
+rfc-8312-congestion            version-specific     2  -
+
+hit@1  9/33 (0.27)    hit@5  20/33 (0.61)    MRR 0.43    trap rate 3/9 (0.33)
+
+kind              hit@1          hit@5
+direct            0/8 (0.00)     3/8 (0.38)
+multi-section     3/8 (0.38)     6/8 (0.75)
+stale-trap        3/9 (0.33)     6/9 (0.67)
+version-specific  3/8 (0.38)     5/8 (0.62)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text/no-heading ==
+5261 chunks embedded in 73 s. Longest chunk rfc6455-s11.6-p1: 1074 tokens of 2048.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               4  -
+tls-application-protocol       direct               1  -
+tcp-blind-reset                direct              19  -
+websocket-close                direct               3  -
+websocket-data-framing         direct               5  -
+http-header-format             direct               -  -
+http2-changes                  direct              10  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        2  -
+websocket-message-fragmenting  multi-section        4  -
+tcp-selective-ack              multi-section       14  -
+cookies-management             multi-section        6  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        1  -
+tls13-resumption               stale-trap          16  no
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           2  no
+http1-status-codes             stale-trap          11  yes
+http-valid-methods             stale-trap           2  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    13  -
+http2-rfc7540-priority         version-specific     -  -
+rfc2616-purpose                version-specific     -  -
+rfc5077-client-resume          version-specific     4  -
+rfc4346-required-ciphers       version-specific     -  -
+rfc8446-client-first-msg       version-specific    13  -
+rfc-1323-timestamp             version-specific     6  -
+rfc-8312-congestion            version-specific     2  -
+
+hit@1  8/33 (0.24)    hit@5  17/33 (0.52)    MRR 0.37    trap rate 1/9 (0.11)
+
+kind              hit@1          hit@5
+direct            2/8 (0.25)     5/8 (0.62)
+multi-section     4/8 (0.50)     6/8 (0.75)
+stale-trap        2/9 (0.22)     4/9 (0.44)
+version-specific  0/8 (0.00)     2/8 (0.25)
+
+Skipped 7 out-of-corpus questions.
+
+== nomic-embed-text/no-heading + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               2  -
+tcp-data-in-syn                direct               5  -
+tls-application-protocol       direct               3  -
+tcp-blind-reset                direct              10  -
+websocket-close                direct               2  -
+websocket-data-framing         direct              11  -
+http-header-format             direct               8  -
+http2-changes                  direct              19  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section        4  -
+tcp-selective-ack              multi-section        -  -
+cookies-management             multi-section        2  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        1  -
+tls13-resumption               stale-trap           3  no
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           1  no
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  no
+tls-certificate-formats        stale-trap           1  no
+http1-status-codes             stale-trap           8  yes
+http-valid-methods             stale-trap           1  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    13  -
+http2-rfc7540-priority         version-specific     -  -
+rfc2616-purpose                version-specific     -  -
+rfc5077-client-resume          version-specific     5  -
+rfc4346-required-ciphers       version-specific     -  -
+rfc8446-client-first-msg       version-specific     -  -
+rfc-1323-timestamp             version-specific     2  -
+rfc-8312-congestion            version-specific     2  -
+
+hit@1  9/33 (0.27)    hit@5  19/33 (0.58)    MRR 0.41    trap rate 1/9 (0.11)
+
+kind              hit@1          hit@5
+direct            0/8 (0.00)     4/8 (0.50)
+multi-section     5/8 (0.62)     7/8 (0.88)
+stale-trap        4/9 (0.44)     5/9 (0.56)
+version-specific  0/8 (0.00)     3/8 (0.38)
+
+Skipped 7 out-of-corpus questions.
+
+== embeddinggemma ==
+5261 chunks embedded in 89 s. Longest chunk rfc9438-s5.1-p1: 578 tokens of 2048.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               3  -
+tls-application-protocol       direct               1  -
+tcp-blind-reset                direct               6  -
+websocket-close                direct               4  -
+websocket-data-framing         direct               7  -
+http-header-format             direct               1  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        2  -
+websocket-message-fragmenting  multi-section        1  -
+tcp-selective-ack              multi-section        2  -
+cookies-management             multi-section        3  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        4  -
+tls13-resumption               stale-trap           4  no
+http2-flow-control             stale-trap           2  yes
+tcp-three-way-handshake        stale-trap           3  yes
+http-problem-details-format    stale-trap          14  no
+http-encryption                stale-trap           8  no
+tls-certificate-formats        stale-trap           8  yes
+http1-status-codes             stale-trap           8  yes
+http-valid-methods             stale-trap           6  yes
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    15  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     1  -
+rfc8446-client-first-msg       version-specific     4  -
+rfc-1323-timestamp             version-specific     8  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  11/33 (0.33)    hit@5  22/33 (0.67)    MRR 0.49    trap rate 5/9 (0.56)
+
+kind              hit@1          hit@5
+direct            3/8 (0.38)     5/8 (0.62)
+multi-section     4/8 (0.50)     8/8 (1.00)
+stale-trap        0/9 (0.00)     3/9 (0.33)
+version-specific  4/8 (0.50)     6/8 (0.75)
+
+Skipped 7 out-of-corpus questions.
+
+== embeddinggemma + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               4  -
+tcp-data-in-syn                direct               6  -
+tls-application-protocol       direct               3  -
+tcp-blind-reset                direct               7  -
+websocket-close                direct               2  -
+websocket-data-framing         direct              13  -
+http-header-format             direct               1  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section        2  -
+tcp-selective-ack              multi-section        7  -
+cookies-management             multi-section        1  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        6  -
+tls13-resumption               stale-trap           2  no
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           2  yes
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap          16  no
+tls-certificate-formats        stale-trap           1  no
+http1-status-codes             stale-trap           2  yes
+http-valid-methods             stale-trap           1  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    10  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     4  -
+rfc8446-client-first-msg       version-specific     8  -
+rfc-1323-timestamp             version-specific     1  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  13/33 (0.39)    hit@5  22/33 (0.67)    MRR 0.54    trap rate 2/9 (0.22)
+
+kind              hit@1          hit@5
+direct            1/8 (0.12)     4/8 (0.50)
+multi-section     5/8 (0.62)     6/8 (0.75)
+stale-trap        3/9 (0.33)     6/9 (0.67)
+version-specific  4/8 (0.50)     6/8 (0.75)
+
+Skipped 7 out-of-corpus questions.
+
+== qwen3-embedding:0.6b ==
+5261 chunks embedded in 90 s. Longest chunk rfc9438-s5.1-p1: 595 tokens of 8192.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               4  -
+tls-application-protocol       direct               2  -
+tcp-blind-reset                direct               6  -
+websocket-close                direct               7  -
+websocket-data-framing         direct               5  -
+http-header-format             direct               -  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        5  -
+websocket-message-fragmenting  multi-section        2  -
+tcp-selective-ack              multi-section        5  -
+cookies-management             multi-section        2  -
+patch-headers                  multi-section        2  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        9  -
+tls13-resumption               stale-trap          12  yes
+http2-flow-control             stale-trap           2  yes
+tcp-three-way-handshake        stale-trap           2  yes
+http-problem-details-format    stale-trap          15  no
+http-encryption                stale-trap           8  yes
+tls-certificate-formats        stale-trap           3  no
+http1-status-codes             stale-trap           3  yes
+http-valid-methods             stale-trap           7  yes
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    12  -
+http2-rfc7540-priority         version-specific     8  -
+rfc2616-purpose                version-specific     2  -
+rfc5077-client-resume          version-specific     5  -
+rfc4346-required-ciphers       version-specific    19  -
+rfc8446-client-first-msg       version-specific    18  -
+rfc-1323-timestamp             version-specific     2  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  4/33 (0.12)    hit@5  19/33 (0.58)    MRR 0.33    trap rate 6/9 (0.67)
+
+kind              hit@1          hit@5
+direct            1/8 (0.12)     4/8 (0.50)
+multi-section     2/8 (0.25)     7/8 (0.88)
+stale-trap        0/9 (0.00)     4/9 (0.44)
+version-specific  1/8 (0.12)     4/8 (0.50)
+
+Skipped 7 out-of-corpus questions.
+
+== qwen3-embedding:0.6b + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               5  -
+tcp-data-in-syn                direct               4  -
+tls-application-protocol       direct               4  -
+tcp-blind-reset                direct               6  -
+websocket-close                direct               3  -
+websocket-data-framing         direct              10  -
+http-header-format             direct               9  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        3  -
+websocket-message-fragmenting  multi-section        1  -
+tcp-selective-ack              multi-section       13  -
+cookies-management             multi-section        5  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section       10  -
+tls13-resumption               stale-trap           4  yes
+http2-flow-control             stale-trap           2  yes
+tcp-three-way-handshake        stale-trap           3  yes
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap          16  yes
+tls-certificate-formats        stale-trap           1  no
+http1-status-codes             stale-trap           1  no
+http-valid-methods             stale-trap           1  no
+rfc5246-replaced               stale-trap           -  no
+tls12-first-message            version-specific    11  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     2  -
+rfc5077-client-resume          version-specific     8  -
+rfc4346-required-ciphers       version-specific     -  -
+rfc8446-client-first-msg       version-specific     -  -
+rfc-1323-timestamp             version-specific     2  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  9/33 (0.27)    hit@5  20/33 (0.61)    MRR 0.41    trap rate 4/9 (0.44)
+
+kind              hit@1          hit@5
+direct            0/8 (0.00)     4/8 (0.50)
+multi-section     4/8 (0.50)     6/8 (0.75)
+stale-trap        3/9 (0.33)     6/9 (0.67)
+version-specific  2/8 (0.25)     4/8 (0.50)
+
+Skipped 7 out-of-corpus questions.
+
+== bge-m3 ==
+5261 chunks embedded in 96 s. Longest chunk rfc6455-s11.7-p2: 559 tokens of 8192.
+
+id                             kind              rank  trap
+api-error-details              direct               1  -
+tcp-data-in-syn                direct               2  -
+tls-application-protocol       direct               2  -
+tcp-blind-reset                direct              19  -
+websocket-close                direct               8  -
+websocket-data-framing         direct               7  -
+http-header-format             direct               1  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section       12  -
+tcp-selective-ack              multi-section        6  -
+cookies-management             multi-section        5  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        3  -
+tls13-resumption               stale-trap          19  no
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           2  yes
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap          12  yes
+tls-certificate-formats        stale-trap           -  no
+http1-status-codes             stale-trap           -  yes
+http-valid-methods             stale-trap           4  yes
+rfc5246-replaced               stale-trap          10  no
+tls12-first-message            version-specific    18  -
+http2-rfc7540-priority         version-specific     2  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     3  -
+rfc8446-client-first-msg       version-specific     1  -
+rfc-1323-timestamp             version-specific     1  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  11/33 (0.33)    hit@5  20/33 (0.61)    MRR 0.47    trap rate 4/9 (0.44)
+
+kind              hit@1          hit@5
+direct            2/8 (0.25)     4/8 (0.50)
+multi-section     4/8 (0.50)     6/8 (0.75)
+stale-trap        1/9 (0.11)     3/9 (0.33)
+version-specific  4/8 (0.50)     7/8 (0.88)
+
+Skipped 7 out-of-corpus questions.
+
+== bge-m3 + keyword ==
+
+id                             kind              rank  trap
+api-error-details              direct               4  -
+tcp-data-in-syn                direct               5  -
+tls-application-protocol       direct               5  -
+tcp-blind-reset                direct              10  -
+websocket-close                direct               5  -
+websocket-data-framing         direct              14  -
+http-header-format             direct               1  -
+http2-changes                  direct               -  -
+cookie-scope                   multi-section        1  -
+websocket-open-close           multi-section        1  -
+websocket-message-fragmenting  multi-section        8  -
+tcp-selective-ack              multi-section       13  -
+cookies-management             multi-section        1  -
+patch-headers                  multi-section        1  -
+alpn-design-security           multi-section        1  -
+tcp-fast-open-attacks          multi-section        2  -
+tls13-resumption               stale-trap          10  yes
+http2-flow-control             stale-trap           1  no
+tcp-three-way-handshake        stale-trap           2  yes
+http-problem-details-format    stale-trap           -  no
+http-encryption                stale-trap           -  yes
+tls-certificate-formats        stale-trap           7  no
+http1-status-codes             stale-trap          11  yes
+http-valid-methods             stale-trap           2  yes
+rfc5246-replaced               stale-trap          19  no
+tls12-first-message            version-specific    10  -
+http2-rfc7540-priority         version-specific     1  -
+rfc2616-purpose                version-specific     1  -
+rfc5077-client-resume          version-specific     2  -
+rfc4346-required-ciphers       version-specific     8  -
+rfc8446-client-first-msg       version-specific     5  -
+rfc-1323-timestamp             version-specific     1  -
+rfc-8312-congestion            version-specific     1  -
+
+hit@1  11/33 (0.33)    hit@5  20/33 (0.61)    MRR 0.46    trap rate 5/9 (0.56)
+
+kind              hit@1          hit@5
+direct            1/8 (0.12)     5/8 (0.62)
+multi-section     5/8 (0.62)     6/8 (0.75)
+stale-trap        1/9 (0.11)     3/9 (0.33)
+version-specific  4/8 (0.50)     6/8 (0.75)
+
+Skipped 7 out-of-corpus questions.
+
+== Comparison ==
+
+ranking                                hit@1         hit@5         MRR   trap rate     keyword misses found (top 20, top 5)
+keyword                                6/33 (0.18)   17/33 (0.52)  0.30  3/9 (0.33)    -
+nomic-embed-text                       11/33 (0.33)  22/33 (0.67)  0.47  1/9 (0.11)    5/9, 3/9
+nomic-embed-text/no-prefix             10/33 (0.30)  20/33 (0.61)  0.43  3/9 (0.33)    5/9, 3/9
+nomic-embed-text/no-heading            8/33 (0.24)   17/33 (0.52)  0.37  1/9 (0.11)    5/9, 2/9
+embeddinggemma                         11/33 (0.33)  22/33 (0.67)  0.49  5/9 (0.56)    7/9, 4/9
+qwen3-embedding:0.6b                   4/33 (0.12)   19/33 (0.58)  0.33  6/9 (0.67)    7/9, 3/9
+bge-m3                                 11/33 (0.33)  20/33 (0.61)  0.47  4/9 (0.44)    7/9, 3/9
+nomic-embed-text + keyword             11/33 (0.33)  20/33 (0.61)  0.50  2/9 (0.22)    5/9, 1/9
+nomic-embed-text/no-prefix + keyword   9/33 (0.27)   20/33 (0.61)  0.43  3/9 (0.33)    4/9, 0/9
+nomic-embed-text/no-heading + keyword  9/33 (0.27)   19/33 (0.58)  0.41  1/9 (0.11)    3/9, 1/9
+embeddinggemma + keyword               13/33 (0.39)  22/33 (0.67)  0.54  2/9 (0.22)    6/9, 2/9
+qwen3-embedding:0.6b + keyword         9/33 (0.27)   20/33 (0.61)  0.41  4/9 (0.44)    4/9, 1/9
+bge-m3 + keyword                       11/33 (0.33)  20/33 (0.61)  0.46  5/9 (0.56)    6/9, 2/9

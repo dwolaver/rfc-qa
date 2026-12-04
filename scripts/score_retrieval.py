@@ -395,12 +395,22 @@ def _ratio(count: int, total: int) -> str:
     return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
 
 
-def format_report(scores: Sequence[Score], summary: Summary, index_path: str) -> str:
-    """The per-question table, the totals and the totals by kind, as printed."""
+def format_report(
+    scores: Sequence[Score], summary: Summary, index_path: str, title: str | None = None
+) -> str:
+    """The per-question table, the totals and the totals by kind, as printed.
+
+    ``title`` replaces the first line, which otherwise names the index.
+    """
     id_width = max([len("id"), *(len(s.question.id) for s in scores)])
     kind_width = max(len(kind) for kind in KINDS)
+    if title is None:
+        title = (
+            f"Retrieval scores for {summary.scored} questions, from {index_path} "
+            f"(search depth {SEARCH_DEPTH})"
+        )
     lines = [
-        f"Retrieval scores for {summary.scored} questions, from {index_path} (search depth {SEARCH_DEPTH})",
+        title,
         "",
         f"{'id':<{id_width}}  {'kind':<{kind_width}}  {'rank':>4}  trap",
     ]
