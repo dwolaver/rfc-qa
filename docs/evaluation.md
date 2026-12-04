@@ -301,7 +301,7 @@ The calibration sheet has 78 facts from 29 answered questions: 27 graded `stated
 No local judge has passed, so the script has no default judge, and correctness scores from these
 judges are unvalidated. Each judge marked facts `stated` that the answer doesn't say, reading them
 into a short answer from the question or the fact, and each missed at least two contradictions. Try
-a stronger judge, such as the cloud model chosen for step 6, the same way.
+a stronger judge, such as the cloud model chosen for step 4, the same way.
 
 ### Correctness from hand grades
 

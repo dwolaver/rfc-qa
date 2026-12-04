@@ -15,13 +15,23 @@ it does. The steps below improve and measure it, then deploy it.
   |
  [3] Embeddings / hybrid search, then status-aware retrieval
   |
- [4] HTTP API --> [5] Docker --> [6] Cloud + CD --> [7] Observability --> [8] Kubernetes
+ [4] Larger golden set, cloud LLM choice, abstention and grounding
   |
- [9] Deep evaluation (open-ended)
+ [5] HTTP API, with minimal observability   --+
+  |                                           |
+ [6] Docker                                   |
+  |                                           |  Deep evaluation, from the
+ [7] Cloud + CD                               |  end of step 4 onward
+  |                                           |
+ [8] Observability                            |
+  |                                           |
+ [9] Kubernetes (optional)                  --+
 ```
 
 The golden set comes early so that each retrieval change can be measured against it. Deep
-evaluation stays last because it is open-ended.
+evaluation starts at the end of step 4 and continues from then on. By then the larger golden set and
+the tuned model give it something stable to measure, and it keeps measuring as the system is served
+and deployed.
 
 ## Step 3: embeddings, hybrid search and status-aware retrieval
 
@@ -31,8 +41,8 @@ Step 3 is six changes, each measured against the golden set, and each changing o
    keyword search, on the golden set. It chose `nomic-embed-text`, with its task prefixes and each
    chunk's section heading, and `sqlite-vec` to keep the vectors in the index. The
    [comparison](evaluation.md#comparing-embedding-models) explains how to run it again.
-2. **A shared retrieval entry point** for `query()` and both scoring scripts, so the scripts measure
-   what a query runs. Its scores must reproduce the v0.3.0 baseline.
+2. **A shared retrieval entry point** (complete) for `query()` and both scoring scripts, so the
+   scripts measure what a query runs. Its scores reproduced the v0.3.0 baseline.
 3. **Embeddings at ingestion and vector search.** `rfc-ingest` embeds each chunk with
    `nomic-embed-text`, which makes Ollama a requirement for ingestion. Tests and CI use fake
    embeddings.
@@ -42,9 +52,31 @@ Step 3 is six changes, each measured against the golden set, and each changing o
    trap rate together with hit@5 for `version-specific` questions.
 6. **A release and its baseline.**
 
+## Step 4: golden set, cloud model, abstention and grounding
+
+Step 4 comes before the HTTP API, so the API serves answers that have been measured on a larger set,
+from the model it will run, and that decline when the passages don't support them. Its changes are
+in this order, because each depends on the ones before it:
+
+1. **Grow the golden set.** The owner writes the new questions, with more out-of-corpus questions in
+   particular. With about 8 questions of each kind, a difference of one or two is noise, and 7
+   out-of-corpus questions are too few to measure abstention. This comes first because every later
+   change in the step is measured on the larger set.
+2. **Repeat the embeddings comparison** on the larger set, to confirm `nomic-embed-text` or replace
+   it. It depends on change 1, because on the current set the models differ by about as much as the
+   noise.
+3. **Choose how the LLM runs in the cloud:** a GPU node, a small CPU model or a hosted API. It
+   depends on change 1, so the choice is measured on the larger set. A stronger model may also be
+   the judge that [no local model has passed](evaluation.md#calibration-results).
+4. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+   passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
+   out-of-corpus questions. It depends on change 3, because whether a model abstains depends on the
+   model, so it is tuned on the one that will serve answers.
+5. **A release and its baseline.** It depends on changes 1 to 4, and it is where deep evaluation
+   starts.
+
 ## Open questions
 
-- How the LLM runs in the cloud: a GPU node, a small CPU model, or a hosted API.
 - Chunk size, which has two limits to balance. Each chunk must fit the embedding model's 2,048-token
   context, which the longest chunk now uses about half of. The answer model must also fit its 5
   passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would sharpen matching

@@ -33,6 +33,10 @@ All notable changes to this project are recorded here. The format follows
   record it as `retrieval_method`. Older run files are still read.
 - The project supports Python 3.12 and later, not only 3.14, and CI tests it on 3.12 and 3.14. The
   lint and type checks judge the code against 3.12, so code that needs a newer Python fails them.
+- The [roadmap](docs/roadmap.md) adds a step 4 before the HTTP API: a larger golden set, a repeat of
+  the embeddings comparison, the choice of how the LLM runs in the cloud, and abstention and
+  grounding. The HTTP API, now step 5, includes a minimal slice of observability. Deep evaluation
+  runs from the end of step 4 onward instead of coming last, and Kubernetes is optional.
 
 ## [0.3.0] - 2026-12-02
 
