@@ -7,11 +7,11 @@ This guide covers setting up the project, running the tests and checks, and how 
 
 ## Setting up
 
-The project uses Python 3.14. To install the dependencies and the project's commands, and run the
-tests:
+The project supports Python 3.12 or later, and is developed on 3.14. To install the dependencies and
+the project's commands, and run the tests, with a `python3` that is 3.12 or later:
 
 ```
-python3.14 -m venv venv
+python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements-dev.txt
 pytest
@@ -75,8 +75,11 @@ printed, as a line in `.gitleaksignore` at the repository root. Only that findin
 Changes reach `main` through pull requests. On each pull request and each push to `main`, GitHub
 Actions runs three checks, without network access to external document sources:
 
-- `test` runs the tests.
-- `quality` runs the same lint, format and type checks as the pre-commit hook.
+- `test` runs the tests, once on Python 3.12 and once on 3.14, the oldest and newest supported
+  versions. Each run is its own check, `test (3.12)` and `test (3.14)`.
+- `quality` runs the same lint, format and type checks as the pre-commit hook. They judge the code
+  against Python 3.12, so syntax or a standard-library function that 3.12 lacks fails them, even on
+  3.14.
 - `secrets` scans every commit the pull request adds, or every commit pushed, with the same gitleaks
   version as the hook. A secret added in one commit and deleted in a later one still fails it.
 

@@ -10,7 +10,7 @@ the package from Python in [Using the library](library.md).
 ## Installing
 
 To use the commands without working on the code, install the project normally into a virtual
-environment on Python 3.14, either from a clone or from a wheel built from one:
+environment on Python 3.12 or later, either from a clone or from a wheel built from one:
 
 ```
 pip install .

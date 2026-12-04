@@ -31,6 +31,8 @@ All notable changes to this project are recorded here. The format follows
   retrieval that `query()` uses, so their scores follow any change to how passages are found. The
   retrieval scores' first line names the method, such as `keyword retrieval`, and answer run files
   record it as `retrieval_method`. Older run files are still read.
+- The project supports Python 3.12 and later, not only 3.14, and CI tests it on 3.12 and 3.14. The
+  lint and type checks judge the code against 3.12, so code that needs a newer Python fails them.
 
 ## [0.3.0] - 2026-12-02
 
