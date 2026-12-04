@@ -80,9 +80,17 @@ Sources:
   |
  [3] Embeddings / hybrid search, then status-aware retrieval
   |
- [4] HTTP API --> [5] Docker --> [6] Cloud + CD --> [7] Observability --> [8] Kubernetes
+ [4] Larger golden set, cloud LLM choice, abstention and grounding
   |
- [9] Deep evaluation (open-ended)
+ [5] HTTP API, with minimal observability   --+
+  |                                           |
+ [6] Docker                                   |
+  |                                           |  Deep evaluation, from the
+ [7] Cloud + CD                               |  end of step 4 onward
+  |                                           |
+ [8] Observability                            |
+  |                                           |
+ [9] Kubernetes (optional)                  --+
 ```
 
 [The roadmap](docs/roadmap.md) explains the order and lists the open questions.
