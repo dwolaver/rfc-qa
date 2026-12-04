@@ -9,9 +9,9 @@ the RFC sections used, and reports clearly when the indexed RFCs don't answer th
 
 ### Requirement: Retrieve passages for a question
 
-The service SHALL search the keyword index with the question and pass the top results, up to the
-configured retrieval limit, to the model. When the search returns no passages, the service SHALL
-report the question as not found without calling the model.
+The service SHALL retrieve passages for the question with passage retrieval and pass the top results,
+up to the configured retrieval limit, to the model. When retrieval returns no passages, the service
+SHALL report the question as not found without calling the model.
 
 #### Scenario: Passages retrieved
 
