@@ -1,7 +1,7 @@
 """Top-level query interface for rfc-qa.
 
 This is the service's main entry point. ``query`` is the programmatic API, and ``main`` is a thin
-console wrapper. A query retrieves RFC passages from the keyword index, asks the local model to
+console wrapper. A query retrieves RFC passages from the index, asks the local model to
 answer from them, and returns the answer with checked citations and timings.
 """
 
@@ -31,7 +31,8 @@ from rfc_qa.generation.answer_generator import (
     ModelSettings,
     generate_answer,
 )
-from rfc_qa.retrieval.keyword_index import read_metadata, search
+from rfc_qa.retrieval import retriever
+from rfc_qa.retrieval.keyword_index import read_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +228,7 @@ def _citation(chunk: Chunk) -> Citation:
 def _retrieve(clock: _Clock, index_path: str, user_query: str, limit: int) -> list[Chunk]:
     start = time.perf_counter()
     try:
-        chunks = [result.chunk for result in search(index_path, user_query, limit)]
+        chunks = [result.chunk for result in retriever.retrieve(index_path, user_query, limit)]
     finally:
         clock.retrieval_ms = _elapsed_ms(start)
     logger.info("Retrieved %d passages in %d ms", len(chunks), clock.retrieval_ms)

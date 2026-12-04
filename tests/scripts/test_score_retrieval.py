@@ -509,7 +509,7 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys):
     out, err = capsys.readouterr()
     index = os.path.join(data_dir, paths.INDEX_FILE)
     assert out == textwrap.dedent(f"""\
-        Retrieval scores for 3 questions, from {index} (search depth 20)
+        Retrieval scores for 3 questions, from {index} (keyword retrieval, search depth 20)
 
         id          kind              rank  trap
         not-found   direct               1  -
@@ -525,6 +525,12 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys):
         Skipped 1 out-of-corpus questions.
         """)
     assert err == ""
+
+
+def test_the_first_line_names_the_retrieval_method(data_dir, tmp_path, capsys):
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line.endswith("(keyword retrieval, search depth 20)")
 
 
 GOLDEN_WITH_FACTS = GOLDEN.replace(
