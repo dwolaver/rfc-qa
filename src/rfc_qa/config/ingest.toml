@@ -1,9 +1,10 @@
 # ==================================================================================================
-#  Ingestion settings: how the RFCs are cut into chunks
+#  Ingestion settings: how the RFCs are cut into chunks and embedded
 # ==================================================================================================
 #
 #  Read by rfc-ingest. Every number must be positive. The index records these values, so a query
-#  can check that its passages fit the model's context window (see query.toml).
+#  can check that its passages fit the model's context window (see query.toml), and embeds its
+#  question the same way the chunks were embedded.
 
 target_chunk_tokens = 1100   # the chunk size to aim for, in tokens (an integer)
 chars_per_token     = 1.6    # the average characters per token for this corpus (see below)
@@ -17,9 +18,21 @@ chars_per_token     = 1.6    # the average characters per token for this corpus 
 
 
 # --------------------------------------------------------------------------------------------------
-#  [embedding_model]   The model that chunks are sized for
+#  [embedding_model]   The Ollama model that embeds each chunk, and that chunks are sized for
 # --------------------------------------------------------------------------------------------------
 [embedding_model]
 
-name       = "nomic-embed-text"   # the model's name, recorded in the index
-max_tokens = 2048                 # the most tokens it accepts: target_chunk_tokens can't exceed it
+name       = "nomic-embed-text"   # Ollama model name, recorded in the index.
+                                  # Install it with `ollama pull nomic-embed-text`
+max_tokens = 2048                 # the most tokens it embeds: target_chunk_tokens can't exceed it,
+                                  # and it can't exceed the context Ollama reports for the model
+
+base_url        = "http://localhost:11434"   # Ollama's address. OLLAMA_BASE_URL replaces it when
+                                             # set, but this value is still required
+timeout_seconds = 120                        # how long to wait for each embedding call, in seconds
+
+#  The model expects a task prefix before each text. Either may be empty for a model that has none.
+#  Both are recorded in the index, and a query embeds its question with the recorded query_prefix.
+document_prefix = "search_document: "   # before each chunk, which is embedded after a line naming
+                                        # its RFC and section
+query_prefix    = "search_query: "      # before each question

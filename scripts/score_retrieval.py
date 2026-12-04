@@ -1,11 +1,12 @@
 """Score retrieval against the golden question set.
 
-Usage: python scripts/score_retrieval.py [--data-dir DIR] [--golden FILE] [-v]
+Usage: python scripts/score_retrieval.py [--data-dir DIR] [--config-dir DIR] [--golden FILE] [-v]
 
 The golden set, eval/golden.toml, lists questions and the RFC sections that answer them. This script
 checks the set's structure, checks that every labeled section is in the index, then retrieves
 passages for each question as a query does, and reports where the first expected section ranks. It
-needs a built index but no model. docs/evaluation.md describes the format and how to read the output.
+needs a built index, and Ollama with the index's embedding model to embed each question, but no answer
+model. docs/evaluation.md describes the format and how to read the output.
 """
 
 import argparse
@@ -20,6 +21,7 @@ from typing import Any
 from rfc_qa import paths
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
+from rfc_qa.query import load_query_config
 from rfc_qa.retrieval import retriever
 from rfc_qa.retrieval.keyword_index import SearchResult, read_section_texts
 
@@ -456,6 +458,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "directory.",
     )
     parser.add_argument(
+        "--config-dir",
+        help=f"Directory holding {paths.QUERY_CONFIG_FILE}, for Ollama's address. Defaults to "
+        f"${paths.CONFIG_DIR_ENV}, then the packaged defaults.",
+    )
+    parser.add_argument(
         "--golden", default=DEFAULT_GOLDEN, help="The golden set. Defaults to eval/golden.toml."
     )
     add_verbose_argument(parser)
@@ -464,6 +471,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     index_path = paths.resolve_data_dir(args.data_dir).file(paths.INDEX_FILE)
     try:
+        config_dir = paths.resolve_config_dir(args.config_dir)
+        service = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE)).embedding_service
         questions = load_golden_set(args.golden)
         problems = check_labels(questions, index_path)
         if problems:
@@ -474,7 +483,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for question in questions:
             if question.kind == OUT_OF_CORPUS:
                 continue
-            results = retriever.retrieve(index_path, question.question, SEARCH_DEPTH)
+            results = retriever.retrieve(index_path, question.question, SEARCH_DEPTH, service)
             _log_results(question, results)
             scores.append(score_question(question, results))
     except (GoldenSetError, RfcQaError) as exc:

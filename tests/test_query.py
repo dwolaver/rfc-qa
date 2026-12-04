@@ -6,7 +6,7 @@ from typing import ClassVar
 
 import pytest
 
-from rfc_qa import paths, query
+from rfc_qa import embedding, paths, query
 from rfc_qa.chunk import Chunk
 from rfc_qa.errors import (
     ConfigError,
@@ -19,8 +19,7 @@ from rfc_qa.generation import answer_generator
 from rfc_qa.query import QueryErrorCode, QueryResponse, Timings, load_query_config, main
 from rfc_qa.query import query as run_query
 from rfc_qa.retrieval import retriever
-from rfc_qa.retrieval.keyword_index import build_index
-from tests.conftest import split_stderr, write_toml
+from tests.conftest import build_vector_index, split_stderr, write_toml
 
 CONFIG = {
     "retrieval": {"limit": 3},
@@ -79,8 +78,7 @@ _MISSING = object()
 def _data_dir(path, metadata=None):
     """Build a fixture index as ``index.db`` in a new data directory at ``path``."""
     path.mkdir()
-    metadata = {"target_chunk_tokens": 1100} if metadata is None else metadata
-    build_index(CHUNKS, metadata, str(path / "index.db"))
+    build_vector_index(CHUNKS, path / "index.db", metadata)
     return str(path)
 
 
@@ -90,6 +88,15 @@ def data_dir(tmp_path, monkeypatch):
     directory = _data_dir(tmp_path / "data")
     monkeypatch.setenv(paths.DATA_DIR_ENV, directory)
     return directory
+
+
+@pytest.fixture
+def empty_index(tmp_path, monkeypatch):
+    """Select a data directory whose index has no chunks, so that nothing is retrieved."""
+    directory = tmp_path / "empty"
+    directory.mkdir()
+    build_vector_index([], directory / "index.db")
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(directory))
 
 
 @pytest.fixture
@@ -344,8 +351,8 @@ def test_retrieved_chunks_and_settings_reach_the_model(setup):
     assert settings.model == "llama3.2"
 
 
-def test_nothing_retrieved_is_not_found_without_a_model_call(setup):
-    response = run_query("zzzzqqqq")
+def test_nothing_retrieved_is_not_found_without_a_model_call(setup, empty_index):
+    response = run_query("What does 404 mean?")
     assert (response.success, response.found, response.citations) == (True, False, [])
     assert response.answer == answer_generator.NOT_FOUND_ANSWER
     assert setup.calls == []
@@ -375,8 +382,8 @@ def test_answered_query_is_not_marked_rejected(setup):
     assert run_query("What does a 404 status code mean?").answer_rejected is False
 
 
-def test_nothing_retrieved_is_not_marked_rejected(setup):
-    assert run_query("zzzzqqqq").answer_rejected is False
+def test_nothing_retrieved_is_not_marked_rejected(setup, empty_index):
+    assert run_query("What does 404 mean?").answer_rejected is False
 
 
 def test_failure_is_not_marked_rejected(setup):
@@ -397,7 +404,7 @@ def test_missing_index(tmp_path, monkeypatch, setup):
     assert setup.calls == []
 
 
-@pytest.mark.parametrize("metadata", [{}, {"target_chunk_tokens": "many"}])
+@pytest.mark.parametrize("metadata", [{"target_chunk_tokens": None}, {"target_chunk_tokens": "many"}])
 def test_index_without_a_usable_chunk_token_target(tmp_path, monkeypatch, setup, metadata):
     data_dir = _data_dir(tmp_path / "old", metadata=metadata)
     monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
@@ -424,7 +431,7 @@ def test_unreadable_index(tmp_path, monkeypatch, setup):
 
 
 def test_search_failure_is_index_unavailable_with_retrieval_timing(monkeypatch, setup):
-    def broken_search(path, text, limit):
+    def broken_search(path, text, limit, service):
         raise IndexUnavailableError(f"Failed to search index {path!r}: disk I/O error.")
 
     monkeypatch.setattr(retriever, "retrieve", broken_search)
@@ -434,6 +441,30 @@ def test_search_failure_is_index_unavailable_with_retrieval_timing(monkeypatch, 
     assert "disk I/O error" in response.error_string
     assert response.timings is not None
     assert response.timings.retrieval_ms is not None
+
+
+def test_unreachable_ollama_at_retrieval_is_model_unavailable(setup, fake_ollama):
+    fake_ollama.reachable = False
+    response = run_query("What does 404 mean?")
+    assert response.error_code is QueryErrorCode.MODEL_UNAVAILABLE
+    assert response.error_string == (
+        "Can't reach Ollama at http://localhost:11434. Start Ollama, for example with `ollama serve`."
+    )
+    assert response.timings is not None
+    assert response.timings.retrieval_ms is not None
+    assert setup.calls == []
+
+
+def test_question_is_embedded_at_the_configured_address(setup, fake_ollama, monkeypatch):
+    seen = []
+
+    def post(url, body, timeout):
+        seen.append(url)
+        return fake_ollama.post_json(url, body, timeout)
+
+    monkeypatch.setattr(embedding, "_post_json", post)
+    run_query("What does 404 mean?")
+    assert seen == ["http://localhost:11434/api/embed"]
 
 
 def _fail_with_config(tmp_path, monkeypatch):
@@ -543,8 +574,8 @@ def test_cold_start_threshold(setup, load_ms, cold):
     assert timings.cold_start is cold
 
 
-def test_no_model_call_timings(setup):
-    timings = run_query("zzzzqqqq").timings
+def test_no_model_call_timings(setup, empty_index):
+    timings = run_query("What does 404 mean?").timings
     assert timings is not None
     assert timings.retrieval_ms is not None
     assert (timings.model_load_ms, timings.generation_ms, timings.prompt_tokens, timings.answer_tokens) == (
@@ -583,8 +614,8 @@ def test_main_prints_a_cold_start_note(setup, capsys):
     assert "the model was loaded for this query, which took 4.9 seconds" in capsys.readouterr().out
 
 
-def test_main_not_found_exits_zero(setup, capsys):
-    assert main(["zzzzqqqq"]) == 0
+def test_main_not_found_exits_zero(setup, empty_index, capsys):
+    assert main(["What does 404 mean?"]) == 0
     captured = capsys.readouterr()
     assert captured.out.strip() == answer_generator.NOT_FOUND_ANSWER
     assert captured.err == ""
@@ -734,9 +765,9 @@ def test_rejected_answer_is_logged(setup, caplog):
     )
 
 
-def test_nothing_retrieved_is_logged_without_a_model_record(setup, caplog):
+def test_nothing_retrieved_is_logged_without_a_model_record(setup, empty_index, caplog):
     caplog.set_level(logging.INFO, logger="rfc_qa")
-    run_query("zzzzqqqq")
+    run_query("What does 404 mean?")
     progress = _query_records(caplog)
     assert len(progress) == 1
     assert re.fullmatch(r"Retrieved 0 passages in \d+ ms", progress[0])

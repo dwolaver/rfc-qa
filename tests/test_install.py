@@ -2,7 +2,8 @@
 
 These tests build a wheel, install it with its dependencies into a fresh virtual environment, and
 run the commands from an empty directory. They need PyPI, for the build backend and the
-dependencies, but no document source or model. They're skipped unless RFC_QA_INSTALL_TESTS=1.
+dependencies, but no document source or model: the fake Ollama in tests/fake_ollama.py answers the
+embedding calls over HTTP. They're skipped unless RFC_QA_INSTALL_TESTS=1.
 """
 
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import REPO_ROOT
+from tests.fake_ollama import FakeOllama, serve
 
 pytestmark = [
     pytest.mark.install,
@@ -41,11 +43,13 @@ class Install:
     data_home: Path
     env: dict[str, str]
 
-    def run(self, command: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def run(self, command: str, *args: str, ollama: str | None = None) -> subprocess.CompletedProcess[str]:
+        """Run an installed command, with Ollama at ``ollama`` if given, or unreachable otherwise."""
+        env = self.env if ollama is None else {**self.env, "OLLAMA_BASE_URL": ollama}
         return subprocess.run(
             [str(self.venv / "bin" / command), *args],
             cwd=self.work,
-            env=self.env,
+            env=env,
             capture_output=True,
             text=True,
             timeout=300,
@@ -143,17 +147,29 @@ def _seed_corpus(install: Install) -> int:
 def test_commands_run_with_the_packaged_defaults(install):
     count = _seed_corpus(install)
 
-    ingested = install.run("rfc-ingest")
-    assert ingested.returncode == 0, ingested.stderr
-    assert f"Indexed {count} RFCs" in ingested.stdout
-    assert (install.data_home / "rfc-qa" / "index.db").is_file()
+    # Without Ollama, ingestion stops before writing an index.
+    refused = install.run("rfc-ingest")
+    assert refused.returncode == 1
+    assert f"Can't reach Ollama at {UNREACHABLE_OLLAMA}" in refused.stderr
+    assert not (install.data_home / "rfc-qa" / "index.db").exists()
 
-    searched = install.run("rfc-search", "Hypertext Transfer Protocol")
-    assert searched.returncode == 0, searched.stderr
-    assert "RFC " in searched.stdout
+    with serve(FakeOllama()) as ollama:
+        ingested = install.run("rfc-ingest", ollama=ollama)
+        assert ingested.returncode == 0, ingested.stderr
+        assert f"Indexed {count} RFCs" in ingested.stdout
+        assert (install.data_home / "rfc-qa" / "index.db").is_file()
 
-    # The configuration and the index are both found, so the query only fails at the model.
-    asked = install.run("rfc-query", "What is the Hypertext Transfer Protocol?")
-    assert asked.returncode == 1
-    assert f"Can't reach Ollama at {UNREACHABLE_OLLAMA}" in asked.stderr
+        searched = install.run("rfc-search", "Hypertext Transfer Protocol", ollama=ollama)
+        assert searched.returncode == 0, searched.stderr
+        assert "RFC " in searched.stdout
+
+        # The configuration, the index and the embedding model are all found, so the query only fails
+        # at the answer model, which the fake Ollama doesn't have.
+        asked = install.run("rfc-query", "What is the Hypertext Transfer Protocol?", ollama=ollama)
+        assert asked.returncode == 1
+        assert "Model 'llama3.2' isn't installed in Ollama." in asked.stderr
+
+    keyword = install.run("rfc-search", "Hypertext Transfer Protocol", "--method", "keyword")
+    assert keyword.returncode == 0, keyword.stderr
+    assert "RFC " in keyword.stdout
     assert list(install.work.iterdir()) == []

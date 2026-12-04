@@ -11,7 +11,7 @@ from tests.conftest import REPO_ROOT
 COMMANDS = {
     "rfc-ingest": "rfc_qa.ingestion.ingest:main",
     "rfc-query": "rfc_qa.query:main",
-    "rfc-search": "rfc_qa.retrieval.keyword_index:main",
+    "rfc-search": "rfc_qa.retrieval.search_command:main",
 }
 
 # Python files allowed at the repository root. Service code belongs in the rfc_qa package in src/.
@@ -140,6 +140,9 @@ def test_the_comment_check_finds_uncommented_lines(text, missing):
         "rfc_qa.ingestion.chunker",
         "rfc_qa.ingestion.ingest",
         "rfc_qa.retrieval.keyword_index",
+        "rfc_qa.retrieval.retriever",
+        "rfc_qa.retrieval.search_command",
+        "rfc_qa.embedding",
         "rfc_qa.generation.answer_generator",
         "rfc_qa.query",
         "rfc_qa.chunk",

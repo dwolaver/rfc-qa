@@ -1,11 +1,13 @@
 import os
+import shutil
 import textwrap
 
 import pytest
 
 from rfc_qa import paths
 from rfc_qa.chunk import Chunk
-from rfc_qa.retrieval.keyword_index import SearchResult, build_index
+from rfc_qa.retrieval import retriever
+from rfc_qa.retrieval.keyword_index import SearchResult, search
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     ROOT,
@@ -22,6 +24,7 @@ from scripts.score_retrieval import (
     summarize,
     unsupported_quotes,
 )
+from tests.conftest import build_vector_index
 
 VALID = """
 [[question]]
@@ -495,21 +498,32 @@ question = "How does QUIC multiplex streams?"
 def data_dir(tmp_path):
     directory = tmp_path / "data"
     directory.mkdir()
-    build_index(INDEX_CHUNKS, {"embedding_model_name": "test"}, str(directory / paths.INDEX_FILE))
+    build_vector_index(INDEX_CHUNKS, directory / paths.INDEX_FILE)
     return str(directory)
+
+
+@pytest.fixture
+def keyword_ranking(monkeypatch):
+    """Rank by keyword search, so that the ranks a test expects are easy to see. The report still names
+    the method passage retrieval uses."""
+
+    def by_keyword(index_path, question, limit, service):
+        return search(index_path, question, limit)
+
+    monkeypatch.setattr(retriever, "retrieve", by_keyword)
 
 
 def _run(data_dir, golden, *extra):
     return main(["--data-dir", data_dir, "--golden", golden, *extra])
 
 
-def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys):
+def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys, keyword_ranking):
     golden = _write(tmp_path, GOLDEN)
     assert _run(data_dir, golden) == 0
     out, err = capsys.readouterr()
     index = os.path.join(data_dir, paths.INDEX_FILE)
     assert out == textwrap.dedent(f"""\
-        Retrieval scores for 3 questions, from {index} (keyword retrieval, search depth 20)
+        Retrieval scores for 3 questions, from {index} (vector retrieval, search depth 20)
 
         id          kind              rank  trap
         not-found   direct               1  -
@@ -530,7 +544,38 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys):
 def test_the_first_line_names_the_retrieval_method(data_dir, tmp_path, capsys):
     assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
     first_line = capsys.readouterr().out.splitlines()[0]
-    assert first_line.endswith("(keyword retrieval, search depth 20)")
+    assert first_line.endswith("(vector retrieval, search depth 20)")
+
+
+def test_questions_are_embedded_through_ollama(data_dir, tmp_path, fake_ollama, capsys):
+    fake_ollama.embedded.clear()
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    assert fake_ollama.embedded == [
+        "search_query: What does 404 not found mean?",
+        "search_query: How is the body size given?",
+        "search_query: How is a session resumption done?",
+    ]
+
+
+def test_unreachable_ollama_scores_nothing_and_exits_1(data_dir, tmp_path, fake_ollama, capsys):
+    fake_ollama.reachable = False
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 1
+    assert capsys.readouterr() == (
+        "",
+        "Can't reach Ollama at http://localhost:11434. Start Ollama, for example with `ollama serve`.\n",
+    )
+
+
+def test_config_dir_gives_the_address(data_dir, tmp_path, fake_ollama, capsys):
+    config_dir = tmp_path / "config"
+    shutil.copytree(str(paths.packaged_config_dir()), config_dir)
+    query_toml = config_dir / "query.toml"
+    query_toml.write_text(
+        query_toml.read_text().replace('"http://localhost:11434"', '"http://staging:11434"'), encoding="utf-8"
+    )
+    fake_ollama.reachable = False
+    assert _run(data_dir, _write(tmp_path, GOLDEN), "--config-dir", str(config_dir)) == 1
+    assert "Can't reach Ollama at http://staging:11434." in capsys.readouterr().err
 
 
 GOLDEN_WITH_FACTS = GOLDEN.replace(
@@ -549,7 +594,7 @@ def test_key_facts_do_not_change_the_scores(data_dir, tmp_path, capsys):
     assert capsys.readouterr().out == without
 
 
-def test_main_exits_0_when_nothing_is_found(data_dir, tmp_path, capsys):
+def test_main_exits_0_when_nothing_is_found(data_dir, tmp_path, capsys, keyword_ranking):
     golden = _write(
         tmp_path, _with(_head("direct", "zebra") + _expected('rfc = 9110, section = "8.6", quote = "x"'))
     )
@@ -606,7 +651,7 @@ def test_main_reads_the_data_directory_from_the_environment(data_dir, tmp_path, 
     assert f"from {os.path.join(data_dir, paths.INDEX_FILE)} " in capsys.readouterr().out
 
 
-def test_v_shows_each_questions_top_results(data_dir, tmp_path, capsys):
+def test_v_shows_each_questions_top_results(data_dir, tmp_path, capsys, keyword_ranking):
     assert _run(data_dir, _write(tmp_path, GOLDEN), "-v") == 0
     err = capsys.readouterr().err.splitlines()
     assert "INFO rfc_qa.score_retrieval: resumption: How is a session resumption done?" in err

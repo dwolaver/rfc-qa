@@ -5,7 +5,10 @@ import re
 
 import pytest
 
-from rfc_qa import paths
+from rfc_qa import embedding, paths
+from rfc_qa.embedding import EmbeddingService
+from rfc_qa.retrieval.keyword_index import build_index
+from tests.fake_ollama import DIMENSIONS, FAKE_DIGEST, FakeOllama, fake_vector
 
 # The repository checkout that holds these tests. The package itself doesn't know about it.
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +33,46 @@ def isolated_default_data_dir(tmp_path_factory, monkeypatch):
     directory = str(tmp_path_factory.mktemp("default-data") / "rfc-qa")
     monkeypatch.setattr(paths, "default_data_dir", lambda: directory)
     return directory
+
+
+# Where tests send embedding calls. The fake_ollama fixture answers them.
+TEST_SERVICE = EmbeddingService("http://ollama.test:11434", 30)
+
+# What an index built by build_vector_index records, as ingestion would record it.
+VECTOR_METADATA = {
+    "embedding_model_name": "nomic-embed-text",
+    "embedding_model_digest": FAKE_DIGEST,
+    "embedding_dimensions": DIMENSIONS,
+    "embedding_max_tokens": 2048,
+    "document_prefix": "search_document: ",
+    "query_prefix": "search_query: ",
+    "target_chunk_tokens": 1100,
+}
+
+
+def build_vector_index(chunks, path, metadata=None):
+    """Build an index at ``path`` with the fake Ollama's vectors, as ingestion would, and return its path.
+
+    ``metadata`` adds to or replaces :data:`VECTOR_METADATA`, and a value of ``None`` leaves a key out.
+    """
+    chunks = list(chunks)
+    vectors = [
+        embedding.normalize(fake_vector(embedding.document_text(c, "search_document: "))) for c in chunks
+    ]
+    recorded = {
+        key: value for key, value in {**VECTOR_METADATA, **(metadata or {})}.items() if value is not None
+    }
+    build_index(chunks, recorded, str(path), vectors)
+    return str(path)
+
+
+@pytest.fixture(autouse=True)
+def fake_ollama(monkeypatch):
+    """Answer every embedding call with the fake Ollama, so that no test needs Ollama or a model."""
+    fake = FakeOllama()
+    monkeypatch.setattr(embedding, "_get_json", fake.get_json)
+    monkeypatch.setattr(embedding, "_post_json", fake.post_json)
+    return fake
 
 
 @pytest.fixture

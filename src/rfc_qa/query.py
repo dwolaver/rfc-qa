@@ -18,6 +18,7 @@ from typing import Any
 from rfc_qa import paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
+from rfc_qa.embedding import EmbeddingService
 from rfc_qa.errors import (
     ConfigError,
     IndexUnavailableError,
@@ -108,6 +109,11 @@ class QueryResponse:
 class QueryConfig:
     retrieval_limit: int
     model: ModelSettings
+
+    @property
+    def embedding_service(self) -> EmbeddingService:
+        """The Ollama that embeds each question: the same one that answers it."""
+        return EmbeddingService(self.model.base_url, self.model.timeout_seconds)
 
 
 def _positive_integer(value: object, name: str) -> int:
@@ -225,10 +231,11 @@ def _citation(chunk: Chunk) -> Citation:
     )
 
 
-def _retrieve(clock: _Clock, index_path: str, user_query: str, limit: int) -> list[Chunk]:
+def _retrieve(clock: _Clock, index_path: str, user_query: str, config: QueryConfig) -> list[Chunk]:
     start = time.perf_counter()
     try:
-        chunks = [result.chunk for result in retriever.retrieve(index_path, user_query, limit)]
+        results = retriever.retrieve(index_path, user_query, config.retrieval_limit, config.embedding_service)
+        chunks = [result.chunk for result in results]
     finally:
         clock.retrieval_ms = _elapsed_ms(start)
     logger.info("Retrieved %d passages in %d ms", len(chunks), clock.retrieval_ms)
@@ -241,7 +248,7 @@ def _answer(user_query: str, config: QueryConfig, index_path: str) -> QueryRespo
         budget_error = _budget_error(config, _chunk_token_target(index_path))
         if budget_error is not None:
             return _failure(QueryErrorCode.CONFIG_INVALID, budget_error, clock.timings())
-        chunks = _retrieve(clock, index_path, user_query, config.retrieval_limit)
+        chunks = _retrieve(clock, index_path, user_query, config)
         if not chunks:
             return _not_found(clock.timings())
         model_start = time.perf_counter()

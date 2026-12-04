@@ -15,7 +15,7 @@ from rfc_qa.errors import ModelResponseError, ModelUnavailableError
 from rfc_qa.generation import answer_generator
 from rfc_qa.query import Citation, QueryErrorCode, QueryResponse
 from rfc_qa.retrieval import retriever
-from rfc_qa.retrieval.keyword_index import SearchResult, build_index, search
+from rfc_qa.retrieval.keyword_index import SearchResult
 from scripts import score_answers, score_retrieval
 from scripts.score_answers import (
     ABSTAINED,
@@ -33,7 +33,7 @@ from scripts.score_answers import (
     summarize,
 )
 from scripts.score_retrieval import SEARCH_DEPTH, Label, Question, Score
-from tests.conftest import write_toml
+from tests.conftest import TEST_SERVICE, build_vector_index, write_toml
 
 LIMIT = 5
 
@@ -324,7 +324,7 @@ def run(tmp_path, monkeypatch):
     """
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    build_index(INDEX_CHUNKS, {"target_chunk_tokens": 1100}, str(data_dir / paths.INDEX_FILE))
+    build_vector_index(INDEX_CHUNKS, data_dir / paths.INDEX_FILE)
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     write_toml(config_dir / paths.QUERY_CONFIG_FILE, CONFIG)
@@ -397,14 +397,14 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     index = os.path.join(run.data_dir, paths.INDEX_FILE)
     first_line = (
         f"Answer scores for 3 questions, from {index}, with llama3.2 (a80c4f17acd5) and 3 passages per query "
-        "from keyword retrieval"
+        "from vector retrieval"
     )
     assert out == textwrap.dedent(f"""\
         {first_line}
 
         id          kind              rank  outcome     cause       stale  cited
         not-found   direct               1  correct     -           -      1/1
-        resumption  stale-trap           2  wrong-cite  generation  yes    0/1
+        resumption  stale-trap           1  wrong-cite  generation  yes    0/1
         quic        out-of-corpus        -  abstained   -           -      -
 
         cited correctly  1/2 (0.50)    misses: retrieval 0, generation 1
@@ -426,7 +426,7 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     header, *questions = run.lines()
     assert header["type"] == "run"
     assert (header["model"], header["model_digest"], header["retrieval_limit"]) == ("llama3.2", DIGEST, 3)
-    assert header["retrieval_method"] == "keyword"
+    assert header["retrieval_method"] == "vector"
     assert header["ollama_base_url"] == "http://localhost:11434"
     assert (header["golden"], header["index"]) == (str(run.golden), index)
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", header["started_at"])
@@ -464,8 +464,10 @@ def test_the_default_run_file_is_in_the_data_directory(run, capsys):
 def test_the_scorers_top_results_are_the_passages_query_sent(run):
     assert run.main("--output", run.output) == 0
     index = os.path.join(run.data_dir, paths.INDEX_FILE)
+    assert len(run.sent) == 3
     for question, sent in run.sent.items():
-        assert [result.chunk.chunk_id for result in search(index, question, SEARCH_DEPTH)][:3] == sent
+        results = retriever.retrieve(index, question, SEARCH_DEPTH, TEST_SERVICE)
+        assert [result.chunk.chunk_id for result in results][:3] == sent
 
 
 # A ranking unlike keyword search's, which puts the 404 section last and the obsolete RFC above its
@@ -476,7 +478,7 @@ FAKE_RANKING = ["rfc9110-s8.6-p0", "rfc8446-s2.2-p0", "rfc9846-s2.2-p0", "rfc911
 def test_a_query_and_both_scorers_follow_one_ranking(run, monkeypatch, capsys):
     """Replacing passage retrieval once changes what a query sends, retrieval's ranks and the causes."""
 
-    def fake_retrieve(index_path, question, limit):
+    def fake_retrieve(index_path, question, limit, service):
         return [SearchResult(CHUNKS_BY_ID[chunk_id], 0.0) for chunk_id in FAKE_RANKING[:limit]]
 
     monkeypatch.setattr(retriever, "retrieve", fake_retrieve)
@@ -506,9 +508,10 @@ def test_a_rejected_answer_is_recorded(run):
     assert (first["outcome"], first["response"]["answer_rejected"]) == ("rejected", True)
 
 
-def test_an_out_of_corpus_question_with_no_passages_is_not_sent_to_the_model(run):
+def test_an_out_of_corpus_question_is_sent_with_the_nearest_passages(run):
+    """Vector search finds passages for every question, so the model decides whether to decline."""
     assert run.main("--output", run.output) == 0
-    assert "How does QUIC multiplex streams?" not in run.sent
+    assert len(run.sent["How does QUIC multiplex streams?"]) == 3
     assert run.lines()[3]["outcome"] == "abstained"
 
 

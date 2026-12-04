@@ -426,9 +426,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         for question in questions:
             retrieval = None
             if question.kind != OUT_OF_CORPUS:
-                retrieval = score_question(
-                    question, retriever.retrieve(index_path, question.question, SEARCH_DEPTH)
+                results = retriever.retrieve(
+                    index_path, question.question, SEARCH_DEPTH, config.embedding_service
                 )
+                retrieval = score_question(question, results)
             response = query(question.question, config_dir=selected_config_dir, data_dir=data_dir.path)
             if not response.success and response.error_code in STOPPING_ERRORS:
                 raise ScoringError(f"Stopped at question {question.id!r}: {response.error_string}")

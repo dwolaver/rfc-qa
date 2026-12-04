@@ -7,7 +7,7 @@ import tomllib
 
 import pytest
 
-from rfc_qa import paths
+from rfc_qa import embedding, paths
 from rfc_qa.errors import ConfigError, DownloadError, IndexBuildError, IngestError
 from rfc_qa.ingestion import ingest
 from rfc_qa.ingestion.ingest import (
@@ -17,8 +17,9 @@ from rfc_qa.ingestion.ingest import (
     main,
     run_ingestion,
 )
-from rfc_qa.retrieval.keyword_index import read_metadata, search
+from rfc_qa.retrieval.keyword_index import read_chunks, read_metadata, search, vector_search
 from tests.conftest import split_stderr, write_toml
+from tests.fake_ollama import DIMENSIONS, FAKE_DIGEST, fake_vector, token_count
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -26,8 +27,16 @@ ENTRIES = [
     {"number": 793, "family": "tcp", "title": "Transmission Control Protocol"},
     {"number": 9110, "family": "http", "title": "HTTP Semantics"},
 ]
+EMBEDDING_MODEL = {
+    "name": "nomic-embed-text",
+    "max_tokens": 2048,
+    "base_url": "http://ollama.test:11434",
+    "timeout_seconds": 60,
+    "document_prefix": "search_document: ",
+    "query_prefix": "search_query: ",
+}
 CONFIG = {
-    "embedding_model": {"name": "nomic-embed-text", "max_tokens": 2048},
+    "embedding_model": EMBEDDING_MODEL,
     "chars_per_token": 2.7,
     "target_chunk_tokens": 1100,
 }
@@ -43,6 +52,12 @@ def _config(tmp_path, data):
 
 def _modified_config(**changes):
     return {**CONFIG, **changes}
+
+
+def _model_config(**changes):
+    """CONFIG with ``changes`` to its embedding_model section. A value of None removes the setting."""
+    model = {**EMBEDDING_MODEL, **changes}
+    return {**CONFIG, "embedding_model": {k: v for k, v in model.items() if v is not None}}
 
 
 # --- Manifest (tasks 1.1 and 1.2) ---
@@ -131,7 +146,7 @@ def test_fractional_ratio_rounds_down(tmp_path):
 
 def test_different_model_changes_the_limit_without_code(tmp_path):
     data = {
-        "embedding_model": {"name": "other-model", "max_tokens": 512},
+        "embedding_model": {**EMBEDDING_MODEL, "name": "other-model", "max_tokens": 512},
         "chars_per_token": 4,
         "target_chunk_tokens": 400,
     }
@@ -159,13 +174,42 @@ def test_target_above_model_limit_reports_both_values(tmp_path):
         {"embedding_model": None},
         {"embedding_model": {"max_tokens": 2048}},
         {"embedding_model": {"name": "x"}},
-        {"embedding_model": {"name": "x", "max_tokens": -1}},
-        {"embedding_model": {"name": "x", "max_tokens": "2048"}},
+        {"embedding_model": {**EMBEDDING_MODEL, "max_tokens": -1}},
+        {"embedding_model": {**EMBEDDING_MODEL, "max_tokens": "2048"}},
     ],
 )
 def test_invalid_config_is_rejected(tmp_path, changes):
     with pytest.raises(ConfigError, match="Config"):
         _config(tmp_path, _modified_config(**changes))
+
+
+@pytest.mark.parametrize(
+    ("changes", "named"),
+    [
+        ({"base_url": None}, "embedding_model.base_url"),
+        ({"base_url": " "}, "embedding_model.base_url"),
+        ({"timeout_seconds": None}, "embedding_model.timeout_seconds"),
+        ({"timeout_seconds": 0}, "embedding_model.timeout_seconds"),
+        ({"document_prefix": None}, "embedding_model.document_prefix"),
+        ({"query_prefix": 3}, "embedding_model.query_prefix"),
+    ],
+)
+def test_invalid_embedding_service_setting_is_named(tmp_path, changes, named):
+    with pytest.raises(ConfigError, match=f"Config {named} must be"):
+        _config(tmp_path, _model_config(**changes))
+
+
+def test_empty_prefixes_are_accepted(tmp_path):
+    config = _config(tmp_path, _model_config(document_prefix="", query_prefix=""))
+    assert (config.document_prefix, config.query_prefix) == ("", "")
+
+
+def test_ollama_base_url_replaces_the_configured_address(tmp_path, monkeypatch):
+    assert _config(tmp_path, CONFIG).service.base_url == "http://ollama.test:11434"
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://elsewhere:11434")
+    assert _config(tmp_path, CONFIG).service.base_url == "http://elsewhere:11434"
+    monkeypatch.setenv("OLLAMA_BASE_URL", "")
+    assert _config(tmp_path, CONFIG).service.base_url == "http://ollama.test:11434"
 
 
 @pytest.mark.parametrize("key", ["chars_per_token", "target_chunk_tokens", "embedding_model"])
@@ -179,6 +223,8 @@ def test_real_config_loads():
     config = load_config(paths.packaged_config_dir() / "ingest.toml")
     assert config.embedding_model_name == "nomic-embed-text"
     assert config.max_chunk_chars > 0
+    assert config.service.base_url == "http://localhost:11434"
+    assert (config.document_prefix, config.query_prefix) == ("search_document: ", "search_query: ")
 
 
 # --- Pipeline (task 5.1) ---
@@ -276,6 +322,79 @@ def test_index_records_the_configuration(workspace):
     assert metadata["max_chunk_chars"] == "2970"
 
 
+def test_index_records_how_its_vectors_were_made(workspace):
+    _run(workspace)
+    metadata = read_metadata(workspace["index"])
+    assert metadata["embedding_model_digest"] == FAKE_DIGEST
+    assert metadata["embedding_dimensions"] == str(DIMENSIONS)
+    assert metadata["document_prefix"] == "search_document: "
+    assert metadata["query_prefix"] == "search_query: "
+
+
+def test_every_chunk_is_embedded_with_its_prefix_and_heading(workspace, fake_ollama):
+    summary = _run(workspace)
+    chunks = read_chunks(workspace["index"])
+    assert len(chunks) == summary.chunk_count
+    assert fake_ollama.embedded == [embedding.document_text(chunk, "search_document: ") for chunk in chunks]
+    first = fake_ollama.embedded[0]
+    assert first.startswith(
+        f"search_document: RFC {chunks[0].rfc_number} section {chunks[0].section_number}: "
+    )
+    best = vector_search(workspace["index"], embedding.normalize(fake_vector(fake_ollama.embedded[0])), 1)
+    assert best[0].chunk == chunks[0]
+
+
+def _index_bytes(workspace):
+    _run(workspace)
+    return pathlib.Path(workspace["index"]).read_bytes()
+
+
+def test_unreachable_ollama_fails_and_keeps_the_earlier_index(workspace, fake_ollama, capsys):
+    before = _index_bytes(workspace)
+    capsys.readouterr()
+    fake_ollama.reachable = False
+    assert main(_main_args(workspace)) == 1
+    assert capsys.readouterr() == (
+        "",
+        "Can't reach Ollama at http://ollama.test:11434. Start Ollama, for example with `ollama serve`.\n",
+    )
+    assert pathlib.Path(workspace["index"]).read_bytes() == before
+    assert os.listdir(workspace["data_dir"]) == ["index.db", "rfcs"]
+
+
+def test_missing_model_fails_before_downloading(workspace, fake_ollama, capsys):
+    del fake_ollama.models["nomic-embed-text"]
+    assert main(_main_args(workspace)) == 1
+    assert "Run `ollama pull nomic-embed-text`" in capsys.readouterr().err
+    assert workspace["downloads"] == []
+    assert fake_ollama.embedded == []
+
+
+def test_token_limit_above_the_models_context_reports_both(workspace, fake_ollama):
+    fake_ollama.context_length = 1024
+    with pytest.raises(ConfigError, match=r"max_tokens \(2048\) exceeds the context .* \(1024\)"):
+        _run(workspace)
+    assert workspace["downloads"] == []
+    assert fake_ollama.embedded == []
+
+
+def test_chunk_too_long_names_the_chunk_and_the_model(workspace, fake_ollama):
+    before = _index_bytes(workspace)
+    texts = {
+        embedding.document_text(chunk, "search_document: "): chunk
+        for chunk in read_chunks(workspace["index"])
+    }
+    longest = max(texts, key=token_count)
+    fake_ollama.max_tokens = token_count(longest) - 1
+    chunk = texts[longest]
+    expected = f"RFC {chunk.rfc_number}: nomic-embed-text can't embed chunk {chunk.chunk_id} whole."
+    with pytest.raises(IngestError) as excinfo:
+        _run(workspace)
+    assert str(excinfo.value).startswith(expected)
+    assert "exceeds the context length" in str(excinfo.value)
+    assert pathlib.Path(workspace["index"]).read_bytes() == before
+
+
 def test_chunks_respect_the_configured_maximum(workspace, tmp_path):
     workspace["config"] = write_toml(
         tmp_path / "config.toml", _modified_config(chars_per_token=1, target_chunk_tokens=60)
@@ -335,7 +454,7 @@ def test_unreadable_rfc_names_the_rfc(workspace, monkeypatch, capsys):
 
 
 def test_failed_index_build_prints_once(workspace, monkeypatch, capsys):
-    def fail_build(chunks, metadata, path):
+    def fail_build(chunks, metadata, path, vectors):
         raise IndexBuildError(f"Failed to build index {path!r}: disk full")
 
     monkeypatch.setattr(ingest, "build_index", fail_build)
@@ -531,10 +650,15 @@ def test_ingestion_is_logged(workspace, caplog):
     summary = _run(workspace)
     records = [(r.levelno, r.getMessage()) for r in caplog.records if r.name == "rfc_qa.ingestion.ingest"]
     assert records[0] == (logging.INFO, f"2 RFCs in the manifest {workspace['corpus']!r}")
-    assert records[-1] == (logging.INFO, f"Chunked 2 RFCs into {summary.chunk_count} chunks")
-    per_rfc = [message for level, message in records[1:-1]]
+    assert records[1] == (logging.INFO, f"Embedding with nomic-embed-text, digest {FAKE_DIGEST}")
+    chunked = records.index((logging.INFO, f"Chunked 2 RFCs into {summary.chunk_count} chunks"))
+    per_rfc = [message for level, message in records[2:chunked]]
     assert [message.split(":")[0] for message in per_rfc] == ["RFC 793", "RFC 9110"]
-    assert all(level == logging.DEBUG for level, _ in records[1:-1])
+    assert all(level == logging.DEBUG for level, _ in records[2:chunked])
+    assert records[-1] == (
+        logging.INFO,
+        f"Embedded {summary.chunk_count} of {summary.chunk_count} chunks with nomic-embed-text",
+    )
     chunk_counts = [int(message.split(", ")[1].split()[0]) for message in per_rfc]
     assert sum(chunk_counts) == summary.chunk_count
 

@@ -24,8 +24,21 @@ All notable changes to this project are recorded here. The format follows
   data directory, and never changes the index. Its first comparison, in
   `eval/experiments/compare-embeddings-2026-12-03.txt`, chose `nomic-embed-text` and `sqlite-vec`
   for the embedding search in roadmap step 3. [Evaluation](docs/evaluation.md) explains how to run it.
+- `rfc-search --method keyword`, which searches by keyword as `rfc-search` used to and needs no
+  Ollama, and `rfc-search --config-dir`, which names the query configuration whose Ollama address it
+  uses.
+- `scripts/score_retrieval.py --config-dir`, which names the query configuration whose Ollama address
+  it embeds questions through.
 
 ### Changed
+
+- Queries find passages by meaning rather than by shared words. `rfc-ingest` embeds every passage
+  with `nomic-embed-text` through Ollama and keeps the vectors in `index.db`, and a query, `rfc-search`
+  and the scoring scripts rank passages by their similarity to the question. The retrieval method is
+  now named `vector`. To upgrade, run `ollama pull nomic-embed-text` and then `rfc-ingest` again: an
+  index built earlier is rejected, with a message saying so. `rfc-ingest` now needs Ollama, and a
+  custom `ingest.toml` needs the new `embedding_model` settings `base_url`, `timeout_seconds`,
+  `document_prefix` and `query_prefix`.
 
 - `scripts/score_retrieval.py` and `scripts/score_answers.py` rank each question with the same
   retrieval that `query()` uses, so their scores follow any change to how passages are found. The
