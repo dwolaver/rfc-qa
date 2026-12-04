@@ -29,7 +29,7 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.query import QueryErrorCode, QueryResponse, load_query_config, query
-from rfc_qa.retrieval.keyword_index import search
+from rfc_qa.retrieval import retriever
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
@@ -75,7 +75,7 @@ GENERATION = "generation"
 class AnswerScore:
     """How one question's answer scored.
 
-    ``rank`` is the first expected section's rank in a search of the index, or ``None`` when it isn't
+    ``rank`` is the first expected section's rank in passage retrieval, or ``None`` when it isn't
     in the first 20 results or the question is out-of-corpus. ``cause`` is set only for an answerable
     question that isn't correct. ``cited_expected`` counts the expected sections the answer cited.
     """
@@ -408,6 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "model": config.model.model,
                 "model_digest": digest,
                 "ollama_base_url": config.model.base_url,
+                "retrieval_method": retriever.METHOD,
                 "retrieval_limit": config.retrieval_limit,
                 "commit": commit,
                 "working_tree_changed": changed,
@@ -417,14 +418,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(
             f"Answer scores for {len(questions)} questions, from {index_path}, with {config.model.model} "
-            f"({digest[:12]}) and {config.retrieval_limit} passages per query"
+            f"({digest[:12]}) and {config.retrieval_limit} passages per query from {retriever.METHOD} "
+            "retrieval"
         )
         print()
         print(format_header(width), flush=True)
         for question in questions:
             retrieval = None
             if question.kind != OUT_OF_CORPUS:
-                retrieval = score_question(question, search(index_path, question.question, SEARCH_DEPTH))
+                retrieval = score_question(
+                    question, retriever.retrieve(index_path, question.question, SEARCH_DEPTH)
+                )
             response = query(question.question, config_dir=selected_config_dir, data_dir=data_dir.path)
             if not response.success and response.error_code in STOPPING_ERRORS:
                 raise ScoringError(f"Stopped at question {question.id!r}: {response.error_string}")

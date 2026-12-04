@@ -5,8 +5,8 @@
 The golden question set, [`eval/golden.toml`](../eval/golden.toml), is a fixed list of questions,
 each labeled with the RFC sections that answer it. Three scripts score against it:
 
-- `scripts/score_retrieval.py` searches the index with each question and reports where the first
-  correct section ranks. Each change to retrieval runs it before and after, so the change can show
+- `scripts/score_retrieval.py` retrieves passages for each question as a query does, and reports
+  where the first correct section ranks. Each change to retrieval runs it before and after, so the change can show
   what it improved and what it made worse. It reads only the index, needs no model, and gives the
   same result on every run against the same index.
 - `scripts/score_answers.py` asks each question through `query()` and scores the answer by the
@@ -18,6 +18,11 @@ each labeled with the RFC sections that answer it. Three scripts score against i
   [Comparing embedding models](#comparing-embedding-models). It needs Ollama.
 
 Each release's scores are recorded in [Baselines](baselines.md), for later changes to compare with.
+
+Retrieval scoring and answer scoring rank questions with the same retrieval that `query()` uses, so a
+change to how retrieval works changes the scores with it. Retrieval scoring's first line names the
+method, such as `keyword retrieval`, and so does each answer run. A script that compares methods side
+by side, such as `compare_embeddings.py`, may call a method directly instead.
 
 ## Running the scores
 
@@ -100,9 +105,11 @@ what it finished. By default it's a new file in `eval-runs/` in the data directo
 repository, named by the time it started, such as `answers-20261128T144235Z.jsonl`. `--output`
 names another file.
 
-The first line describes the run: the model and its digest, the Ollama address, the number of
-passages per query, the commit and whether the working tree had changes, the golden set and the
-index. Each later line is one question, with its retrieval rank, the full response and its scores.
+The first line describes the run: the model and its digest, the Ollama address, the retrieval
+method and the number of passages per query, the commit and whether the working tree had changes,
+the golden set and the index. Older runs, such as the v0.3.0 baseline's, don't record the
+retrieval method, which was then always keyword search, and they're still read. Each later line is one question, with its retrieval
+rank, the full response and its scores.
 Paths are recorded without your home directory, so a run file can be committed: a file in the
 repository is relative to its root, such as `eval/golden.toml`, and one elsewhere in your home
 directory starts with `~`, such as `~/.local/share/rfc-qa/index.db`.
@@ -123,8 +130,9 @@ abstained        1/7 (0.14) of out-of-corpus, 4/33 (0.12) of answerable
 rejected         1/40 (0.03)    errors 0/40 (0.00)
 ```
 
-- **rank:** the rank of the first expected section in a search of the first 20 results, as
-  retrieval scoring reports it. It's `-` when none was found, and for `out-of-corpus` questions.
+- **rank:** the rank of the first expected section in the first 20 results of retrieval, as
+  retrieval scoring reports it. A query sends the model the first of those same results, so a rank
+  within the passages per query means the model saw an expected section. It's `-` when none was found, and for `out-of-corpus` questions.
 - **outcome:** for a question the corpus answers:
   - `correct`: the answer cites at least one expected section.
   - `wrong-cite`: it answered, but cites no expected section.

@@ -1,11 +1,11 @@
-"""Score keyword retrieval against the golden question set.
+"""Score retrieval against the golden question set.
 
 Usage: python scripts/score_retrieval.py [--data-dir DIR] [--golden FILE] [-v]
 
 The golden set, eval/golden.toml, lists questions and the RFC sections that answer them. This script
-checks the set's structure, checks that every labeled section is in the index, then searches the
-index with each question and reports where the first expected section ranks. It needs a built index
-but no model. docs/evaluation.md describes the format and how to read the output.
+checks the set's structure, checks that every labeled section is in the index, then retrieves
+passages for each question as a query does, and reports where the first expected section ranks. It
+needs a built index but no model. docs/evaluation.md describes the format and how to read the output.
 """
 
 import argparse
@@ -20,7 +20,8 @@ from typing import Any
 from rfc_qa import paths
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
-from rfc_qa.retrieval.keyword_index import SearchResult, read_section_texts, search
+from rfc_qa.retrieval import retriever
+from rfc_qa.retrieval.keyword_index import SearchResult, read_section_texts
 
 # Under the package's logger, so that -v shows these records as it does the commands'.
 logger = logging.getLogger("rfc_qa.score_retrieval")
@@ -407,7 +408,7 @@ def format_report(
     if title is None:
         title = (
             f"Retrieval scores for {summary.scored} questions, from {index_path} "
-            f"(search depth {SEARCH_DEPTH})"
+            f"({retriever.METHOD} retrieval, search depth {SEARCH_DEPTH})"
         )
     lines = [
         title,
@@ -448,7 +449,7 @@ def _log_results(question: Question, results: Sequence[SearchResult]) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Score retrieval against the golden set: 0 once scored, 1 for a problem with the set or the index."""
-    parser = argparse.ArgumentParser(description="Score keyword retrieval against the golden question set.")
+    parser = argparse.ArgumentParser(description="Score retrieval against the golden question set.")
     parser.add_argument(
         "--data-dir",
         help=f"Directory holding {paths.INDEX_FILE}. Defaults to ${paths.DATA_DIR_ENV}, then the user data "
@@ -473,7 +474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for question in questions:
             if question.kind == OUT_OF_CORPUS:
                 continue
-            results = search(index_path, question.question, SEARCH_DEPTH)
+            results = retriever.retrieve(index_path, question.question, SEARCH_DEPTH)
             _log_results(question, results)
             scores.append(score_question(question, results))
     except (GoldenSetError, RfcQaError) as exc:

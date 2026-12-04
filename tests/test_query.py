@@ -18,6 +18,7 @@ from rfc_qa.errors import (
 from rfc_qa.generation import answer_generator
 from rfc_qa.query import QueryErrorCode, QueryResponse, Timings, load_query_config, main
 from rfc_qa.query import query as run_query
+from rfc_qa.retrieval import retriever
 from rfc_qa.retrieval.keyword_index import build_index
 from tests.conftest import split_stderr, write_toml
 
@@ -426,7 +427,7 @@ def test_search_failure_is_index_unavailable_with_retrieval_timing(monkeypatch, 
     def broken_search(path, text, limit):
         raise IndexUnavailableError(f"Failed to search index {path!r}: disk I/O error.")
 
-    monkeypatch.setattr(query, "search", broken_search)
+    monkeypatch.setattr(retriever, "retrieve", broken_search)
     response = run_query("What does 404 mean?")
     assert response.error_code is QueryErrorCode.INDEX_UNAVAILABLE
     assert response.error_string is not None

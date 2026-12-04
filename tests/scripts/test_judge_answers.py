@@ -1022,10 +1022,10 @@ def _graded_sheet(judging, tmp_path):
     return sheet
 
 
-def _other_run(tmp_path, answers=None):
-    """A run that isn't the graded one: a different start time, and any answers replaced."""
+def _other_run(tmp_path, answers=None, header=None):
+    """A run that isn't the graded one: a different start time, and any answers or header fields replaced."""
     lines = [dict(line) for line in RUN_LINES]
-    lines[0] = lines[0] | {"started_at": "2026-12-02T15:17:36+00:00"}
+    lines[0] = lines[0] | {"started_at": "2026-12-02T15:17:36+00:00"} | (header or {})
     for line in lines[1:]:
         if line["id"] in (answers or {}):
             line["response"] = line["response"] | {"answer": answers[line["id"]]}
@@ -1097,6 +1097,20 @@ def test_grades_accepts_another_run_with_the_same_answers(judging, tmp_path, cap
         "The run isn't the one the sheet was written for, but every graded answer is the same."
     )
     assert "resumption  stale-trap        wrong-cite  wrong          0/1" in out
+
+
+def test_a_run_with_or_without_the_retrieval_method_is_read(judging, tmp_path, capsys):
+    """A sheet graded on a run from before the method was recorded applies to a run that records it."""
+    assert "retrieval_method" not in RUN_LINES[0]
+    sheet = _graded_sheet(judging, tmp_path)
+    newer = _other_run(tmp_path, header={"retrieval_method": "keyword"})
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 0
+    assert _grades(judging, sheet, newer) == 0
+    assert judging.main() == 0
+    with open(newer, encoding="utf-8") as source, open(judging.run_path, "w", encoding="utf-8") as run:
+        run.write(source.read())
+    assert judging.main() == 0
 
 
 def test_grades_refuses_a_run_whose_answer_changed(judging, tmp_path, capsys):

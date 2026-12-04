@@ -14,8 +14,9 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError
 from rfc_qa.generation import answer_generator
 from rfc_qa.query import Citation, QueryErrorCode, QueryResponse
-from rfc_qa.retrieval.keyword_index import build_index, search
-from scripts import score_answers
+from rfc_qa.retrieval import retriever
+from rfc_qa.retrieval.keyword_index import SearchResult, build_index, search
+from scripts import score_answers, score_retrieval
 from scripts.score_answers import (
     ABSTAINED,
     ANSWERED,
@@ -394,8 +395,12 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     assert run.main("--output", run.output) == 0
     out, err = capsys.readouterr()
     index = os.path.join(run.data_dir, paths.INDEX_FILE)
+    first_line = (
+        f"Answer scores for 3 questions, from {index}, with llama3.2 (a80c4f17acd5) and 3 passages per query "
+        "from keyword retrieval"
+    )
     assert out == textwrap.dedent(f"""\
-        Answer scores for 3 questions, from {index}, with llama3.2 (a80c4f17acd5) and 3 passages per query
+        {first_line}
 
         id          kind              rank  outcome     cause       stale  cited
         not-found   direct               1  correct     -           -      1/1
@@ -421,6 +426,7 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     header, *questions = run.lines()
     assert header["type"] == "run"
     assert (header["model"], header["model_digest"], header["retrieval_limit"]) == ("llama3.2", DIGEST, 3)
+    assert header["retrieval_method"] == "keyword"
     assert header["ollama_base_url"] == "http://localhost:11434"
     assert (header["golden"], header["index"]) == (str(run.golden), index)
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", header["started_at"])
@@ -460,6 +466,35 @@ def test_the_scorers_top_results_are_the_passages_query_sent(run):
     index = os.path.join(run.data_dir, paths.INDEX_FILE)
     for question, sent in run.sent.items():
         assert [result.chunk.chunk_id for result in search(index, question, SEARCH_DEPTH)][:3] == sent
+
+
+# A ranking unlike keyword search's, which puts the 404 section last and the obsolete RFC above its
+# replacement.
+FAKE_RANKING = ["rfc9110-s8.6-p0", "rfc8446-s2.2-p0", "rfc9846-s2.2-p0", "rfc9110-s15.5.5-p0"]
+
+
+def test_a_query_and_both_scorers_follow_one_ranking(run, monkeypatch, capsys):
+    """Replacing passage retrieval once changes what a query sends, retrieval's ranks and the causes."""
+
+    def fake_retrieve(index_path, question, limit):
+        return [SearchResult(CHUNKS_BY_ID[chunk_id], 0.0) for chunk_id in FAKE_RANKING[:limit]]
+
+    monkeypatch.setattr(retriever, "retrieve", fake_retrieve)
+    run.answers["What does 404 not found mean?"] = None
+
+    assert score_retrieval.main(["--data-dir", run.data_dir, "--golden", str(run.golden)]) == 0
+    report = capsys.readouterr().out
+    assert "not-found   direct               4  -" in report
+    assert "resumption  stale-trap           3  yes" in report
+
+    assert run.main("--output", run.output) == 0
+    assert run.sent["What does 404 not found mean?"] == FAKE_RANKING[:3]
+    not_found = run.lines()[1]
+    assert (not_found["retrieval_rank"], not_found["outcome"], not_found["cause"]) == (
+        4,
+        "abstained",
+        "retrieval",
+    )
 
 
 def test_a_rejected_answer_is_recorded(run):

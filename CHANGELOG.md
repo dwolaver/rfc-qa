@@ -25,6 +25,13 @@ All notable changes to this project are recorded here. The format follows
   `eval/experiments/compare-embeddings-2026-12-03.txt`, chose `nomic-embed-text` and `sqlite-vec`
   for the embedding search in roadmap step 3. [Evaluation](docs/evaluation.md) explains how to run it.
 
+### Changed
+
+- `scripts/score_retrieval.py` and `scripts/score_answers.py` rank each question with the same
+  retrieval that `query()` uses, so their scores follow any change to how passages are found. The
+  retrieval scores' first line names the method, such as `keyword retrieval`, and answer run files
+  record it as `retrieval_method`. Older run files are still read.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
