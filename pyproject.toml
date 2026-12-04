@@ -7,7 +7,7 @@ name = "rfc-qa"
 version = "0.3.0"
 description = "Answer questions from the RFCs with checked citations."
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["platformdirs", "requests"]
@@ -48,6 +48,9 @@ mypy_path = "src"
 files = ["src", "scripts", "tests"]
 explicit_package_bases = true
 warn_unused_configs = true
+# Check against the oldest supported Python, so that a standard-library name it lacks fails here
+# rather than only in CI's 3.12 run. ruff reads its target version from requires-python instead.
+python_version = "3.12"
 strict = true
 # A type: ignore must name the error it suppresses. strict also fails one that isn't needed.
 enable_error_code = ["ignore-without-code"]

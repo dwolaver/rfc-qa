@@ -57,7 +57,7 @@ def _verify(content: bytes, headers: Mapping[str, str], rfc_number: int) -> None
     if declared_length is not None:
         try:
             expected: int | None = int(declared_length)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             expected = None
         if expected is not None and expected != len(content):
             raise DownloadError(

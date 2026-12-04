@@ -48,7 +48,7 @@ interfaces, with diagrams and the key decisions behind it. In short:
 
 ## Quick start
 
-In a virtual environment on Python 3.14, with [Ollama](https://ollama.com) running locally:
+In a virtual environment on Python 3.12 or later, with [Ollama](https://ollama.com) running locally:
 
 ```
 pip install .

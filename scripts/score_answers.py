@@ -290,7 +290,7 @@ def model_digest(settings: ModelSettings) -> str:
 def _git(*args: str) -> str | None:
     try:
         result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True)
-    except OSError, subprocess.CalledProcessError:
+    except (OSError, subprocess.CalledProcessError):
         return None
     return result.stdout
 

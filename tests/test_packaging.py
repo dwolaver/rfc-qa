@@ -36,6 +36,14 @@ def test_each_command_loads_to_a_callable(name):
     assert callable(entry_point.load())
 
 
+def test_the_package_supports_python_3_12_and_later():
+    try:
+        distribution = metadata.distribution("rfc-qa")
+    except metadata.PackageNotFoundError:
+        pytest.skip("rfc-qa is not installed; run pip install -r requirements-dev.txt")
+    assert distribution.metadata["Requires-Python"] == ">=3.12"
+
+
 def test_no_service_modules_at_the_repository_root():
     root_modules = {name for name in os.listdir(REPO_ROOT) if name.endswith(".py")}
     assert root_modules <= ROOT_MODULE_ALLOW_LIST
