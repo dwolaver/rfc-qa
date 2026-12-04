@@ -359,7 +359,7 @@ def test_unreachable_ollama_fails_and_keeps_the_earlier_index(workspace, fake_ol
         "Can't reach Ollama at http://ollama.test:11434. Start Ollama, for example with `ollama serve`.\n",
     )
     assert pathlib.Path(workspace["index"]).read_bytes() == before
-    assert os.listdir(workspace["data_dir"]) == ["index.db", "rfcs"]
+    assert sorted(os.listdir(workspace["data_dir"])) == ["index.db", "rfcs"]
 
 
 def test_missing_model_fails_before_downloading(workspace, fake_ollama, capsys):
