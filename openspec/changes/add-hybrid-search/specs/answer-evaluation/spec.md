@@ -31,15 +31,30 @@ sheet graded. Every other entry SHALL be left ungraded.
 
 A sheet written with grades carried over SHALL name both the run it was written for and the sheet its
 verdicts came from, and the command SHALL report how many entries it carried over and how many are
-left to grade. An earlier sheet with an ungraded or misspelled verdict SHALL be rejected, naming each
-such entry, with no sheet written and exit status 1.
+left to grade.
 
 #### Scenario: Counts reported
 
 - **WHEN** a sheet is written with 70 entries, 52 of them carried over
 - **THEN** the command reports that it carried over 52 grades and that 18 entries are left to grade
 
+### Requirement: Carry grades over only from a valid sheet
+
+An earlier sheet with an ungraded or misspelled verdict, or with two entries for the same fact of the
+same question, SHALL be rejected, naming each such entry, with no sheet written and exit status 1. A
+sheet written for a run with no facts to grade SHALL still be a sheet that can be carried over from.
+
 #### Scenario: Earlier sheet not fully graded
 
 - **WHEN** the earlier sheet has an entry whose verdict is empty
 - **THEN** the command names that entry, writes no sheet, and exits with status 1
+
+#### Scenario: Earlier sheet grading a fact twice
+
+- **WHEN** the earlier sheet has two entries for the same fact of the same question
+- **THEN** the command names the later entry, writes no sheet, and exits with status 1
+
+#### Scenario: Carrying over from a sheet with no facts
+
+- **WHEN** a run in which every question abstained gets a sheet, and a later run's sheet carries over from it
+- **THEN** both sheets are written, and every entry of the later one is left ungraded

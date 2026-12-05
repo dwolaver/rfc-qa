@@ -353,7 +353,7 @@ of the same question, and the run's answer is the same, word for word, as the on
 entry is left with `verdict = ""`: a changed answer, a question the earlier run didn't answer, or a fact
 reworded since. The sheet's `[carried_from]` table names the earlier sheet and its SHA-256, and the
 command prints how many grades it carried over and how many are left. An earlier sheet with any
-ungraded or misspelled verdict is refused, with status 1. Once the rest are graded, `grades` reports
+ungraded or misspelled verdict, or with two entries for the same fact, is refused, with status 1. Once the rest are graded, `grades` reports
 from the new sheet as from any other.
 
 ## Comparing embedding models

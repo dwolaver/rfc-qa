@@ -1337,4 +1337,37 @@ def test_carrying_over_to_a_run_with_no_judged_answers(judging, tmp_path, capsys
         f"Grading sheet with 0 facts saved to {carried}: carried over 0 grades from {earlier}, "
         "and 0 left to grade.\n"
     )
-    assert "grade" not in tomllib.loads(carried.read_text(encoding="utf-8"))
+    assert tomllib.loads(carried.read_text(encoding="utf-8"))["grade"] == []
+    later = _other_run(tmp_path)
+    status, next_sheet = _carry(judging, carried, later, tmp_path, name="next.toml")
+    assert status == 0
+    assert _verdicts(next_sheet) == {
+        ("not-found", 1): "",
+        ("not-found", 2): "",
+        ("resumption", 1): "",
+    }
+
+
+def test_a_sheet_with_no_facts_to_grade_is_still_a_sheet(judging, tmp_path, capsys):
+    text = judge_answers.format_sheet("run.jsonl", "abc", [])
+    assert tomllib.loads(text)["grade"] == []
+
+
+def test_an_earlier_sheet_grading_a_fact_twice_is_refused(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    text = earlier.read_text(encoding="utf-8")
+    start = text.index("\n[[grade]]\n")
+    first = text[start : text.index("\n[[grade]]\n", start + 1)]
+    earlier.write_text(
+        text + "\n" + first.replace('verdict = "stated"', 'verdict = "contradicted"'), encoding="utf-8"
+    )
+    capsys.readouterr()
+    status, carried = _carry(judging, earlier, _other_run(tmp_path), tmp_path)
+    assert status == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        err.splitlines()[0]
+        == "grade 4 ('not-found' fact 1) grades a fact that an earlier entry already grades."
+    )
+    assert not carried.exists()

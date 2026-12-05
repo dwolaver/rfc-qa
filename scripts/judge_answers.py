@@ -500,6 +500,8 @@ def read_carried_grades(path: str) -> CarriedGrades:
             problems.append(
                 f"{name} has the verdict {entry.get('verdict')!r}: set it to stated, missing or contradicted."
             )
+        elif (entry["id"], entry["key_fact"]) in entries:
+            problems.append(f"{name} grades a fact that an earlier entry already grades.")
         else:
             entries[entry["id"], entry["key_fact"]] = (entry["answer"], entry["verdict"])
     if problems:
@@ -522,25 +524,13 @@ def format_sheet(
     Each verdict is empty, or with ``carried`` the earlier sheet's verdict for the same fact of the same
     question when the run's answer is the same, word for word.
     """
-    lines = [
-        SHEET_HEADER,
-        f"run = {_toml_string(os.path.basename(run_path))}",
-        f'run_sha256 = "{run_sha256}"',
-    ]
-    if carried is not None:
-        lines += [
-            "",
-            "# Verdicts already filled in were carried over from this sheet, for answers that didn't change.",
-            "[carried_from]",
-            f"sheet = {_toml_string(recorded_path(carried.path))}",
-            f'sha256 = "{carried.sha256}"',
-        ]
+    grades: list[str] = []
     for answer, question in selected:
         if not is_judged(question, answer.outcome):
             continue
         for position, fact in enumerate(question.key_facts, start=1):
             verdict = carried.verdict(question.id, fact.fact, answer.answer or "") if carried else ""
-            lines += [
+            grades += [
                 "",
                 "[[grade]]",
                 f"id = {_toml_string(question.id)}",
@@ -550,7 +540,23 @@ def format_sheet(
                 f"key_fact = {_toml_string(fact.fact)}",
                 f"verdict = {_toml_string(verdict)}",
             ]
-    return "\n".join(lines) + "\n"
+    lines = [
+        SHEET_HEADER,
+        f"run = {_toml_string(os.path.basename(run_path))}",
+        f'run_sha256 = "{run_sha256}"',
+    ]
+    if not grades:
+        # With no facts to grade there are no [[grade]] entries, so say so, and the sheet still reads as one.
+        lines.append("grade = []")
+    if carried is not None:
+        lines += [
+            "",
+            "# Verdicts already filled in were carried over from this sheet, for answers that didn't change.",
+            "[carried_from]",
+            f"sheet = {_toml_string(recorded_path(carried.path))}",
+            f'sha256 = "{carried.sha256}"',
+        ]
+    return "\n".join(lines + grades) + "\n"
 
 
 def default_sheet_path(run_path: str) -> str:
@@ -943,9 +949,7 @@ def run_sheet(args: argparse.Namespace) -> int:
     selected, _ = select_questions(answers, {question.id: question for question in questions})
     text = format_sheet(args.run, run_sha256, selected, carried)
     entries = sum(len(q.key_facts) for answer, q in selected if is_judged(q, answer.outcome))
-    # A run with no judged answers has no [[grade]] entries, so the sheet has no grade array.
-    grades = tomllib.loads(text).get("grade", []) if carried else []
-    filled = sum(entry["verdict"] != "" for entry in grades)
+    filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
         with open(output, "x", encoding="utf-8") as file:
