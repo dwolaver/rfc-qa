@@ -27,8 +27,9 @@ Some of the decisions that shaped the result:
   can replace.
 - **Enforcing the review order.** A change is archived on its branch before it merges, and a required
   check fails until it is, rather than relying on remembering.
-- **A pinned model for the architecture document.** `ARCHITECTURE.md` is regenerated from the code at
-  each release, only by one pinned model, and a script refuses the result from any other.
+- **An architecture document that keeps up with the code.** Each change updates `ARCHITECTURE.md`
+  in its own pull request, and a check before each release compares the whole file with the code. It
+  replaced an earlier process, in which one pinned model regenerated the file at each release.
 
 [How this was built](docs/how-it-was-built.md) has the full account and every decision. The record
 is public: the [archived proposals and designs](openspec/changes/archive/) show each decision with
@@ -109,7 +110,7 @@ Sources:
 | [Evaluation](docs/evaluation.md) | The golden question set, scoring retrieval and answers against it, judging answers against key facts, and adding a question |
 | [Baselines](docs/baselines.md) | The evaluation scores recorded for each release, starting with v0.3.0, for later changes to compare with |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setting up, the tests, the lint, type and secret checks, and how a change reaches `main` |
-| [Releasing](docs/releasing.md) | The release steps, including updating `ARCHITECTURE.md` |
+| [Releasing](docs/releasing.md) | The release steps, including the drift check of `ARCHITECTURE.md` |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release, and what's changed since the last one |
 | [SECURITY.md](SECURITY.md) | Supported versions, reporting a vulnerability privately, and leaked secrets |
 

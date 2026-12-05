@@ -57,6 +57,15 @@ All notable changes to this project are recorded here. The format follows
   the embeddings comparison, the choice of how the LLM runs in the cloud, and abstention and
   grounding. The HTTP API, now step 5, includes a minimal slice of observability. Deep evaluation
   runs from the end of step 4 onward instead of coming last, and Kubernetes is optional.
+- `ARCHITECTURE.md` is updated in each change that affects it, in the same pull request, like the
+  other documents. Before a release, the `update-architecture` skill checks the whole file against
+  the code and fixes what has drifted, on any model, as [Releasing](docs/releasing.md) describes. The
+  file's last line now names only the release it was checked for.
+
+### Removed
+
+- `scripts/update_architecture.py`, and the pinned model it enforced for `ARCHITECTURE.md`. Run the
+  `update-architecture` skill in Claude Code instead.
 
 ## [0.3.0] - 2026-12-02
 

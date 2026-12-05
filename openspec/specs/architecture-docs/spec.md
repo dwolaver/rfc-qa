@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Keeps an `ARCHITECTURE.md` that describes the system as the source code shows it, produced only by a
-pinned model, with key decisions whose assumptions are reviewed at each release.
+Keeps an `ARCHITECTURE.md` that describes the system as the source code shows it, kept current by
+each change and checked for drift at each release, with key decisions whose assumptions are reviewed
+at each release.
 
 ## Requirements
 

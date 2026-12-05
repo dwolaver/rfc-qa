@@ -72,6 +72,13 @@ These decisions were mine, and they shaped the result:
   a run refuses to go ahead on any other. Switching models should be a deliberate decision that gets
   a more thorough review. Claude Code skills can't yet refuse to run on the wrong model, so I asked
   for a small script to enforce it, with comments saying it can be removed once they can.
+- **Reversing the pin.** After three releases I judged the process too heavy, and the pin
+  impractical in the long term: model IDs change every few months, and each change meant a full
+  regeneration and review. I decided to remove the script and the pin, and to have each change update
+  `ARCHITECTURE.md` in its own pull request, like the other documents, so that the file stays close to
+  the code and is reviewed with the code that changed it. The release step became a drift check, which
+  any model can run. A rule adds a task for the file to every change, which says so when a change
+  doesn't affect it, so that a forgotten update can't pass for one that wasn't needed.
 - **Key decisions to revisit.** I asked for a table of key decisions, each with the assumption that
   could make it wrong, so that they can be reviewed as things change. Only I mark a decision as
   reviewed, and I reviewed and marked all 15 for v0.1.0.
