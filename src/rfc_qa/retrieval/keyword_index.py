@@ -45,6 +45,11 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
     content_rowid='id',
     tokenize='porter unicode61'
 );
+CREATE TABLE obsolete_rfcs (
+    rfc INTEGER NOT NULL,
+    obsoleted_by INTEGER NOT NULL,
+    PRIMARY KEY (rfc, obsoleted_by)
+);
 """
 
 # Each chunk's vector, at unit length, as 32-bit floats. Written only when ingestion embeds the chunks.
@@ -86,6 +91,7 @@ def _write_index(
     chunks: Sequence[Chunk],
     metadata: Mapping[str, object],
     vectors: Sequence[Sequence[float]] | None,
+    obsolete: Mapping[int, Iterable[int]],
 ) -> None:
     connection = sqlite3.connect(path)
     try:
@@ -105,6 +111,10 @@ def _write_index(
             ],
         )
         connection.execute("INSERT INTO chunks_fts (chunks_fts) VALUES ('rebuild')")
+        connection.executemany(
+            "INSERT INTO obsolete_rfcs (rfc, obsoleted_by) VALUES (?, ?)",
+            sorted((rfc, by) for rfc, replacing in obsolete.items() for by in set(replacing)),
+        )
         if vectors is not None:
             connection.executescript(_VECTOR_SCHEMA)
             connection.executemany(
@@ -124,13 +134,16 @@ def build_index(
     metadata: Mapping[str, object],
     path: str,
     vectors: Sequence[Sequence[float]] | None = None,
+    obsolete: Mapping[int, Iterable[int]] | None = None,
 ) -> None:
     """Write ``chunks``, ``metadata`` and, if given, each chunk's vector to a new index at ``path``,
     replacing it atomically.
 
     ``vectors`` must hold one unit-length vector for each chunk, in the same order. An index built
-    without them supports keyword search only. Raises :class:`~rfc_qa.errors.IndexBuildError` on
-    failure, leaving any existing index unchanged and no temporary file behind.
+    without them supports keyword search only. ``obsolete`` maps each obsolete RFC to the RFCs that
+    obsolete it, and is recorded even when empty, so that the index says which RFCs are current.
+    Raises :class:`~rfc_qa.errors.IndexBuildError` on failure, leaving any existing index unchanged
+    and no temporary file behind.
     """
     chunks = list(chunks)
     if vectors is not None and len(vectors) != len(chunks):
@@ -142,7 +155,7 @@ def build_index(
             dir=os.path.dirname(os.path.abspath(path)), prefix=".index.", suffix=".tmp"
         )
         os.close(tmp_fd)
-        _write_index(tmp_path, chunks, metadata, vectors)
+        _write_index(tmp_path, chunks, metadata, vectors, obsolete or {})
         os.replace(tmp_path, path)
     except (OSError, sqlite3.Error) as exc:
         if tmp_path is not None and os.path.exists(tmp_path):
@@ -177,6 +190,33 @@ def read_metadata(path: str) -> dict[str, str]:
         raise _unreadable("read", path, exc) from exc
     finally:
         connection.close()
+
+
+def obsolete_rfcs(path: str) -> dict[int, frozenset[int]]:
+    """Return each obsolete RFC in the index, mapped to the corpus RFCs that obsolete it.
+
+    Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the index is missing, can't be read, or
+    was built before it recorded which RFCs are obsolete.
+    """
+    connection = _connect_read_only(path)
+    try:
+        has_status = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'obsolete_rfcs'"
+        ).fetchone()
+        if has_status is None:
+            raise IndexUnavailableError(
+                f"The index at {path!r} doesn't record which RFCs are obsolete, because it was built "
+                "before status-aware ranking. Run rfc-ingest again to rebuild it."
+            )
+        rows = connection.execute("SELECT rfc, obsoleted_by FROM obsolete_rfcs").fetchall()
+    except sqlite3.Error as exc:
+        raise _unreadable("read", path, exc) from exc
+    finally:
+        connection.close()
+    status: dict[int, set[int]] = {}
+    for rfc, by in rows:
+        status.setdefault(int(rfc), set()).add(int(by))
+    return {rfc: frozenset(replacing) for rfc, replacing in status.items()}
 
 
 def list_sections(path: str) -> set[tuple[int, str]]:

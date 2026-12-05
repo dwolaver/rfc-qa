@@ -8,10 +8,15 @@ Retrieval ranks by one of :data:`METHODS`, :data:`METHOD` unless a caller choose
 ranks chunks by the similarity of their vectors to the question's, ``keyword`` by BM25, and ``hybrid``
 fuses the two rankings. The question is embedded with the model and question prefix the index records,
 so it's always embedded as the chunks were.
+
+After any method, status-aware ranking can move passages from obsolete RFCs below current ones,
+except from an RFC the question names. :data:`STATUS_AWARE` says whether it does unless a caller
+chooses.
 """
 
 import logging
-from collections.abc import Sequence
+import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from rfc_qa import embedding
@@ -32,6 +37,23 @@ METHODS = ("vector", "keyword", "hybrid")
 # How many results of each method hybrid search fuses, whatever the limit, so that a deeper retrieval
 # extends a shallower one. It's the depth retrieval scoring looks at.
 FUSION_DEPTH = 20
+
+# Whether retrieve() moves obsolete RFCs below current ones unless a caller chooses: on, as measured in
+# eval/experiments/compare-status-2026-12-05.txt.
+STATUS_AWARE = True
+
+# How many of a method's first results status-aware ranking reorders, whatever the limit, so that a
+# deeper retrieval extends a shallower one. Results past it keep the method's order.
+STATUS_WINDOW = 20
+
+# Added to a method's name when status-aware ranking is on, as in "vector+status".
+STATUS_SUFFIX = "+status"
+
+# "RFC 8446", "rfc7230", "RFC-7540", then any numbers joined to it: "RFCs 7231, 7232 or RFC 7233".
+_NAMED_RFCS = re.compile(
+    r"\bRFCs?[ -]?(?P<first>\d+)(?P<more>(?:(?:\s*(?:,|/|&|\band\b|\bor\b))+\s*(?:RFC[ -]?)?\d+)*)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -123,6 +145,44 @@ def fuse(
     return [SearchResult(chunks[chunk_id], scores[chunk_id]) for chunk_id in ranked[: max(limit, 0)]]
 
 
+def named_rfcs(question: str) -> frozenset[int]:
+    """Return the RFCs that ``question`` names: each number after "RFC" or "RFCs", in any case, with
+    the numbers joined to it by a comma, "and", "or", "/" or "&". A number alone names nothing.
+    """
+    named: set[int] = set()
+    for match in _NAMED_RFCS.finditer(question):
+        named.add(int(match["first"]))
+        named.update(int(number) for number in re.findall(r"\d+", match["more"]))
+    return frozenset(named)
+
+
+def demote_obsolete(
+    results: Sequence[SearchResult], obsolete: Collection[int], named: Collection[int]
+) -> list[SearchResult]:
+    """Move the results from obsolete RFCs, other than named ones, below the rest of the window.
+
+    The first :data:`STATUS_WINDOW` results are split into those from current or named RFCs and those
+    from other obsolete RFCs, each in its original order, current first. Later results follow unchanged.
+    """
+    window = results[:STATUS_WINDOW]
+
+    def kept(result: SearchResult) -> bool:
+        return result.chunk.rfc_number not in obsolete or result.chunk.rfc_number in named
+
+    return [
+        *(result for result in window if kept(result)),
+        *(result for result in window if not kept(result)),
+        *results[STATUS_WINDOW:],
+    ]
+
+
+def method_name(method: str = METHOD, status_aware: bool | None = None) -> str:
+    """The name that scores and saved runs record for ``method``, with :data:`STATUS_SUFFIX` when
+    status-aware ranking is on. ``None`` means :data:`STATUS_AWARE`."""
+    on = STATUS_AWARE if status_aware is None else status_aware
+    return method + STATUS_SUFFIX if on else method
+
+
 def _vector(index_path: str, question: str, limit: int, service: EmbeddingService) -> list[SearchResult]:
     index = index_embedding(index_path)
     vector = _embed_question(service, index, index_path, question)
@@ -136,22 +196,42 @@ def retrieve(
     service: EmbeddingService | None,
     method: str = METHOD,
     hybrid_settings: HybridSettings = HYBRID_SETTINGS,
+    status_aware: bool | None = None,
 ) -> list[SearchResult]:
     """Return up to ``limit`` passages for ``question``, best first, ranked by ``method``.
 
-    The first N results of a retrieval with a larger limit are exactly the results of one with limit
-    N. A blank question returns an empty list without calling Ollama, and the ``keyword`` method never
-    calls it, so it needs no ``service``. ``hybrid_settings`` applies only to ``hybrid``.
+    With ``status_aware`` on, :data:`STATUS_AWARE` when it's ``None``, passages from obsolete RFCs are
+    then moved below current ones by :func:`demote_obsolete`, unless the question names them. The first
+    N results of a retrieval with a larger limit are exactly the results of one with limit N. A blank
+    question returns an empty list without calling Ollama, and the ``keyword`` method never calls it,
+    so it needs no ``service``. ``hybrid_settings`` applies only to ``hybrid``.
 
     Raises :class:`ValueError` for a method not in :data:`METHODS`, or for one that embeds the question
     without a ``service``. Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the index is
-    missing, can't be read, or doesn't match the model Ollama has, and
-    :class:`~rfc_qa.errors.ModelUnavailableError` if the question can't be embedded.
+    missing, can't be read, doesn't match the model Ollama has, or, with status-aware ranking on,
+    doesn't record which RFCs are obsolete, and :class:`~rfc_qa.errors.ModelUnavailableError` if the
+    question can't be embedded.
     """
     if method not in METHODS:
         raise ValueError(f"Unknown retrieval method {method!r}. Choose one of: {', '.join(METHODS)}.")
     if not question.strip():
         return []
+    if not (STATUS_AWARE if status_aware is None else status_aware):
+        return _rank(index_path, question, limit, service, method, hybrid_settings)
+    # Read the status first, so an index built before it fails without calling Ollama.
+    obsolete = keyword_index.obsolete_rfcs(index_path)
+    results = _rank(index_path, question, max(limit, STATUS_WINDOW), service, method, hybrid_settings)
+    return demote_obsolete(results, obsolete, named_rfcs(question))[: max(limit, 0)]
+
+
+def _rank(
+    index_path: str,
+    question: str,
+    limit: int,
+    service: EmbeddingService | None,
+    method: str,
+    hybrid_settings: HybridSettings,
+) -> list[SearchResult]:
     if method == "keyword":
         return keyword_index.search(index_path, question, limit)
     if service is None:

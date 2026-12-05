@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from rfc_qa.ingestion.rfc_parser import parse_rfc, remove_page_furniture
+from rfc_qa.ingestion.rfc_parser import parse_obsoletes, parse_rfc, remove_page_furniture
 
 FIXTURE_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -269,3 +269,94 @@ def test_heading_with_no_body_has_empty_text():
 
 def test_figure_indentation_is_preserved():
     assert "     | Client | -----> | Server |" in _sections("unpaginated")["2"].text
+
+
+# --- The Obsoletes: header ---
+
+# Header blocks copied from corpus RFCs, each followed by its title.
+ONE_LINE_HEADER = """﻿
+
+
+
+Internet Engineering Task Force (IETF)                  R. Fielding, Ed.
+Request for Comments: 9111                                         Adobe
+STD: 98                                               M. Nottingham, Ed.
+Obsoletes: 7234                                                   Fastly
+Category: Standards Track                                J. Reschke, Ed.
+ISSN: 2070-1721                                               greenbytes
+                                                               June 2022
+
+
+                              HTTP Caching
+"""
+
+BESIDE_AUTHOR_HEADER = """Internet Engineering Task Force (IETF)                  R. Fielding, Ed.
+Request for Comments: 7230                                         Adobe
+Obsoletes: 2145, 2616                                    J. Reschke, Ed.
+Updates: 2817, 2818                                           greenbytes
+Category: Standards Track                                      June 2014
+ISSN: 2070-1721
+
+
+   Hypertext Transfer Protocol (HTTP/1.1): Message Syntax and Routing
+"""
+
+WRAPPED_HEADER = """Internet Engineering Task Force (IETF)                  R. Fielding, Ed.
+Request for Comments: 9110                                         Adobe
+STD: 97                                               M. Nottingham, Ed.
+Obsoletes: 2818, 7230, 7231, 7232, 7233, 7235,                    Fastly
+           7538, 7615, 7694                              J. Reschke, Ed.
+Updates: 3864                                                 greenbytes
+Category: Standards Track                                      June 2022
+ISSN: 2070-1721
+
+
+                             HTTP Semantics
+"""
+
+UPDATES_HEADER = """Internet Engineering Task Force (IETF)                      W. Eddy, Ed.
+STD: 7                                                       MTI Systems
+Request for Comments: 9293                                   August 2022
+Obsoletes: 793, 879, 2873, 6093, 6429, 6528,
+           6691
+Updates: 1011, 1122, 5961
+Category: Standards Track
+ISSN: 2070-1721
+
+
+                  Transmission Control Protocol (TCP)
+"""
+
+NO_OBSOLETES_HEADER = """Internet Engineering Task Force (IETF)                         I. Fette
+Request for Comments: 6455                                  Google, Inc.
+Category: Standards Track                                    A. Melnikov
+ISSN: 2070-1721                                               Isode Ltd.
+                                                           December 2011
+
+
+                         The WebSocket Protocol
+
+Obsoletes: 1234 is not in the header, so it doesn't count.
+"""
+
+
+def test_obsoletes_on_one_line():
+    assert parse_obsoletes(ONE_LINE_HEADER) == {7234}
+
+
+def test_obsoletes_beside_the_author_column():
+    assert parse_obsoletes(BESIDE_AUTHOR_HEADER) == {2145, 2616}
+
+
+def test_obsoletes_wrapped_onto_the_next_line():
+    assert parse_obsoletes(WRAPPED_HEADER) == {2818, 7230, 7231, 7232, 7233, 7235, 7538, 7615, 7694}
+
+
+def test_updates_beside_obsoletes_adds_nothing():
+    obsoletes = parse_obsoletes(UPDATES_HEADER)
+    assert obsoletes == {793, 879, 2873, 6093, 6429, 6528, 6691}
+    assert not obsoletes & {1011, 1122, 5961}
+
+
+def test_header_without_obsoletes_is_empty():
+    assert parse_obsoletes(NO_OBSOLETES_HEADER) == set()

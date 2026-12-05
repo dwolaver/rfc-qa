@@ -54,6 +54,11 @@ def _lines(output):
 # --- As a query retrieves ---
 
 
+@pytest.fixture
+def status_index(tmp_path):
+    return build_vector_index(CHUNKS, tmp_path / "status.db", obsolete={793: [9293]})
+
+
 @pytest.mark.parametrize(("text", "limit"), [("three-way handshake", 5), ("Content-Length field", 2)])
 def test_default_search_prints_what_a_query_retrieves(index_path, capsys, text, limit):
     assert main([text, "--index", index_path, "--limit", str(limit)]) == 0
@@ -231,7 +236,8 @@ def test_cli_vv_shows_the_search(index_path, capsys):
     levels, other = split_stderr(captured.err)
     assert other == []
     assert set(levels) == {"DEBUG"}
-    assert f"Searched {index_path!r} by vector (limit 5): 4 results" in captured.err
+    # Status-aware ranking, on by default, reorders the method's first 20 results.
+    assert f"Searched {index_path!r} by vector (limit {retriever.STATUS_WINDOW}): 4 results" in captured.err
 
 
 def test_cli_vv_failure_ends_with_the_error_once(tmp_path, capsys):
@@ -246,3 +252,33 @@ def test_cli_vv_failure_ends_with_the_error_once(tmp_path, capsys):
     assert other == [message]
     assert captured.err.endswith(message + "\n")
     assert captured.out == ""
+
+
+# --- Status-aware ranking on or off ---
+
+
+@pytest.mark.parametrize("flags", [[], ["--status-aware"], ["--no-status-aware"]])
+def test_status_flags_print_what_retrieval_finds(status_index, capsys, flags):
+    assert main(["handshake connection", "--index", status_index, *flags]) == 0
+    status_aware = {"--status-aware": True, "--no-status-aware": False}.get(next(iter(flags), ""))
+    expected = retriever.retrieve(
+        status_index, "handshake connection", 5, TEST_SERVICE, status_aware=status_aware
+    )
+    assert _lines(capsys.readouterr().out) == [result.chunk.chunk_id for result in expected]
+
+
+def test_turned_off_keeps_the_obsolete_rfc_where_the_method_put_it(status_index, capsys):
+    question = "three-way handshake SYN segments"
+    assert main([question, "--index", status_index, "--no-status-aware", "--limit", "2"]) == 0
+    assert _lines(capsys.readouterr().out)[0] == "rfc793-s3.4-p0"
+    # Three chunks come from current RFCs, so the obsolete one falls out of the first 2.
+    assert main([question, "--index", status_index, "--status-aware", "--limit", "2"]) == 0
+    assert "rfc793-s3.4-p0" not in _lines(capsys.readouterr().out)
+
+
+def test_keyword_with_status_needs_no_ollama(status_index, fake_ollama, capsys):
+    fake_ollama.reachable = False
+    assert (
+        main(["handshake connection", "--index", status_index, "--method", "keyword", "--status-aware"]) == 0
+    )
+    assert _lines(capsys.readouterr().out)[0] == "rfc9293-s3.5-p0"

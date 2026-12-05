@@ -40,8 +40,11 @@ ollama pull nomic-embed-text
 rfc-ingest
 ```
 
-An index built by an earlier version has no embeddings. Queries and searches reject it with a message
-saying to run `rfc-ingest` again.
+Ingestion also records which RFCs in the corpus are obsolete, from each RFC's `Obsoletes:` header, so
+that retrieval can rank them below the RFCs that replace them.
+
+An index built by an earlier version has no embeddings, or doesn't record which RFCs are obsolete.
+Queries and searches reject it with a message saying to run `rfc-ingest` again.
 
 To use another data directory, or another configuration, see [Choosing the data
 directory](configuration.md#choosing-the-data-directory) and [Choosing the configuration
@@ -50,7 +53,8 @@ directory](configuration.md#choosing-the-configuration-directory).
 ## Searching the index
 
 `rfc-search` shows the passages a query would send the model, best first. Like a query, it embeds the
-search text through Ollama and ranks passages by how similar they are in meaning:
+search text through Ollama, ranks passages by how similar they are in meaning, and then moves
+passages from obsolete RFCs below those from current ones, unless the search text names the RFC:
 
 ```
 rfc-search "three-way handshake"
@@ -68,6 +72,16 @@ rfc-search "Content-Length" --method keyword
 
 ```
 rfc-search "three-way handshake" --method hybrid
+```
+
+`--status-aware` moves passages from obsolete RFCs below the passages from current ones, unless the
+search text names the RFC, as in "RFC 7540". `--no-status-aware` shows the method's own ranking.
+Without either, `rfc-search` follows the default, as a query does. Both work with any method, as
+described in [Evaluation](evaluation.md#status-aware-ranking):
+
+```
+rfc-search "HTTP/2 flow control" --no-status-aware
+rfc-search "HTTP/2 flow control" --method keyword --status-aware
 ```
 
 `rfc-search` reads `index.db` from the data directory, chosen with `--data-dir` or `RFC_QA_DATA_DIR`

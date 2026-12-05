@@ -17,7 +17,7 @@ import math
 import os
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,7 +26,7 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.query import load_query_config
 from rfc_qa.retrieval import retriever
-from rfc_qa.retrieval.keyword_index import SearchResult, read_section_texts
+from rfc_qa.retrieval.keyword_index import SearchResult, obsolete_rfcs, read_section_texts
 
 # Under the package's logger, so that -v shows these records as it does the commands'.
 logger = logging.getLogger("rfc_qa.score_retrieval")
@@ -62,6 +62,10 @@ KINDS = (DIRECT, MULTI_SECTION, STALE_TRAP, VERSION_SPECIFIC, OUT_OF_CORPUS)
 SEARCH_DEPTH = 20
 # hit@k is reported for these k. 5 is the number of passages a query sends the model.
 HIT_KS = (1, 5)
+
+# A stale-trap question is exposed when a result this high comes from an obsolete RFC: the passages a
+# query sends the model.
+EXPOSURE_DEPTH = 5
 # How many of each question's results -v shows.
 _LOGGED_RESULTS = 5
 
@@ -293,6 +297,8 @@ class Score:
     question: Question
     rank: int | None
     obsolete_rank: int | None = None
+    # For a stale-trap question scored with the index's status: an obsolete RFC in the first results.
+    exposed: bool | None = None
 
     def hit(self, k: int) -> bool:
         return self.rank is not None and self.rank <= k
@@ -317,11 +323,25 @@ def _first_rank(labels: Sequence[Label], results: Sequence[SearchResult]) -> int
     return None
 
 
-def score_question(question: Question, results: Sequence[SearchResult]) -> Score:
-    """Rank ``results``, best first, against the question's labels. Only exact sections match."""
+def score_question(
+    question: Question, results: Sequence[SearchResult], obsolete: Collection[int] | None = None
+) -> Score:
+    """Rank ``results``, best first, against the question's labels. Only exact sections match.
+
+    With ``obsolete``, the RFCs the index records as obsolete, a stale-trap question is also scored for
+    exposure: whether any of its first :data:`EXPOSURE_DEPTH` results comes from one of them.
+    """
     if question.kind == OUT_OF_CORPUS:
         raise ValueError(f"question {question.id!r} is {OUT_OF_CORPUS}, which retrieval doesn't score.")
-    return Score(question, _first_rank(question.expected, results), _first_rank(question.obsolete, results))
+    exposed = None
+    if obsolete is not None and question.kind == STALE_TRAP:
+        exposed = any(result.chunk.rfc_number in obsolete for result in results[:EXPOSURE_DEPTH])
+    return Score(
+        question,
+        _first_rank(question.expected, results),
+        _first_rank(question.obsolete, results),
+        exposed,
+    )
 
 
 @dataclass(frozen=True)
@@ -340,6 +360,8 @@ class Summary:
     traps_caught: int
     by_kind: tuple[KindTotals, ...]
     skipped: int
+    # Stale-trap questions exposed to an obsolete RFC, or None when exposure wasn't scored.
+    traps_exposed: int | None = None
 
 
 def summarize(scores: Sequence[Score], skipped: int = 0) -> Summary:
@@ -350,6 +372,7 @@ def summarize(scores: Sequence[Score], skipped: int = 0) -> Summary:
         if (group := [s for s in scores if s.question.kind == kind])
     )
     traps = [s for s in scores if s.question.kind == STALE_TRAP]
+    measured = [s for s in traps if s.exposed is not None]
     return Summary(
         scored=len(scores),
         hits={k: sum(s.hit(k) for s in scores) for k in HIT_KS},
@@ -358,6 +381,7 @@ def summarize(scores: Sequence[Score], skipped: int = 0) -> Summary:
         traps_caught=sum(s.trap_caught for s in traps),
         by_kind=by_kind,
         skipped=skipped,
+        traps_exposed=sum(bool(s.exposed) for s in measured) if measured else None,
     )
 
 
@@ -401,13 +425,17 @@ def _ratio(count: int, total: int) -> str:
     return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
 
 
-def describe_method(method: str, settings: retriever.HybridSettings | None = None) -> str:
-    """How a report's first line names a retrieval method, with its fusion settings for ``hybrid``."""
+def describe_method(
+    method: str, settings: retriever.HybridSettings | None = None, status_aware: bool | None = None
+) -> str:
+    """How a report's first line names a retrieval method, as passage retrieval names it, with its
+    fusion settings for ``hybrid``. ``status_aware`` of ``None`` means passage retrieval's default."""
+    name = retriever.method_name(method, status_aware)
     if method != "hybrid":
-        return f"{method} retrieval"
+        return f"{name} retrieval"
     settings = settings or retriever.HYBRID_SETTINGS
     return (
-        f"hybrid retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}, "
+        f"{name} retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}, "
         f"fusion depth {retriever.FUSION_DEPTH}"
     )
 
@@ -431,20 +459,24 @@ def format_report(
             f"Retrieval scores for {summary.scored} questions, from {index_path} "
             f"({method or describe_method(retriever.METHOD)}, search depth {SEARCH_DEPTH})"
         )
-    lines = [
-        title,
-        "",
-        f"{'id':<{id_width}}  {'kind':<{kind_width}}  {'rank':>4}  trap",
-    ]
+    # The exposed column and total appear only when exposure was scored.
+    with_exposure = summary.traps_exposed is not None
+    header = f"{'id':<{id_width}}  {'kind':<{kind_width}}  {'rank':>4}  trap"
+    lines = [title, "", header + ("  exposed" if with_exposure else "")]
     for score in scores:
         rank = "-" if score.rank is None else str(score.rank)
         trap = ("yes" if score.trap_caught else "no") if score.question.kind == STALE_TRAP else "-"
-        lines.append(
-            f"{score.question.id:<{id_width}}  {score.question.kind:<{kind_width}}  {rank:>4}  {trap}"
-        )
+        row = f"{score.question.id:<{id_width}}  {score.question.kind:<{kind_width}}  {rank:>4}  {trap}"
+        if with_exposure:
+            exposed = "-" if score.exposed is None else ("yes" if score.exposed else "no")
+            row = f"{row:<{len(header)}}  {exposed}"
+        lines.append(row)
     hits = "    ".join(f"hit@{k}  {_ratio(summary.hits[k], summary.scored)}" for k in HIT_KS)
     traps = _ratio(summary.traps_caught, summary.traps) if summary.traps else "-"
-    lines += ["", f"{hits}    MRR {summary.mean_reciprocal_rank:.2f}    trap rate {traps}"]
+    exposure = ""
+    if summary.traps_exposed is not None:
+        exposure = f"    stale exposure {_ratio(summary.traps_exposed, summary.traps)}"
+    lines += ["", f"{hits}    MRR {summary.mean_reciprocal_rank:.2f}{exposure}    trap rate {traps}"]
     if summary.by_kind:
         header = "".join(f"{f'hit@{k}':<15}" for k in HIT_KS).rstrip()
         lines += ["", f"{'kind':<{kind_width}}  {header}"]
@@ -522,6 +554,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="With --method hybrid, the weight of the vector ranking. Defaults to "
         f"{retriever.HYBRID_SETTINGS.vector_weight:g}.",
     )
+    parser.add_argument(
+        "--status-aware",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Move passages from obsolete RFCs below current ones, unless the question names them, or "
+        f"not. Defaults to {'on' if retriever.STATUS_AWARE else 'off'}, as queries retrieve.",
+    )
     add_verbose_argument(parser)
     args = parser.parse_args(argv)
     settings = _hybrid_settings(parser, args)
@@ -539,6 +578,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for message in problems:
                 report_error(message)
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
+        obsolete = obsolete_rfcs(index_path)
         scores = []
         for question in questions:
             if question.kind == OUT_OF_CORPUS:
@@ -550,14 +590,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 service,
                 method=args.method,
                 hybrid_settings=settings or retriever.HYBRID_SETTINGS,
+                status_aware=args.status_aware,
             )
             _log_results(question, results)
-            scores.append(score_question(question, results))
+            scores.append(score_question(question, results, obsolete))
     except (GoldenSetError, RfcQaError) as exc:
         return report_error(exc)
     skipped = sum(question.kind == OUT_OF_CORPUS for question in questions)
     summary = summarize(scores, skipped)
-    print(format_report(scores, summary, index_path, method=describe_method(args.method, settings)))
+    method = describe_method(args.method, settings, args.status_aware)
+    print(format_report(scores, summary, index_path, method=method))
     return 0
 
 

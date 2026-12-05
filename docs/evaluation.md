@@ -53,21 +53,31 @@ python scripts/score_retrieval.py --method hybrid --fusion-k 10 --vector-weight 
 
 The fusion flags with any other method are an error, with status 2.
 
+`--status-aware` and `--no-status-aware` turn [status-aware ranking](#status-aware-ranking) on or off
+for the run, with any method. Without either, the script scores the default, as queries retrieve. When
+it's on, the method's name on the first line ends in `+status`, such as `vector+status`:
+
+```
+python scripts/score_retrieval.py --no-status-aware
+python scripts/score_retrieval.py --method hybrid --status-aware
+```
+
 The script first checks that every labeled section has a chunk in the index. If one doesn't, it
 names each missing section and its question, and scores nothing. It exits with status 1 for that, for
-a problem in the golden set, for a missing index, or when Ollama or the embedding model is
-unavailable, and with status 0 once it has scored, whatever the scores.
+a problem in the golden set, for a missing index or one that doesn't record which RFCs are obsolete,
+or when Ollama or the embedding model is unavailable, and with status 0 once it has scored, whatever
+the scores.
 
 ## Reading the output
 
 ```
-id                        kind              rank  trap
-api-error-details         direct              11  -
-tls-application-protocol  direct               -  -
-http2-flow-control        stale-trap           2  yes
+id                        kind              rank  trap  exposed
+api-error-details         direct              11  -     -
+tls-application-protocol  direct               -  -     -
+http2-flow-control        stale-trap           2  yes   yes
 ...
 
-hit@1  2/11 (0.18)    hit@5  7/11 (0.64)    MRR 0.35    trap rate 3/3 (1.00)
+hit@1  2/11 (0.18)    hit@5  7/11 (0.64)    MRR 0.35    stale exposure 3/3 (1.00)    trap rate 3/3 (1.00)
 ```
 
 - **rank:** the position of the first result from an expected section, in the first 20 results. `-`
@@ -78,9 +88,13 @@ hit@1  2/11 (0.18)    hit@5  7/11 (0.64)    MRR 0.35    trap rate 3/3 (1.00)
   sees a correct passage.
 - **MRR:** the mean reciprocal rank, the average of 1 / rank, counting a question not found as 0.
   It rewards moving a section from rank 10 to rank 2, which hit@5 alone only partly shows.
+- **exposed:** for a `stale-trap` question, `yes` when any of its first five results comes from an
+  RFC that the index records as obsolete, whether or not the question names it. The **stale
+  exposure** is the share of traps exposed, so lower is better. It's the main measure of traps,
+  because those five are the passages the model sees, and any obsolete one can end up cited.
 - **trap:** for a `stale-trap` question, `yes` when a passage from an obsolete RFC ranks above every
   passage from the current one. The **trap rate** is the share of traps caught this way, so lower
-  is better.
+  is better. It misses an obsolete passage that ranks just below a current one.
 
 A table after the totals gives hit@1 and hit@5 for each kind. `out-of-corpus` questions are skipped
 and counted, because a search always returns its closest matches. Whether the model declines to
@@ -453,6 +467,51 @@ What the grid shows:
 Step 4 measures the hybrid again on the larger golden set. The six reports, the ranks side by side, and
 the questions each setting gains and loses against vector search are in
 [`eval/experiments/compare-fusion-2026-12-05.txt`](../eval/experiments/compare-fusion-2026-12-05.txt).
+
+## Status-aware ranking
+
+Status-aware ranking is a step after any retrieval method. `rfc-ingest` reads each RFC's
+`Obsoletes:` header and records in the index which corpus RFCs another corpus RFC replaces.
+`Updates:` doesn't count, because an updated RFC is still in force. At query time, the step takes the
+method's first 20 results and moves every passage from an obsolete RFC below every passage from a
+current one, keeping the method's order within each group. Results past the 20th keep their order, so
+a search for 5 is still the first 5 of a search for 20.
+
+An RFC that the question names is never moved down: "RFC 8446", "rfc7230", "RFC-7540", and lists
+such as "RFCs 7231, 7232 or 7233". A number without "RFC" before it doesn't name an RFC. A
+`version-specific` question that names only a version, such as "TLS 1.2", isn't recognized.
+
+When fewer than five of the first 20 come from current RFCs, the best obsolete passages fill the rest
+of the five a query sends.
+
+### Whether it's the default
+
+A rule fixed before measuring decided whether status-aware ranking is on by default: with vector
+search, stale exposure at most 4/9, version-specific hit@5 at least 6/8, and overall hit@5 at least
+21/33. On the golden set:
+
+| Ranking | hit@1 | hit@5 | MRR | Stale exposure | Trap rate |
+|---|---|---|---|---|---|
+| vector, step off | 11/33 | 22/33 | 0.47 | 9/9 | 1/9 |
+| **vector, step on** | 12/33 | **25/33** | 0.50 | **2/9** | 0/9 |
+| hybrid, step on, for information | 13/33 | 23/33 | 0.55 | 1/9 | 0/9 |
+
+The rule passed, so **status-aware ranking is on by default**. With the step off, every rank matched
+the vector run in the hybrid comparison.
+
+- **Exposure fell from 9/9 to 2/9.** The two left are expected. `rfc5246-replaced` names RFC 5246, so
+  its passages keep their places. `tls-certificate-formats` has only four current passages in its
+  first 20, so the best obsolete one fills the fifth place, as designed.
+- **Three questions came into the first 5, and none left:** `tls13-resumption` (8 to 5),
+  `tls-certificate-formats` (9 to 3) and `tcp-selective-ack` (6 to 5). `http-valid-methods` moved
+  from 4 to 1, and `rfc8446-client-first-msg` from 4 to 2, because RFCs 2246 and 4346, which it
+  doesn't name, moved down.
+- **`tls12-first-message` fell from 6 to 12.** It asks about "TLS 1.2" without naming RFC 5246, so its
+  passages move down. It was already outside the first 5, so version-specific hit@5 stayed 7/8.
+
+With about 8 questions of each kind, a change of one or two is noise. Step 4 measures again on the
+larger golden set. The three reports and the ranks side by side are in
+`eval/experiments/compare-status-2026-12-05.txt`.
 
 ## The kinds of question
 

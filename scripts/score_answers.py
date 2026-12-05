@@ -408,7 +408,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "model": config.model.model,
                 "model_digest": digest,
                 "ollama_base_url": config.model.base_url,
-                "retrieval_method": retriever.METHOD,
+                "retrieval_method": retriever.method_name(),
                 "retrieval_limit": config.retrieval_limit,
                 "commit": commit,
                 "working_tree_changed": changed,
@@ -418,7 +418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(
             f"Answer scores for {len(questions)} questions, from {index_path}, with {config.model.model} "
-            f"({digest[:12]}) and {config.retrieval_limit} passages per query from {retriever.METHOD} "
+            f"({digest[:12]}) and {config.retrieval_limit} passages per query from {retriever.method_name()} "
             "retrieval"
         )
         print()

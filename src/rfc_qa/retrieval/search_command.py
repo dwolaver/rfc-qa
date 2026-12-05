@@ -2,7 +2,8 @@
 
 It ranks with :func:`~rfc_qa.retrieval.retriever.retrieve`, by its default method unless ``--method``
 names another, embedding the search text through the Ollama that the query configuration names.
-``--method keyword`` reads no configuration and needs no Ollama.
+``--method keyword`` reads no configuration and needs no Ollama. ``--status-aware`` and
+``--no-status-aware`` turn status-aware ranking on or off, which otherwise follows the default.
 """
 
 import argparse
@@ -22,7 +23,9 @@ def _search(args: argparse.Namespace, index_path: str) -> list[SearchResult]:
     if args.method != "keyword":
         config_dir = paths.resolve_config_dir(args.config_dir)
         service = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE)).embedding_service
-    return retriever.retrieve(index_path, args.query, args.limit, service, method=args.method)
+    return retriever.retrieve(
+        index_path, args.query, args.limit, service, method=args.method, status_aware=args.status_aware
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -38,6 +41,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=retriever.METHOD,
         help=f"How to rank. The default, {retriever.METHOD}, is how a query retrieves. Every method but "
         "keyword needs Ollama.",
+    )
+    parser.add_argument(
+        "--status-aware",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Move passages from obsolete RFCs below current ones, unless the search text names them, "
+        f"or not. Defaults to {'on' if retriever.STATUS_AWARE else 'off'}, as a query retrieves.",
     )
     parser.add_argument(
         "--config-dir",

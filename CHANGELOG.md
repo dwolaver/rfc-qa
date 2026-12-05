@@ -36,6 +36,11 @@ All notable changes to this project are recorded here. The format follows
   `--fusion-k` and `--vector-weight`, which set hybrid search's fusion for one run.
 - `scripts/judge_answers.py sheet --from`, which carries the grades of an earlier sheet over to a new
   run's sheet for each answer that didn't change, so only changed answers need grading by hand.
+- `rfc-search --status-aware` and `--no-status-aware`, which turn status-aware ranking on or off for
+  one search, with any method.
+- `scripts/score_retrieval.py --status-aware` and `--no-status-aware`, and a new score, stale
+  exposure: the share of trap questions with a passage from an obsolete RFC among their first five
+  results. [Evaluation](docs/evaluation.md#reading-the-output) explains it.
 
 ### Changed
 
@@ -57,6 +62,11 @@ All notable changes to this project are recorded here. The format follows
   the embeddings comparison, the choice of how the LLM runs in the cloud, and abstention and
   grounding. The HTTP API, now step 5, includes a minimal slice of observability. Deep evaluation
   runs from the end of step 4 onward instead of coming last, and Kubernetes is optional.
+- Queries rank passages from obsolete RFCs below those from the RFCs that replace them, unless the
+  question names the obsolete RFC, as in "RFC 7540". On the golden set, trap questions that sent the
+  model an obsolete passage fell from 9 of 9 to 2 of 9, and stale citations from 4 of 9 to none.
+  `rfc-ingest` now records which RFCs are obsolete, from their `Obsoletes:` headers. To upgrade, run
+  `rfc-ingest` again: an index built earlier is rejected, with a message saying so.
 - `ARCHITECTURE.md` is updated in each change that affects it, in the same pull request, like the
   other documents. Before a release, the `update-architecture` skill checks the whole file against
   the code and fixes what has drifted, on any model, as [Releasing](docs/releasing.md) describes. The
