@@ -135,8 +135,8 @@ read.
 
 #### Scenario: Retrieval method recorded
 
-- **WHEN** answer scoring runs while passage retrieval uses keyword search
-- **THEN** the run file's first line records the retrieval method as `keyword`
+- **WHEN** answer scoring runs while passage retrieval uses vector search
+- **THEN** the run file's first line records the retrieval method as `vector`
 
 #### Scenario: Run file without a method
 

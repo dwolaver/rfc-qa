@@ -138,8 +138,8 @@ for each question, its ID, kind and rank, or that no expected section was found.
 
 #### Scenario: Method named
 
-- **WHEN** retrieval scoring runs while passage retrieval uses keyword search
-- **THEN** the first line of its report names the method as `keyword`
+- **WHEN** retrieval scoring runs while passage retrieval uses vector search
+- **THEN** the first line of its report names the method as `vector`
 
 ### Requirement: Report the retrieval totals
 
@@ -182,9 +182,11 @@ its best matches. It SHALL report how many it skipped, and leave them out of eve
 ### Requirement: Run retrieval scoring against a local index
 
 Retrieval scoring SHALL read the index in the data directory, chosen as the commands choose it: a
-`--data-dir` flag, then the `RFC_QA_DATA_DIR` environment variable, then the default. It SHALL NOT
-need a model, Ollama or network access. It SHALL exit with status 0 once it has scored, whatever the
-results, and with status 1 when the index can't be read.
+`--data-dir` flag, then the `RFC_QA_DATA_DIR` environment variable, then the default. It SHALL
+embed questions through Ollama, at the address the query configuration gives or `OLLAMA_BASE_URL`
+when it's set, and SHALL NOT need the answer model. It SHALL exit with status 0 once it has scored,
+whatever the results, and with status 1 when the index can't be read or the embedding model is
+unavailable.
 
 #### Scenario: No index
 
@@ -195,6 +197,11 @@ results, and with status 1 when the index can't be read.
 
 - **WHEN** retrieval scoring completes and every question is not found
 - **THEN** it prints the results and exits with status 0
+
+#### Scenario: Ollama not running
+
+- **WHEN** retrieval scoring runs and Ollama can't be reached
+- **THEN** it reports the address it tried and says to start Ollama, scores nothing, and exits with status 1
 
 ### Requirement: Choose the replacing RFC
 
