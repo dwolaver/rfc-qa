@@ -1,12 +1,14 @@
 """Score retrieval against the golden question set.
 
-Usage: python scripts/score_retrieval.py [--data-dir DIR] [--config-dir DIR] [--golden FILE] [-v]
+Usage: python scripts/score_retrieval.py [--method METHOD [--fusion-k K] [--vector-weight W]]
+       [--data-dir DIR] [--config-dir DIR] [--golden FILE] [-v]
 
 The golden set, eval/golden.toml, lists questions and the RFC sections that answer them. This script
 checks the set's structure, checks that every labeled section is in the index, then retrieves
-passages for each question as a query does, and reports where the first expected section ranks. It
-needs a built index, and Ollama with the index's embedding model to embed each question, but no answer
-model. docs/evaluation.md describes the format and how to read the output.
+passages for each question as a query does, or by the method --method names, and reports where the
+first expected section ranks. It needs a built index, and Ollama with the index's embedding model to
+embed each question unless the method is keyword, but no answer model. docs/evaluation.md describes
+the format and how to read the output.
 """
 
 import argparse
@@ -398,19 +400,35 @@ def _ratio(count: int, total: int) -> str:
     return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
 
 
+def describe_method(method: str, settings: retriever.HybridSettings | None = None) -> str:
+    """How a report's first line names a retrieval method, with its fusion settings for ``hybrid``."""
+    if method != "hybrid":
+        return f"{method} retrieval"
+    settings = settings or retriever.HYBRID_SETTINGS
+    return (
+        f"hybrid retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}, "
+        f"fusion depth {retriever.FUSION_DEPTH}"
+    )
+
+
 def format_report(
-    scores: Sequence[Score], summary: Summary, index_path: str, title: str | None = None
+    scores: Sequence[Score],
+    summary: Summary,
+    index_path: str,
+    title: str | None = None,
+    method: str | None = None,
 ) -> str:
     """The per-question table, the totals and the totals by kind, as printed.
 
-    ``title`` replaces the first line, which otherwise names the index.
+    ``title`` replaces the first line, which otherwise names the index and ``method``, a description
+    from :func:`describe_method` that defaults to the default method's.
     """
     id_width = max([len("id"), *(len(s.question.id) for s in scores)])
     kind_width = max(len(kind) for kind in KINDS)
     if title is None:
         title = (
             f"Retrieval scores for {summary.scored} questions, from {index_path} "
-            f"({retriever.METHOD} retrieval, search depth {SEARCH_DEPTH})"
+            f"({method or describe_method(retriever.METHOD)}, search depth {SEARCH_DEPTH})"
         )
     lines = [
         title,
@@ -449,6 +467,24 @@ def _log_results(question: Question, results: Sequence[SearchResult]) -> None:
         )
 
 
+def _hybrid_settings(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> retriever.HybridSettings | None:
+    """The fusion settings the flags give, or exit with status 2 when they don't apply or aren't valid."""
+    if args.fusion_k is None and args.vector_weight is None:
+        return None
+    if args.method != "hybrid":
+        parser.error("--fusion-k and --vector-weight apply only to --method hybrid.")
+    default = retriever.HYBRID_SETTINGS
+    settings = retriever.HybridSettings(
+        fusion_k=default.fusion_k if args.fusion_k is None else args.fusion_k,
+        vector_weight=default.vector_weight if args.vector_weight is None else args.vector_weight,
+    )
+    if settings.fusion_k < 0 or settings.vector_weight <= 0:
+        parser.error("--fusion-k must be at least 0, and --vector-weight more than 0.")
+    return settings
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Score retrieval against the golden set: 0 once scored, 1 for a problem with the set or the index."""
     parser = argparse.ArgumentParser(description="Score retrieval against the golden question set.")
@@ -465,14 +501,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--golden", default=DEFAULT_GOLDEN, help="The golden set. Defaults to eval/golden.toml."
     )
+    parser.add_argument(
+        "--method",
+        choices=retriever.METHODS,
+        default=retriever.METHOD,
+        help=f"The retrieval method to score. Defaults to {retriever.METHOD}, the one queries use.",
+    )
+    parser.add_argument(
+        "--fusion-k",
+        type=float,
+        help="With --method hybrid, the fusion constant k. Defaults to "
+        f"{retriever.HYBRID_SETTINGS.fusion_k:g}.",
+    )
+    parser.add_argument(
+        "--vector-weight",
+        type=float,
+        help="With --method hybrid, the weight of the vector ranking. Defaults to "
+        f"{retriever.HYBRID_SETTINGS.vector_weight:g}.",
+    )
     add_verbose_argument(parser)
     args = parser.parse_args(argv)
+    settings = _hybrid_settings(parser, args)
     configure_logging(args.verbose)
 
     index_path = paths.resolve_data_dir(args.data_dir).file(paths.INDEX_FILE)
     try:
-        config_dir = paths.resolve_config_dir(args.config_dir)
-        service = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE)).embedding_service
+        service = None
+        if args.method != "keyword":
+            config_dir = paths.resolve_config_dir(args.config_dir)
+            service = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE)).embedding_service
         questions = load_golden_set(args.golden)
         problems = check_labels(questions, index_path)
         if problems:
@@ -483,13 +540,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         for question in questions:
             if question.kind == OUT_OF_CORPUS:
                 continue
-            results = retriever.retrieve(index_path, question.question, SEARCH_DEPTH, service)
+            results = retriever.retrieve(
+                index_path,
+                question.question,
+                SEARCH_DEPTH,
+                service,
+                method=args.method,
+                hybrid_settings=settings or retriever.HYBRID_SETTINGS,
+            )
             _log_results(question, results)
             scores.append(score_question(question, results))
     except (GoldenSetError, RfcQaError) as exc:
         return report_error(exc)
     skipped = sum(question.kind == OUT_OF_CORPUS for question in questions)
-    print(format_report(scores, summarize(scores, skipped), index_path))
+    summary = summarize(scores, skipped)
+    print(format_report(scores, summary, index_path, method=describe_method(args.method, settings)))
     return 0
 
 

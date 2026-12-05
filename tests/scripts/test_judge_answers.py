@@ -1203,3 +1203,120 @@ def test_grades_refuses_files_it_cant_read(judging, tmp_path, capsys, args, mess
     capsys.readouterr()
     assert main(["grades", *args, "--golden", str(judging.golden_path)]) == 1
     assert message in capsys.readouterr().err
+
+
+# --- Carrying hand grades over ---
+
+
+def _carry(judging, earlier, run, tmp_path, name="carried.toml", golden=None):
+    output = tmp_path / name
+    status = main(
+        [
+            "sheet",
+            run,
+            "--from",
+            str(earlier),
+            "--golden",
+            str(golden or judging.golden_path),
+            "--output",
+            str(output),
+        ]
+    )
+    return status, output
+
+
+def _verdicts(sheet_path):
+    sheet = tomllib.loads(sheet_path.read_text(encoding="utf-8"))
+    return {(entry["id"], entry["fact"]): entry["verdict"] for entry in sheet["grade"]}
+
+
+def test_unchanged_answers_keep_their_grades(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    status, carried = _carry(judging, earlier, _other_run(tmp_path), tmp_path)
+    assert status == 0
+    assert _verdicts(carried) == {
+        ("not-found", 1): STATED,
+        ("not-found", 2): MISSING,
+        ("resumption", 1): CONTRADICTED,
+    }
+
+
+def test_a_changed_answer_is_left_ungraded(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    run = _other_run(tmp_path, {"resumption": "With a session ticket."})
+    status, carried = _carry(judging, earlier, run, tmp_path)
+    assert status == 0
+    assert _verdicts(carried) == {
+        ("not-found", 1): STATED,
+        ("not-found", 2): MISSING,
+        ("resumption", 1): "",
+    }
+
+
+def test_a_question_answered_for_the_first_time_is_left_ungraded(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    lines = [dict(line) for line in RUN_LINES]
+    lines[3] = _run_line("abstained", "direct", "correct", "It holds the body size.")
+    run = tmp_path / "answered.jsonl"
+    run.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    status, carried = _carry(judging, earlier, str(run), tmp_path)
+    assert status == 0
+    assert _verdicts(carried)[("abstained", 1)] == ""
+    assert _verdicts(carried)[("not-found", 1)] == STATED
+
+
+def test_a_reworded_fact_is_left_ungraded_and_the_others_kept(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    golden = tmp_path / "reworded.toml"
+    golden.write_text(GOLDEN.replace("It may be temporary", "It may or may not be temporary"))
+    status, carried = _carry(judging, earlier, judging.run_path, tmp_path, golden=golden)
+    assert status == 0
+    assert _verdicts(carried) == {
+        ("not-found", 1): STATED,
+        ("not-found", 2): "",
+        ("resumption", 1): CONTRADICTED,
+    }
+
+
+def test_carrying_over_reports_the_counts_and_names_both_sheets(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    run = _other_run(tmp_path, {"resumption": "With a session ticket."})
+    capsys.readouterr()
+    status, carried = _carry(judging, earlier, run, tmp_path)
+    assert status == 0
+    assert capsys.readouterr().out == (
+        f"Grading sheet with 3 facts saved to {carried}: carried over 2 grades from {earlier}, "
+        "and 1 left to grade.\n"
+    )
+    sheet = tomllib.loads(carried.read_text(encoding="utf-8"))
+    assert sheet["run"] == "other.jsonl"
+    assert sheet["carried_from"]["sha256"] == _sha256(str(earlier))
+    assert sheet["carried_from"]["sheet"].endswith("grades.toml")
+
+
+def test_an_earlier_sheet_not_fully_graded_is_refused(judging, tmp_path, capsys):
+    earlier = _sheet(judging, tmp_path)
+    _grade(earlier, STATED)
+    capsys.readouterr()
+    status, carried = _carry(judging, earlier, _other_run(tmp_path), tmp_path)
+    assert status == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines()[:2] == [
+        "grade 2 ('not-found' fact 2) has the verdict '': set it to stated, missing or contradicted.",
+        "grade 3 ('resumption' fact 1) has the verdict '': set it to stated, missing or contradicted.",
+    ]
+    assert "fully graded sheet" in err
+    assert not carried.exists()
+
+
+def test_a_sheet_carried_over_from_its_own_grades_reports_the_same(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    capsys.readouterr()
+    assert _grades(judging, earlier) == 0
+    original = capsys.readouterr().out.splitlines()
+    status, carried = _carry(judging, earlier, judging.run_path, tmp_path)
+    assert status == 0
+    capsys.readouterr()
+    assert _grades(judging, carried) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == original[1:]
