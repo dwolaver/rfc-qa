@@ -12,6 +12,7 @@ from rfc_qa.errors import IndexBuildError, IndexUnavailableError
 from rfc_qa.retrieval.keyword_index import (
     build_index,
     list_sections,
+    obsolete_rfcs,
     read_chunks,
     read_metadata,
     read_section_texts,
@@ -381,3 +382,29 @@ def test_missing_index_is_raised_not_logged(tmp_path, caplog):
         search(str(tmp_path / "missing.db"), "handshake")
     assert _index_records(caplog) == []
     assert all(str(excinfo.value) not in record.getMessage() for record in caplog.records)
+
+
+# --- Which RFCs are obsolete ---
+
+
+def test_obsolete_rfcs_round_trip(tmp_path):
+    path = str(tmp_path / "index.db")
+    build_index(CHUNKS, METADATA, path, obsolete={7540: [9113], 5246: [8446, 9846]})
+    assert obsolete_rfcs(path) == {7540: frozenset({9113}), 5246: frozenset({8446, 9846})}
+
+
+def test_index_without_obsolete_pairs_records_none(index_path):
+    assert obsolete_rfcs(index_path) == {}
+
+
+def test_index_without_status_says_to_run_ingest_again(index_path):
+    connection = sqlite3.connect(index_path)
+    connection.execute("DROP TABLE obsolete_rfcs")
+    connection.commit()
+    connection.close()
+    with pytest.raises(IndexUnavailableError) as excinfo:
+        obsolete_rfcs(index_path)
+    assert str(excinfo.value) == (
+        f"The index at {index_path!r} doesn't record which RFCs are obsolete, because it was built "
+        "before status-aware ranking. Run rfc-ingest again to rebuild it."
+    )

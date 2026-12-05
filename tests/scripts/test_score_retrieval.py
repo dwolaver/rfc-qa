@@ -1,5 +1,6 @@
 import os
 import shutil
+import sqlite3
 import textwrap
 
 import pytest
@@ -498,7 +499,7 @@ question = "How does QUIC multiplex streams?"
 def data_dir(tmp_path):
     directory = tmp_path / "data"
     directory.mkdir()
-    build_vector_index(INDEX_CHUNKS, directory / paths.INDEX_FILE)
+    build_vector_index(INDEX_CHUNKS, directory / paths.INDEX_FILE, obsolete={8446: [9846]})
     return str(directory)
 
 
@@ -522,15 +523,19 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys, keyword_ra
     assert _run(data_dir, golden) == 0
     out, err = capsys.readouterr()
     index = os.path.join(data_dir, paths.INDEX_FILE)
+    totals = (
+        "hit@1  1/3 (0.33)    hit@5  2/3 (0.67)    MRR 0.50    stale exposure 1/1 (1.00)    "
+        "trap rate 1/1 (1.00)"
+    )
     assert out == textwrap.dedent(f"""\
-        Retrieval scores for 3 questions, from {index} (vector retrieval, search depth 20)
+        Retrieval scores for 3 questions, from {index} (vector+status retrieval, search depth 20)
 
-        id          kind              rank  trap
-        not-found   direct               1  -
-        body-size   direct               -  -
-        resumption  stale-trap           2  yes
+        id          kind              rank  trap  exposed
+        not-found   direct               1  -     -
+        body-size   direct               -  -     -
+        resumption  stale-trap           2  yes   yes
 
-        hit@1  1/3 (0.33)    hit@5  2/3 (0.67)    MRR 0.50    trap rate 1/1 (1.00)
+        {totals}
 
         kind              hit@1          hit@5
         direct            1/2 (0.50)     1/2 (0.50)
@@ -544,7 +549,7 @@ def test_main_prints_the_table_and_totals(data_dir, tmp_path, capsys, keyword_ra
 def test_the_first_line_names_the_retrieval_method(data_dir, tmp_path, capsys):
     assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
     first_line = capsys.readouterr().out.splitlines()[0]
-    assert first_line.endswith("(vector retrieval, search depth 20)")
+    assert first_line.endswith("(vector+status retrieval, search depth 20)")
 
 
 def test_without_method_the_default_is_scored(data_dir, tmp_path, monkeypatch, capsys):
@@ -573,14 +578,16 @@ def test_hybrid_with_chosen_settings_is_scored_and_named(data_dir, tmp_path, mon
     assert _run(data_dir, golden, "--method", "hybrid", "--fusion-k", "10", "--vector-weight", "2") == 0
     assert seen == [("hybrid", retriever.HybridSettings(fusion_k=10, vector_weight=2))] * 3
     first_line = capsys.readouterr().out.splitlines()[0]
-    assert first_line.endswith("(hybrid retrieval, k = 10, w = 2, fusion depth 20, search depth 20)")
+    assert first_line.endswith("(hybrid+status retrieval, k = 10, w = 2, fusion depth 20, search depth 20)")
 
 
 def test_hybrid_without_settings_names_the_default_settings(data_dir, tmp_path, capsys):
     assert _run(data_dir, _write(tmp_path, GOLDEN), "--method", "hybrid") == 0
     settings = retriever.HYBRID_SETTINGS
     first_line = capsys.readouterr().out.splitlines()[0]
-    assert f"(hybrid retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}," in first_line
+    assert (
+        f"(hybrid+status retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}," in first_line
+    )
 
 
 @pytest.mark.parametrize(
@@ -630,7 +637,7 @@ def test_keyword_scoring_needs_no_ollama(data_dir, tmp_path, fake_ollama, monkey
     monkeypatch.setenv(paths.CONFIG_DIR_ENV, str(tmp_path / "nowhere"))
     assert _run(data_dir, _write(tmp_path, GOLDEN), "--method", "keyword") == 0
     out, _ = capsys.readouterr()
-    assert out.splitlines()[0].endswith("(keyword retrieval, search depth 20)")
+    assert out.splitlines()[0].endswith("(keyword+status retrieval, search depth 20)")
     assert "not-found   direct               1  -" in out
     assert fake_ollama.requests == []
 
@@ -771,3 +778,89 @@ def test_a_path_in_the_home_directory_is_recorded_without_it(tmp_path, monkeypat
 def test_a_path_elsewhere_is_recorded_whole(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     assert recorded_path(str(tmp_path / "data" / "index.db")) == str(tmp_path / "data" / "index.db")
+
+
+# --- Stale exposure ---
+
+
+def test_exposed_by_an_obsolete_rfc_in_the_first_five():
+    results = [_result(9846, "2.2"), _result(9110, "1"), _result(9110, "2"), _result(5246, "7.3")]
+    score = score_question(TRAP, results, obsolete={8446, 5246})
+    assert (score.rank, score.trap_caught, score.exposed) == (1, False, True)
+
+
+def test_not_exposed_when_the_first_obsolete_result_ranks_6():
+    results = [_result(9846, "2.2"), *(_result(9110, str(n)) for n in range(4)), _result(8446, "2.2")]
+    assert score_question(TRAP, results, obsolete={8446}).exposed is False
+
+
+def test_exposure_is_scored_only_for_traps_and_with_the_status():
+    assert score_question(_question(), [_result(8446, "2.2")], obsolete={8446}).exposed is None
+    assert score_question(TRAP, [_result(8446, "2.2")]).exposed is None
+
+
+def test_stale_exposure_total():
+    exposed = score_question(TRAP, [_result(8446, "2.2")], obsolete={8446})
+    clear = score_question(TRAP, [_result(9846, "2.2")], obsolete={8446})
+    summary = summarize([exposed, exposed, *([clear] * 7)])
+    assert (summary.traps_exposed, summary.traps) == (2, 9)
+
+
+def test_stale_exposure_is_left_out_when_not_scored():
+    assert summarize([score_question(TRAP, [_result(8446, "2.2")])]).traps_exposed is None
+
+
+def test_totals_line_shows_stale_exposure_beside_the_trap_rate(data_dir, tmp_path, capsys, keyword_ranking):
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    assert "stale exposure 1/1 (1.00)    trap rate 1/1 (1.00)" in capsys.readouterr().out
+
+
+# --- Status-aware ranking on or off ---
+
+
+def _recording_status(monkeypatch):
+    seen = []
+    real_retrieve = retriever.retrieve
+
+    def recording(*args, **options):
+        seen.append(options["status_aware"])
+        return real_retrieve(*args, **options)
+
+    monkeypatch.setattr(retriever, "retrieve", recording)
+    return seen
+
+
+def test_without_a_flag_the_default_setting_is_scored(data_dir, tmp_path, monkeypatch, capsys):
+    seen = _recording_status(monkeypatch)
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    assert seen == [None] * 3
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert f"({retriever.method_name()} retrieval, search depth 20)" in first_line
+
+
+def test_status_aware_hybrid_is_named_with_its_settings(data_dir, tmp_path, monkeypatch, capsys):
+    seen = _recording_status(monkeypatch)
+    assert _run(data_dir, _write(tmp_path, GOLDEN), "--method", "hybrid", "--status-aware") == 0
+    assert seen == [True] * 3
+    settings = retriever.HYBRID_SETTINGS
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert (
+        f"(hybrid+status retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}," in first_line
+    )
+
+
+def test_turned_off_names_the_method_alone(data_dir, tmp_path, monkeypatch, capsys):
+    seen = _recording_status(monkeypatch)
+    assert _run(data_dir, _write(tmp_path, GOLDEN), "--no-status-aware") == 0
+    assert seen == [False] * 3
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line.endswith("(vector retrieval, search depth 20)")
+
+
+def test_index_without_status_is_reported(data_dir, tmp_path, capsys):
+    connection = sqlite3.connect(os.path.join(data_dir, paths.INDEX_FILE))
+    connection.execute("DROP TABLE obsolete_rfcs")
+    connection.commit()
+    connection.close()
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 1
+    assert "Run rfc-ingest again" in capsys.readouterr().err

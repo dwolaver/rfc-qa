@@ -397,7 +397,7 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     index = os.path.join(run.data_dir, paths.INDEX_FILE)
     first_line = (
         f"Answer scores for 3 questions, from {index}, with llama3.2 (a80c4f17acd5) and 3 passages per query "
-        "from vector retrieval"
+        f"from {retriever.method_name()} retrieval"
     )
     assert out == textwrap.dedent(f"""\
         {first_line}
@@ -426,7 +426,7 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     header, *questions = run.lines()
     assert header["type"] == "run"
     assert (header["model"], header["model_digest"], header["retrieval_limit"]) == ("llama3.2", DIGEST, 3)
-    assert header["retrieval_method"] == "vector"
+    assert header["retrieval_method"] == retriever.method_name()
     assert header["ollama_base_url"] == "http://localhost:11434"
     assert (header["golden"], header["index"]) == (str(run.golden), index)
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", header["started_at"])
@@ -449,6 +449,15 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     assert first["response"]["citations"][0]["chunk_id"] == "rfc9110-s15.5.5-p0"
     assert questions[1]["stale_citation"] is True
     assert questions[2]["retrieval_rank"] is None
+
+
+@pytest.mark.parametrize(("status_aware", "name"), [(False, "vector"), (True, "vector+status")])
+def test_the_run_file_records_the_default_settings_name(run, monkeypatch, capsys, status_aware, name):
+    monkeypatch.setattr(retriever, "STATUS_AWARE", status_aware)
+    assert run.main("--output", run.output) == 0
+    header = run.lines()[0]
+    assert header["retrieval_method"] == name
+    assert f"from {name} retrieval" in capsys.readouterr().out.splitlines()[0]
 
 
 def test_the_default_run_file_is_in_the_data_directory(run, capsys):

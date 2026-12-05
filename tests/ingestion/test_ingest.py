@@ -17,7 +17,7 @@ from rfc_qa.ingestion.ingest import (
     main,
     run_ingestion,
 )
-from rfc_qa.retrieval.keyword_index import read_chunks, read_metadata, search, vector_search
+from rfc_qa.retrieval.keyword_index import obsolete_rfcs, read_chunks, read_metadata, search, vector_search
 from tests.conftest import split_stderr, write_toml
 from tests.fake_ollama import DIMENSIONS, FAKE_DIGEST, fake_vector, token_count
 
@@ -454,7 +454,7 @@ def test_unreadable_rfc_names_the_rfc(workspace, monkeypatch, capsys):
 
 
 def test_failed_index_build_prints_once(workspace, monkeypatch, capsys):
-    def fail_build(chunks, metadata, path, vectors):
+    def fail_build(chunks, metadata, path, vectors, obsolete):
         raise IndexBuildError(f"Failed to build index {path!r}: disk full")
 
     monkeypatch.setattr(ingest, "build_index", fail_build)
@@ -710,3 +710,33 @@ def test_ingest_v_failure_ends_with_the_error_once(workspace, monkeypatch, capsy
     assert captured.err.endswith("RFC 793: unexpected HTTP status 503.\n")
     assert captured.err.count("unexpected HTTP status 503") == 1
     assert captured.out == ""
+
+
+# --- Which RFCs are obsolete ---
+
+
+def _store_9110_with_header(workspace, header_fields):
+    """Store RFC 9110's fixture with its header's Obsoletes: line replaced by ``header_fields``."""
+    rfc_dir = pathlib.Path(workspace["data_dir"]) / "rfcs"
+    rfc_dir.mkdir(parents=True)
+    with open(os.path.join(FIXTURE_DIR, "unpaginated.txt"), encoding="utf-8") as fixture:
+        text = fixture.read().replace("Obsoletes: 2818, 7230\n", header_fields, 1)
+    (rfc_dir / "rfc9110.txt").write_text(text, encoding="utf-8")
+
+
+def test_rfc_obsoleted_by_a_corpus_rfc_is_recorded(workspace):
+    _store_9110_with_header(workspace, "Obsoletes: 793, 2818\n")
+    _run(workspace)
+    # RFC 2818 isn't in the corpus, so nothing is recorded for it.
+    assert obsolete_rfcs(workspace["index"]) == {793: frozenset({9110})}
+
+
+def test_updated_rfc_is_not_recorded_as_obsolete(workspace):
+    _store_9110_with_header(workspace, "Obsoletes: 2818\nUpdates: 793\n")
+    _run(workspace)
+    assert obsolete_rfcs(workspace["index"]) == {}
+
+
+def test_rfc_obsoleted_only_from_outside_the_corpus_is_not_recorded(workspace):
+    _run(workspace)
+    assert obsolete_rfcs(workspace["index"]) == {}

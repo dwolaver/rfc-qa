@@ -50,10 +50,11 @@ VECTOR_METADATA = {
 }
 
 
-def build_vector_index(chunks, path, metadata=None):
+def build_vector_index(chunks, path, metadata=None, obsolete=None):
     """Build an index at ``path`` with the fake Ollama's vectors, as ingestion would, and return its path.
 
     ``metadata`` adds to or replaces :data:`VECTOR_METADATA`, and a value of ``None`` leaves a key out.
+    ``obsolete`` maps each obsolete RFC to the RFCs that obsolete it.
     """
     chunks = list(chunks)
     vectors = [
@@ -62,7 +63,7 @@ def build_vector_index(chunks, path, metadata=None):
     recorded = {
         key: value for key, value in {**VECTOR_METADATA, **(metadata or {})}.items() if value is not None
     }
-    build_index(chunks, recorded, str(path), vectors)
+    build_index(chunks, recorded, str(path), vectors, obsolete)
     return str(path)
 
 

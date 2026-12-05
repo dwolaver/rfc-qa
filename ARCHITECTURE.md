@@ -135,7 +135,7 @@ flowchart TD
     C --> D["load_corpus validates corpus.toml"]
     D --> E["load_config validates ingest.toml"]
     E --> F["Create data-dir/rfcs and download_rfc each missing RFC"]
-    F --> G["For each RFC: parse_rfc, then chunk_sections"]
+    F --> G["For each RFC: parse_rfc, chunk_sections, parse_obsoletes"]
     G --> H{"Every RFC produced chunks?"}
     H -- no --> X["IngestError, index left unchanged"]
     H -- yes --> I["build_index writes data-dir/index.db atomically"]
@@ -164,10 +164,11 @@ flowchart TD
    to `parse_rfc`, which calls `remove_page_furniture` and returns the retained `Section` objects.
    `chunk_sections` then splits each section with `split_text` and returns `Chunk` objects carrying
    the manifest's title and family. An RFC that can't be read or produces no chunks raises
-   `IngestError`.
-6. Only after every RFC has produced chunks, `build_index(chunks, config.as_metadata(), path)` writes
-   a new SQLite database to a temporary file in the same directory and moves it over
-   `<data-dir>/index.db`. On failure it raises `IndexBuildError` and the old index is kept.
+   `IngestError`. `parse_obsoletes` reads the RFC numbers in the same text's `Obsoletes:` header, and
+   each one that is in the corpus is recorded as obsoleted by this RFC. `Updates:` is ignored.
+6. Only after every RFC has produced chunks, `build_index(chunks, metadata, path, vectors,
+   obsolete)` writes a new SQLite database to a temporary file in the same directory and moves it
+   over `<data-dir>/index.db`. On failure it raises `IndexBuildError` and the old index is kept.
 7. `run_ingestion` returns an `IngestSummary`, and `main` prints the RFC count, chunk count and
    largest chunk size.
 
@@ -178,6 +179,7 @@ sequenceDiagram
     participant C as Caller
     participant Q as query.py
     participant K as keyword_index.py
+    participant R as retriever.py
     participant G as answer_generator.py
     participant O as Ollama
     C->>Q: query(user_query, config_dir, data_dir)
@@ -185,8 +187,9 @@ sequenceDiagram
     Q->>K: read_metadata(index_path)
     K-->>Q: target_chunk_tokens
     Q->>Q: check the prompt budget against num_ctx
-    Q->>K: search(index_path, user_query, retrieval_limit)
-    K-->>Q: SearchResult list
+    Q->>R: retrieve(index_path, user_query, retrieval_limit, embedding_service)
+    R->>R: rank by METHOD, then demote_obsolete when STATUS_AWARE
+    R-->>Q: SearchResult list
     alt no results
         Q-->>C: QueryResponse, found false
     else results
@@ -222,8 +225,11 @@ sequenceDiagram
 5. The budget check requires `retrieval.limit x target_chunk_tokens + PROMPT_ALLOWANCE_TOKENS (512) +
    llm.max_answer_tokens` to be no more than `llm.num_ctx`, or the query returns `CONFIG_INVALID`
    before any search or model call.
-6. `search(index_path, user_query, retrieval_limit)` returns up to `limit` `SearchResult` objects,
-   timed as `retrieval_ms`. An `IndexUnavailableError` returns `INDEX_UNAVAILABLE`. An empty list
+6. `retriever.retrieve(index_path, user_query, retrieval_limit, embedding_service)` returns up to
+   `limit` `SearchResult` objects, ranked by the default method, `METHOD`, and then, when
+   `STATUS_AWARE` is on, with passages from obsolete RFCs the question doesn't name moved below
+   current ones. It is timed as `retrieval_ms`. An `IndexUnavailableError` returns
+   `INDEX_UNAVAILABLE`. An empty list
    returns a successful not-found response without calling the model.
 7. `generate_answer(question, chunks, settings)` builds the messages with `build_messages`, which
    sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order, each
@@ -260,15 +266,22 @@ with status 1.
 
 ```mermaid
 flowchart LR
-    A["keyword_index.main"] --> B["--index, or index.db in resolve_data_dir(--data-dir)"]
-    B --> C["search(index, query, limit)"]
-    C --> D{"Result"}
-    D -- "IndexUnavailableError" --> E["Print the error, exit 1"]
-    D -- "empty" --> F["Print No matches., exit 0"]
-    D -- "matches" --> G["Print chunk ID, RFC, section number and title, and a 160-character excerpt, exit 0"]
+    A["search_command.main"] --> B["--index, or index.db in resolve_data_dir(--data-dir)"]
+    B --> C["Unless --method keyword: load_query_config for the Ollama address"]
+    C --> D["retrieve(index, query, limit, service, method, status_aware)"]
+    D --> E{"Result"}
+    E -- "RfcQaError" --> F["Print the error, exit 1"]
+    E -- "empty" --> G["Print No matches., exit 0"]
+    E -- "matches" --> H["Print chunk ID, RFC, section number and title, and a 160-character excerpt, exit 0"]
 ```
 
-`search` opens the index read-only through a `file:` URI with `mode=ro`, and raises
+`search_command.main` ranks with `retriever.retrieve`, by `--method`, `METHOD` by default, and with
+status-aware ranking as `--status-aware` or `--no-status-aware` sets it, `STATUS_AWARE` by default, so
+that by default it prints what a query would retrieve. Every method but `keyword` embeds the search
+text through the Ollama address in `query.toml`, from the configuration directory chosen with
+`--config-dir`. `keyword` reads no configuration and calls no Ollama.
+
+`keyword_index.search` opens the index read-only through a `file:` URI with `mode=ro`, and raises
 `IndexUnavailableError` for a missing file instead of creating one. It splits the query text into
 word tokens, quotes each one and joins them with `OR`, so that user text is never read as FTS
 syntax. It ranks with BM25, weighting a match in the section title 10 times a match in the body,
@@ -285,14 +298,16 @@ flowchart TD
     C --> D["check_labels: read_section_texts, missing_labels, unsupported_quotes"]
     D --> E{"Any problem?"}
     E -- yes --> X["Print each problem, exit 1, nothing scored"]
-    E -- no --> F["For each question not out-of-corpus: search(index, question, SEARCH_DEPTH)"]
-    F --> G["score_question"]
+    E -- no --> O["obsolete_rfcs(index)"]
+    O --> F["For each question not out-of-corpus: retrieve(index, question, SEARCH_DEPTH, method, status_aware)"]
+    F --> G["score_question with the obsolete RFCs"]
     G --> H["summarize, format_report, exit 0"]
 ```
 
-1. `main` takes `--data-dir`, `--golden` (default `eval/golden.toml` at the repository root) and
-   `-v`, and finds `index.db` with `resolve_data_dir`. It can be run as
-   `python scripts/score_retrieval.py`.
+1. `main` takes `--data-dir`, `--config-dir`, `--golden` (default `eval/golden.toml` at the
+   repository root), `--method`, the fusion flags, `--status-aware` or `--no-status-aware`, and `-v`,
+   and finds `index.db` with `resolve_data_dir`. Fusion flags with a method other than `hybrid` exit
+   with status 2. It can be run as `python scripts/score_retrieval.py`.
 2. `load_golden_set` reads the TOML file and checks its structure, raising `GoldenSetError` with the
    file and question named. It rejects unknown fields, a repeated `id`, and any break of the rules
    for each kind, described under Public interfaces.
@@ -300,14 +315,19 @@ flowchart TD
    `missing_labels` reports each expected or obsolete section with no chunk in the index, and
    `unsupported_quotes` reports each key fact whose quote isn't in its section's text, with
    whitespace collapsed on both sides. Any problem stops the run before a search.
-4. Each question that isn't `out-of-corpus` is searched with `SEARCH_DEPTH` (20) as the limit.
-   `score_question` gives the rank, counting from 1, of the first result whose
+4. `obsolete_rfcs` reads which RFCs the index records as obsolete. An index built before it recorded
+   them raises `IndexUnavailableError`, and the run exits with status 1.
+5. Each question that isn't `out-of-corpus` is retrieved with `retriever.retrieve`, `SEARCH_DEPTH`
+   (20) as the limit. `score_question` gives the rank, counting from 1, of the first result whose
    `(rfc_number, section_number)` exactly matches an expected section, and the same for obsolete
-   sections. Each chunk takes a position, so a section's second chunk counts too.
-5. `summarize` totals hit@1 and hit@5 (`HIT_KS`), mean reciprocal rank, and the trap rate: the
-   `stale-trap` questions whose first obsolete result ranks above every expected result, or appears
-   when no expected result does. Totals are also given by kind. `format_report` prints a row per
-   question, the totals and the number of `out-of-corpus` questions skipped.
+   sections. Each chunk takes a position, so a section's second chunk counts too. For a
+   `stale-trap` question it also records whether any of the first `EXPOSURE_DEPTH` (5) results comes
+   from an obsolete RFC.
+6. `summarize` totals hit@1 and hit@5 (`HIT_KS`), mean reciprocal rank, the stale exposure, and the
+   trap rate: the `stale-trap` questions whose first obsolete result ranks above every expected
+   result, or appears when no expected result does. Totals are also given by kind. `format_report`
+   prints the method's name from `describe_method`, a row per question, the totals and the number of
+   `out-of-corpus` questions skipped.
 
 ### Scoring answers by their citations
 
@@ -534,8 +554,8 @@ show progress on standard error.
 |---|---|---|---|
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
-| `rfc-search QUERY` | `rfc_qa.retrieval.keyword_index:main` | `query`: the search text; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 only if the index can't be read |
-| `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--golden` (default `eval/golden.toml`) | Prints a row per question with its rank and trap result, hit@1, hit@5, MRR, trap rate and hits by kind; exits 0 once scored, or 1 for a problem with the golden set, its labels or the index |
+| `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
+| `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
 | `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--golden` | Writes the grading sheet; exits 0, or 1 when it can't be written |
@@ -600,7 +620,10 @@ The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=F
   `IngestConfig.as_metadata()` values (`embedding_model_name`, `embedding_max_tokens`,
   `chars_per_token`, `target_chunk_tokens`, `max_chunk_chars`), a `chunks` table with one row per
   chunk, holding an integer `id` and a column for each `Chunk` field, and an external-content FTS5
-  table `chunks_fts` over `section_title` and `text` with the `porter unicode61` tokenizer.
+  table `chunks_fts` over `section_title` and `text` with the `porter unicode61` tokenizer. An
+  `obsolete_rfcs` table (`rfc`, `obsoleted_by`, both integers) holds one row for each corpus RFC
+  that another corpus RFC's `Obsoletes:` header names. An index without it was built before
+  status-aware ranking.
 
 Chunk IDs have the form `rfc<number>-s<section>[-<n>]-p<position>`, for example
 `rfc9110-s15.5.5-p0`. `<position>` counts from 0 within a section. When an RFC repeats a section
@@ -632,8 +655,9 @@ obsolete section must have a chunk in the index, and every key fact's quote must
 section's text, whitespace aside.
 
 A **run file** from `score_answers` is JSON Lines. Its first line has `type` `"run"`, `started_at`,
-`model`, `model_digest`, `ollama_base_url`, `retrieval_limit`, `commit`, `working_tree_changed`,
-`golden` and `index`. Each later line has `type` `"question"`, `id`, `kind`, `question`,
+`model`, `model_digest`, `ollama_base_url`, `retrieval_limit`, `retrieval_method` (the default's
+name from `retriever.method_name`, such as `vector` or `vector+status`; older run files lack it),
+`commit`, `working_tree_changed`, `golden` and `index`. Each later line has `type` `"question"`, `id`, `kind`, `question`,
 `retrieval_rank`, `response` (every `QueryResponse` field, with `error_code` as its name),
 `outcome`, `cause`, `stale_citation`, `cited_expected` and `expected_sections`.
 
@@ -701,6 +725,10 @@ sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
   the table of contents, and back matter such as references, acknowledgments, author addresses and
   the index are dropped, including the subsections of a dropped numbered section. Of the
   unnumbered sections, only `Abstract` and `Security Considerations` are kept.
+- `parse_obsoletes(text) -> set[int]`: the RFC numbers in the `Obsoletes:` field of the header, the
+  first block of non-blank lines, including indented lines that continue the list. The header's
+  right-hand column, after a run of two or more spaces, and other fields such as `Updates:` are
+  ignored.
 
 ### `rfc_qa.ingestion.chunker`
 
@@ -731,8 +759,10 @@ sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
 All SQL in the project is in this module.
 
 - `SearchResult` (frozen dataclass): `chunk: Chunk`, `score: float`, where higher is better.
-- `build_index(chunks, metadata, path) -> None`: writes a new index from an iterable of `Chunk` and
-  a mapping of metadata, replacing `path` atomically. Raises `IndexBuildError` on failure, leaving
+- `build_index(chunks, metadata, path, vectors=None, obsolete=None) -> None`: writes a new index
+  from an iterable of `Chunk`, a mapping of metadata, one vector per chunk when given, and a mapping
+  of each obsolete RFC to the RFCs that obsolete it, replacing `path` atomically. The
+  `obsolete_rfcs` table is always written, empty when no mapping is given. Raises `IndexBuildError` on failure, leaving
   any existing index and no temporary file.
 - `read_metadata(path) -> dict[str, str]`: the `metadata` table. Raises `IndexUnavailableError` if
   the index is missing or unreadable.
@@ -740,14 +770,43 @@ All SQL in the project is in this module.
   `(rfc_number, section_number)`, with the texts of a section's chunks joined by newlines in index
   order. Raises `IndexUnavailableError` like `read_metadata`. The evaluation scripts use it for the
   label and quote checks.
+- `obsolete_rfcs(path) -> dict[int, frozenset[int]]`: each obsolete RFC, mapped to the corpus RFCs
+  that obsolete it. Raises `IndexUnavailableError` if the index is missing or unreadable, or has no
+  `obsolete_rfcs` table because it was built before status-aware ranking.
 - `list_sections(path) -> set[tuple[int, str]]`: each `(rfc_number, section_number)` with at least
   one chunk. Raises `IndexUnavailableError` like `read_metadata`. Nothing outside the tests calls it
   today.
 - `search(path, query_text, limit=DEFAULT_LIMIT) -> list[SearchResult]`: up to `limit` results,
   best first, or an empty list when nothing matches. Raises `IndexUnavailableError` if the index is
   missing or can't be read or searched.
-- `main(argv=None) -> int`: the `rfc-search` command line.
 - `DEFAULT_LIMIT`: 5.
+
+### `rfc_qa.retrieval.retriever`
+
+The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
+
+- `retrieve(index_path, question, limit, service, method=METHOD, hybrid_settings=HYBRID_SETTINGS,
+  status_aware=None) -> list[SearchResult]`: up to `limit` results, best first. `method` is one of
+  `METHODS`, and an unknown name raises `ValueError`. A blank question returns `[]` without calling
+  Ollama, and `keyword` never calls it. With `status_aware` on, or `STATUS_AWARE` when it's `None`,
+  it reads `keyword_index.obsolete_rfcs` first, ranks `max(limit, STATUS_WINDOW)` results by the
+  method, applies `demote_obsolete` with the question's `named_rfcs`, and cuts to `limit`, so a
+  deeper retrieval still extends a shallower one.
+- `named_rfcs(question) -> frozenset[int]`: each number after "RFC" or "RFCs", in any case, with an
+  optional space or hyphen, plus the numbers joined to it by a comma, "and", "or", "/" or "&". A
+  number without "RFC" names nothing.
+- `demote_obsolete(results, obsolete, named) -> list[SearchResult]`: splits the first
+  `STATUS_WINDOW` results into those from current or named RFCs and those from other obsolete RFCs,
+  each in its original order, current first, and appends the rest unchanged.
+- `method_name(method=METHOD, status_aware=None) -> str`: the name scores and run files record,
+  with `STATUS_SUFFIX` (`+status`) when status-aware ranking is on.
+- `fuse(vector_results, keyword_results, settings, limit) -> list[SearchResult]`: weighted
+  reciprocal rank fusion, ties broken by chunk ID.
+- `index_embedding(index_path) -> IndexEmbedding`: the model, digest and dimensions the index
+  records.
+- `METHOD` (`"vector"`), `METHODS` (`("vector", "keyword", "hybrid")`), `FUSION_DEPTH` (20),
+  `HybridSettings` and `HYBRID_SETTINGS` (k = 10, vector weight 2), `STATUS_AWARE` (`True`) and
+  `STATUS_WINDOW` (20).
 
 ### `rfc_qa.generation.answer_generator`
 
@@ -792,16 +851,22 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   `unsupported_quotes`, using `read_section_texts`. Raises `IndexUnavailableError`.
 - `missing_labels(questions, sections) -> list[str]` and
   `unsupported_quotes(questions, texts) -> list[str]`: the two halves of `check_labels`.
-- `Score` (frozen dataclass): `question`, `rank: int | None`, `obsolete_rank: int | None`, with
-  `hit(k)`, `reciprocal_rank` and `trap_caught`.
-- `score_question(question, results) -> Score`: raises `ValueError` for an `out-of-corpus` question.
-- `KindTotals` and `Summary` (frozen dataclasses), `summarize(scores, skipped=0) -> Summary` and
-  `format_report(scores, summary, index_path) -> str`.
+- `Score` (frozen dataclass): `question`, `rank: int | None`, `obsolete_rank: int | None`,
+  `exposed: bool | None`, with `hit(k)`, `reciprocal_rank` and `trap_caught`. `exposed` is `None`
+  unless the question is a `stale-trap` scored with the index's obsolete RFCs.
+- `score_question(question, results, obsolete=None) -> Score`: raises `ValueError` for an
+  `out-of-corpus` question.
+- `KindTotals` and `Summary` (frozen dataclasses), `summarize(scores, skipped=0) -> Summary`, where
+  `Summary.traps_exposed` is `None` when exposure wasn't scored, and
+  `format_report(scores, summary, index_path, title=None, method=None) -> str`, which adds the
+  exposed column and the stale exposure only when it was scored.
+- `describe_method(method, settings=None, status_aware=None) -> str`: the report's name for a method,
+  from `retriever.method_name`, with the fusion settings for `hybrid`.
 - `recorded_path(path) -> str`: a path as saved files record it.
 - `main(argv=None) -> int`: the command line.
 - Constants: `ROOT`, `DEFAULT_GOLDEN`, the kinds `DIRECT`, `MULTI_SECTION`, `STALE_TRAP`,
-  `VERSION_SPECIFIC`, `OUT_OF_CORPUS` and `KINDS`, `SEARCH_DEPTH` (20), `HIT_KS` (`(1, 5)`) and
-  `MAX_KEY_FACTS` (3).
+  `VERSION_SPECIFIC`, `OUT_OF_CORPUS` and `KINDS`, `SEARCH_DEPTH` (20), `HIT_KS` (`(1, 5)`),
+  `EXPOSURE_DEPTH` (5) and `MAX_KEY_FACTS` (3).
 
 ### `scripts/score_answers.py`
 
@@ -859,7 +924,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 | Decision | Why | Assumption to revisit | Status | Last reviewed | Source |
 |---|---|---|---|---|---|
 | RFCs come only from rfc-editor.org plaintext, verified by `Content-Length` and the RFC number in the header | The canonical source is authoritative and already plaintext. It publishes no checksum, so these checks catch truncation and wrong documents | rfc-editor.org keeps serving `rfc<n>.txt` with a `Content-Length` header, and still publishes no checksum | Current | v0.1.0 | [add-rfc-downloader design](openspec/changes/archive/2026-11-07-add-rfc-downloader/design.md) |
-| `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Current | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Review needed: status is now read from each RFC's `Obsoletes:` header at ingestion and stored in the index | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Section headings are found by shape and by section order, with fixed lists of unnumbered titles | Order rejects numbered lists without a rule per era. Tested against all 59 RFCs, with a fixture for each layout | The corpus uses only the four layouts sampled, and no new RFC breaks the order or title rules | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Current | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
@@ -886,6 +951,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 | Answer scoring gets each question's retrieval rank from its own search, and blames retrieval for a miss when the rank is above `retrieval.limit` | Search is deterministic and `query()` sends the first `retrieval.limit` results of the same search, so `query()` needs no evaluation hooks | `query()` keeps searching exactly as `search` does with the same query text, and a second search per question stays cheap next to generation | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
 | Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
+| Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/add-status-aware-ranking/design.md) |
 
 ---
 

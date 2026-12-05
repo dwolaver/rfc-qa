@@ -51,8 +51,12 @@ Step 3 is six changes, each measured against the golden set, and each changing o
    the 3-question margin the rule asked for. So vector search stays the default, and hybrid search
    is available as `--method hybrid`. The [result](evaluation.md#hybrid-search) explains how to run
    it again.
-5. **Status-aware ranking**, which ranks an obsolete RFC below the one that replaces it, judged on the
-   trap rate together with hit@5 for `version-specific` questions.
+5. **Status-aware ranking** (complete). `rfc-ingest` records which RFCs are obsolete from their
+   `Obsoletes:` headers, and retrieval moves passages from obsolete RFCs below current ones unless the
+   question names the RFC. It was judged on a new measure, stale exposure: the trap questions with an
+   obsolete passage among the five sent. Under a rule fixed in advance, exposure fell from 9/9 to 2/9,
+   hit@5 rose from 22/33 to 25/33 and `version-specific` hit@5 held at 7/8, so it is on by default.
+   The [result](evaluation.md#status-aware-ranking) explains how to run it again.
 6. **A release and its baseline.** It measures answer correctness for the first time since v0.3.0,
    with the owner's grades carried over from the calibration sheet by `judge_answers.py sheet
    --from`, so that only answers that changed need grading.

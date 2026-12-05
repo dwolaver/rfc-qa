@@ -1,0 +1,205 @@
+Status-aware ranking on 33 questions (search depth 20; the step reorders the first 20 of each method)
+
+Index   ~/.local/share/rfc-qa/index.db: nomic-embed-text, digest 0a109f422b47, 768 dimensions, 24 obsolete RFCs recorded
+Golden  eval/golden.toml: SHA-256 fe8fce59af5641635e0ebbfe2514c9a423057bc51ce71ed18801b9a93ab8eb90
+Rule fixed beforehand in openspec/changes/add-status-aware-ranking/design.md, Decision 7: with the default
+method, vector, status-aware ranking becomes the default only if, with it on, stale exposure is at most 4/9,
+version-specific hit@5 at least 6/8, and overall hit@5 at least 21/33. Hybrid with the step on is for information.
+
+== vector (step off) ==
+
+Retrieval scores for 33 questions, from ~/.local/share/rfc-qa/index.db (vector retrieval, search depth 20)
+
+id                             kind              rank  trap  exposed
+api-error-details              direct               1  -     -
+tcp-data-in-syn                direct               1  -     -
+tls-application-protocol       direct               1  -     -
+tcp-blind-reset                direct              20  -     -
+websocket-close                direct               4  -     -
+websocket-data-framing         direct               6  -     -
+http-header-format             direct              12  -     -
+http2-changes                  direct               -  -     -
+cookie-scope                   multi-section        1  -     -
+websocket-open-close           multi-section        2  -     -
+websocket-message-fragmenting  multi-section        5  -     -
+tcp-selective-ack              multi-section        6  -     -
+cookies-management             multi-section        5  -     -
+patch-headers                  multi-section        1  -     -
+alpn-design-security           multi-section        1  -     -
+tcp-fast-open-attacks          multi-section        2  -     -
+tls13-resumption               stale-trap           8  no    yes
+http2-flow-control             stale-trap           1  no    yes
+tcp-three-way-handshake        stale-trap           1  no    yes
+http-problem-details-format    stale-trap           -  no    yes
+http-encryption                stale-trap           -  no    yes
+tls-certificate-formats        stale-trap           9  no    yes
+http1-status-codes             stale-trap           1  no    yes
+http-valid-methods             stale-trap           4  yes   yes
+rfc5246-replaced               stale-trap           -  no    yes
+tls12-first-message            version-specific     6  -     -
+http2-rfc7540-priority         version-specific     4  -     -
+rfc2616-purpose                version-specific     1  -     -
+rfc5077-client-resume          version-specific     2  -     -
+rfc4346-required-ciphers       version-specific     3  -     -
+rfc8446-client-first-msg       version-specific     4  -     -
+rfc-1323-timestamp             version-specific     4  -     -
+rfc-8312-congestion            version-specific     1  -     -
+
+hit@1  11/33 (0.33)    hit@5  22/33 (0.67)    MRR 0.47    stale exposure 9/9 (1.00)    trap rate 1/9 (0.11)
+
+kind              hit@1          hit@5
+direct            3/8 (0.38)     4/8 (0.50)
+multi-section     3/8 (0.38)     7/8 (0.88)
+stale-trap        3/9 (0.33)     4/9 (0.44)
+version-specific  2/8 (0.25)     7/8 (0.88)
+
+Skipped 7 out-of-corpus questions.
+
+== vector+status ==
+
+Retrieval scores for 33 questions, from ~/.local/share/rfc-qa/index.db (vector+status retrieval, search depth 20)
+
+id                             kind              rank  trap  exposed
+api-error-details              direct               1  -     -
+tcp-data-in-syn                direct               1  -     -
+tls-application-protocol       direct               1  -     -
+tcp-blind-reset                direct              14  -     -
+websocket-close                direct               4  -     -
+websocket-data-framing         direct               6  -     -
+http-header-format             direct               9  -     -
+http2-changes                  direct               -  -     -
+cookie-scope                   multi-section        1  -     -
+websocket-open-close           multi-section        2  -     -
+websocket-message-fragmenting  multi-section        5  -     -
+tcp-selective-ack              multi-section        5  -     -
+cookies-management             multi-section        5  -     -
+patch-headers                  multi-section        1  -     -
+alpn-design-security           multi-section        1  -     -
+tcp-fast-open-attacks          multi-section        2  -     -
+tls13-resumption               stale-trap           5  no    no
+http2-flow-control             stale-trap           1  no    no
+tcp-three-way-handshake        stale-trap           1  no    no
+http-problem-details-format    stale-trap           -  no    no
+http-encryption                stale-trap           -  no    no
+tls-certificate-formats        stale-trap           3  no    yes
+http1-status-codes             stale-trap           1  no    no
+http-valid-methods             stale-trap           1  no    no
+rfc5246-replaced               stale-trap           -  no    yes
+tls12-first-message            version-specific    12  -     -
+http2-rfc7540-priority         version-specific     4  -     -
+rfc2616-purpose                version-specific     1  -     -
+rfc5077-client-resume          version-specific     2  -     -
+rfc4346-required-ciphers       version-specific     3  -     -
+rfc8446-client-first-msg       version-specific     2  -     -
+rfc-1323-timestamp             version-specific     4  -     -
+rfc-8312-congestion            version-specific     1  -     -
+
+hit@1  12/33 (0.36)    hit@5  25/33 (0.76)    MRR 0.50    stale exposure 2/9 (0.22)    trap rate 0/9 (0.00)
+
+kind              hit@1          hit@5
+direct            3/8 (0.38)     4/8 (0.50)
+multi-section     3/8 (0.38)     8/8 (1.00)
+stale-trap        4/9 (0.44)     6/9 (0.67)
+version-specific  2/8 (0.25)     7/8 (0.88)
+
+Skipped 7 out-of-corpus questions.
+
+== hybrid+status (for information) ==
+
+Retrieval scores for 33 questions, from ~/.local/share/rfc-qa/index.db (hybrid+status retrieval, k = 10, w = 2, fusion depth 20, search depth 20)
+
+id                             kind              rank  trap  exposed
+api-error-details              direct               1  -     -
+tcp-data-in-syn                direct               2  -     -
+tls-application-protocol       direct               1  -     -
+tcp-blind-reset                direct              10  -     -
+websocket-close                direct               3  -     -
+websocket-data-framing         direct               9  -     -
+http-header-format             direct               6  -     -
+http2-changes                  direct               -  -     -
+cookie-scope                   multi-section        1  -     -
+websocket-open-close           multi-section        2  -     -
+websocket-message-fragmenting  multi-section        9  -     -
+tcp-selective-ack              multi-section        7  -     -
+cookies-management             multi-section        2  -     -
+patch-headers                  multi-section        1  -     -
+alpn-design-security           multi-section        1  -     -
+tcp-fast-open-attacks          multi-section        3  -     -
+tls13-resumption               stale-trap           2  no    no
+http2-flow-control             stale-trap           1  no    no
+tcp-three-way-handshake        stale-trap           1  no    no
+http-problem-details-format    stale-trap           -  no    no
+http-encryption                stale-trap           -  no    no
+tls-certificate-formats        stale-trap           1  no    no
+http1-status-codes             stale-trap           1  no    no
+http-valid-methods             stale-trap           1  no    no
+rfc5246-replaced               stale-trap           -  no    yes
+tls12-first-message            version-specific    13  -     -
+http2-rfc7540-priority         version-specific     2  -     -
+rfc2616-purpose                version-specific     1  -     -
+rfc5077-client-resume          version-specific     2  -     -
+rfc4346-required-ciphers       version-specific     3  -     -
+rfc8446-client-first-msg       version-specific     2  -     -
+rfc-1323-timestamp             version-specific     1  -     -
+rfc-8312-congestion            version-specific     1  -     -
+
+hit@1  13/33 (0.39)    hit@5  23/33 (0.70)    MRR 0.55    stale exposure 1/9 (0.11)    trap rate 0/9 (0.00)
+
+kind              hit@1          hit@5
+direct            2/8 (0.25)     4/8 (0.50)
+multi-section     3/8 (0.38)     6/8 (0.75)
+stale-trap        5/9 (0.56)     6/9 (0.67)
+version-specific  3/8 (0.38)     7/8 (0.88)
+
+Skipped 7 out-of-corpus questions.
+
+== Comparison ==
+
+ranking                         hit@1   hit@5   MRR   exposure  trap rate  hit@5 by kind (direct, multi-section, stale-trap, version-specific)
+vector (step off)               11/33   22/33   0.47  9/9       1/9        4/8, 7/8, 4/9, 7/8
+vector+status                   12/33   25/33   0.50  2/9       0/9        4/8, 8/8, 6/9, 7/8
+hybrid+status (for information) 13/33   23/33   0.55  1/9       0/9        4/8, 6/8, 6/9, 7/8
+
+== Ranks side by side ==
+
+id                             kind                off   on  hybrid+status   exposed off/on
+api-error-details              direct                1    1              1   -
+tcp-data-in-syn                direct                1    1              2   -
+tls-application-protocol       direct                1    1              1   -
+tcp-blind-reset                direct               20   14             10   -
+websocket-close                direct                4    4              3   -
+websocket-data-framing         direct                6    6              9   -
+http-header-format             direct               12    9              6   -
+http2-changes                  direct                -    -              -   -
+cookie-scope                   multi-section         1    1              1   -
+websocket-open-close           multi-section         2    2              2   -
+websocket-message-fragmenting  multi-section         5    5              9   -
+tcp-selective-ack              multi-section         6    5              7   -
+cookies-management             multi-section         5    5              2   -
+patch-headers                  multi-section         1    1              1   -
+alpn-design-security           multi-section         1    1              1   -
+tcp-fast-open-attacks          multi-section         2    2              3   -
+tls13-resumption               stale-trap            8    5              2   yes/no
+http2-flow-control             stale-trap            1    1              1   yes/no
+tcp-three-way-handshake        stale-trap            1    1              1   yes/no
+http-problem-details-format    stale-trap            -    -              -   yes/no
+http-encryption                stale-trap            -    -              -   yes/no
+tls-certificate-formats        stale-trap            9    3              1   yes/yes
+http1-status-codes             stale-trap            1    1              1   yes/no
+http-valid-methods             stale-trap            4    1              1   yes/no
+rfc5246-replaced               stale-trap            -    -              -   yes/yes
+tls12-first-message            version-specific      6   12             13   -
+http2-rfc7540-priority         version-specific      4    4              2   -
+rfc2616-purpose                version-specific      1    1              1   -
+rfc5077-client-resume          version-specific      2    2              2   -
+rfc4346-required-ciphers       version-specific      3    3              3   -
+rfc8446-client-first-msg       version-specific      4    2              2   -
+rfc-1323-timestamp             version-specific      4    4              1   -
+rfc-8312-congestion            version-specific      1    1              1   -
+
+== vector+status against vector, in the first 5 ==
+
+gained 3 (tcp-selective-ack, tls13-resumption, tls-certificate-formats); lost 0 (none)
+ranks changed: tcp-blind-reset 20->14, http-header-format 12->9, tcp-selective-ack 6->5, tls13-resumption 8->5, tls-certificate-formats 9->3, http-valid-methods 4->1, tls12-first-message 6->12, rfc8446-client-first-msg 4->2
+
+Rule: stale exposure 2/9 (at most 4/9), version-specific hit@5 7/8 (at least 6/8), overall hit@5 25/33 (at least 21/33): passed.

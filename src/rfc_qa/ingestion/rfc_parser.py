@@ -294,6 +294,47 @@ def _sections_from_blocks(blocks: list[_Block]) -> list[Section]:
     return sections
 
 
+_OBSOLETES_FIELD = re.compile(r"^Obsoletes:(?P<rest>.*)$", re.IGNORECASE)
+_LIST_CONTINUATION = re.compile(r"^\s+\d")
+# The header's right-hand column, such as an author or a date, starts after a run of spaces.
+_COLUMN_GAP = re.compile(r"\s{2,}")
+
+
+def _header_lines(text: str) -> list[str]:
+    """The first block of non-blank lines: the header before the title."""
+    lines: list[str] = []
+    for line in text.lstrip("﻿").split("\n"):
+        if line.strip():
+            lines.append(line.rstrip())
+        elif lines:
+            break
+    return lines
+
+
+def _left_column(line: str) -> str:
+    return _COLUMN_GAP.split(line.strip(), maxsplit=1)[0]
+
+
+def parse_obsoletes(text: str) -> set[int]:
+    """Return the RFC numbers listed in the ``Obsoletes:`` field of an RFC's header.
+
+    The list may continue on indented lines below the field. The header's right-hand column, and
+    other fields such as ``Updates:``, are ignored. An RFC without the field gives an empty set.
+    """
+    lines = _header_lines(text)
+    for index, line in enumerate(lines):
+        match = _OBSOLETES_FIELD.match(line)
+        if match is None:
+            continue
+        parts = [_left_column(match["rest"])]
+        for continuation in lines[index + 1 :]:
+            if not _LIST_CONTINUATION.match(continuation):
+                break
+            parts.append(_left_column(continuation))
+        return {int(number) for number in re.findall(r"\d+", " ".join(parts))}
+    return set()
+
+
 def parse_rfc(text: str) -> list[Section]:
     """Return the retained sections of an RFC, in document order.
 

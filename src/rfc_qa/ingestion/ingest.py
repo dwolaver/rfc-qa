@@ -20,7 +20,7 @@ from rfc_qa.embedding import EmbeddingRejectedError, EmbeddingService
 from rfc_qa.errors import ConfigError, IngestError, RfcQaError
 from rfc_qa.ingestion.chunker import chunk_sections
 from rfc_qa.ingestion.rfc_downloader import download_rfc
-from rfc_qa.ingestion.rfc_parser import parse_rfc
+from rfc_qa.ingestion.rfc_parser import parse_obsoletes, parse_rfc
 from rfc_qa.retrieval.keyword_index import build_index
 
 logger = logging.getLogger(__name__)
@@ -174,13 +174,16 @@ def _ensure_downloaded(entries: Sequence[CorpusEntry], rfc_dir: str) -> None:
             download_rfc(entry.number, rfc_dir)
 
 
-def _chunk_rfc(entry: CorpusEntry, rfc_dir: str, max_chunk_chars: int) -> list[Chunk]:
+def _read_rfc(entry: CorpusEntry, rfc_dir: str) -> str:
     path = _rfc_path(rfc_dir, entry.number)
     try:
         with open(path, encoding="utf-8", errors="replace") as rfc_file:
-            text = rfc_file.read()
+            return rfc_file.read()
     except OSError as exc:
         raise IngestError(f"RFC {entry.number}: failed to read {path!r}: {exc}") from exc
+
+
+def _chunk_rfc(entry: CorpusEntry, text: str, max_chunk_chars: int) -> list[Chunk]:
     sections = parse_rfc(text)
     chunks = chunk_sections(sections, entry.number, entry.title, entry.family, max_chunk_chars)
     if not chunks:
@@ -251,10 +254,17 @@ def run_ingestion(
     rfc_dir = os.path.join(data_dir, paths.RFCS_FOLDER)
     _ensure_downloaded(entries, rfc_dir)
 
+    corpus_numbers = {entry.number for entry in entries}
     chunks: list[Chunk] = []
+    obsolete: dict[int, set[int]] = {}
     for entry in entries:
-        chunks.extend(_chunk_rfc(entry, rfc_dir, config.max_chunk_chars))
+        text = _read_rfc(entry, rfc_dir)
+        chunks.extend(_chunk_rfc(entry, text, config.max_chunk_chars))
+        # Only an RFC that a corpus RFC replaces can be ranked below its replacement.
+        for number in parse_obsoletes(text) & corpus_numbers:
+            obsolete.setdefault(number, set()).add(entry.number)
     logger.info("Chunked %d RFCs into %d chunks", len(entries), len(chunks))
+    logger.info("%d RFCs in the corpus are obsoleted by others in it", len(obsolete))
 
     vectors = _embed_chunks(config, chunks)
     metadata = {
@@ -262,7 +272,7 @@ def run_ingestion(
         "embedding_model_digest": model.digest,
         "embedding_dimensions": len(vectors[0]),
     }
-    build_index(chunks, metadata, os.path.join(data_dir, paths.INDEX_FILE), vectors)
+    build_index(chunks, metadata, os.path.join(data_dir, paths.INDEX_FILE), vectors, obsolete)
     return IngestSummary(len(entries), len(chunks), max(len(chunk.text) for chunk in chunks))
 
 
