@@ -107,6 +107,18 @@ def test_keyword_search_works_without_ollama_or_configuration(
     assert fake_ollama.requests == []
 
 
+def test_hybrid_search_prints_what_hybrid_retrieval_finds(index_path, capsys):
+    assert main(["three-way handshake", "--index", index_path, "--method", "hybrid", "--limit", "3"]) == 0
+    expected = retriever.retrieve(index_path, "three-way handshake", 3, TEST_SERVICE, method="hybrid")
+    assert _lines(capsys.readouterr().out) == [result.chunk.chunk_id for result in expected]
+
+
+def test_hybrid_search_without_ollama_fails(index_path, fake_ollama, capsys):
+    fake_ollama.reachable = False
+    assert main(["handshake", "--index", index_path, "--method", "hybrid"]) == 1
+    assert "Start Ollama" in capsys.readouterr().err
+
+
 def test_unknown_method_exits_2_with_usage(index_path, capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(["handshake", "--index", index_path, "--method", "fuzzy"])

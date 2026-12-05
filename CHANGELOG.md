@@ -29,6 +29,13 @@ All notable changes to this project are recorded here. The format follows
   uses.
 - `scripts/score_retrieval.py --config-dir`, which names the query configuration whose Ollama address
   it embeds questions through.
+- `rfc-search --method hybrid`, which fuses vector and keyword rankings. Queries still rank by vector
+  search, which hybrid search didn't beat by enough on the golden set, as
+  [Evaluation](docs/evaluation.md#hybrid-search) records.
+- `scripts/score_retrieval.py --method`, which scores `vector`, `keyword` or `hybrid` retrieval, and
+  `--fusion-k` and `--vector-weight`, which set hybrid search's fusion for one run.
+- `scripts/judge_answers.py sheet --from`, which carries the grades of an earlier sheet over to a new
+  run's sheet for each answer that didn't change, so only changed answers need grading by hand.
 
 ### Changed
 

@@ -43,14 +43,19 @@ Step 3 is six changes, each measured against the golden set, and each changing o
    [comparison](evaluation.md#comparing-embedding-models) explains how to run it again.
 2. **A shared retrieval entry point** (complete) for `query()` and both scoring scripts, so the
    scripts measure what a query runs. Its scores reproduced the v0.3.0 baseline.
-3. **Embeddings at ingestion and vector search.** `rfc-ingest` embeds each chunk with
-   `nomic-embed-text`, which makes Ollama a requirement for ingestion. Tests and CI use fake
-   embeddings.
-4. **Hybrid search**, fusing vector and keyword rankings, compared with the baseline and with vector
-   search alone.
+3. **Embeddings at ingestion and vector search** (complete). `rfc-ingest` embeds each chunk with
+   `nomic-embed-text`, which makes Ollama a requirement for ingestion, and queries rank by vector
+   similarity. Tests and CI use fake embeddings.
+4. **Hybrid search** (complete), fusing vector and keyword rankings. Of four settings fixed in
+   advance, the best, k = 10 and w = 2, reached hit@5 23/33 against vector search's 22/33, short of
+   the 3-question margin the rule asked for. So vector search stays the default, and hybrid search
+   is available as `--method hybrid`. The [result](evaluation.md#hybrid-search) explains how to run
+   it again.
 5. **Status-aware ranking**, which ranks an obsolete RFC below the one that replaces it, judged on the
    trap rate together with hit@5 for `version-specific` questions.
-6. **A release and its baseline.**
+6. **A release and its baseline.** It measures answer correctness for the first time since v0.3.0,
+   with the owner's grades carried over from the calibration sheet by `judge_answers.py sheet
+   --from`, so that only answers that changed need grading.
 
 ## Step 4: golden set, cloud model, abstention and grounding
 
@@ -63,8 +68,9 @@ in this order, because each depends on the ones before it:
    out-of-corpus questions are too few to measure abstention. This comes first because every later
    change in the step is measured on the larger set.
 2. **Repeat the embeddings comparison** on the larger set, to confirm `nomic-embed-text` or replace
-   it. It depends on change 1, because on the current set the models differ by about as much as the
-   noise.
+   it, and measure hybrid search again against vector search alone, with the same rule. It depends on
+   change 1, because on the current set the models, and the two methods, differ by about as much as
+   the noise.
 3. **Choose how the LLM runs in the cloud:** a GPU node, a small CPU model or a hosted API. It
    depends on change 1, so the choice is measured on the larger set. A stronger model may also be
    the judge that [no local model has passed](evaluation.md#calibration-results).

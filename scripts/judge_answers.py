@@ -471,18 +471,66 @@ def _toml_multiline(text: str) -> str:
     return f'"""\n{escaped}"""'
 
 
-def format_sheet(run_path: str, run_sha256: str, selected: Sequence[tuple[RunAnswer, Question]]) -> str:
-    """The grading sheet for a run: one entry, with an empty verdict, per fact that ``judge`` would judge."""
-    lines = [
-        SHEET_HEADER,
-        f"run = {_toml_string(os.path.basename(run_path))}",
-        f'run_sha256 = "{run_sha256}"',
-    ]
+@dataclass(frozen=True)
+class CarriedGrades:
+    """The verdicts of an earlier, fully graded sheet, by question ID and key fact wording."""
+
+    path: str
+    sha256: str
+    entries: dict[tuple[str, str], tuple[str, str]]  # (id, key_fact) -> (answer, verdict)
+
+    def verdict(self, question_id: str, fact: str, answer: str) -> str:
+        """The earlier verdict for this fact, or "" if it wasn't graded for this answer, word for word."""
+        graded = self.entries.get((question_id, fact))
+        return graded[1] if graded is not None and graded[0] == answer else ""
+
+
+def read_carried_grades(path: str) -> CarriedGrades:
+    """Read an earlier sheet to carry grades from. Every entry must be complete and graded."""
+    sheet = read_sheet(path)
+    problems = []
+    entries = {}
+    for number, entry in enumerate(sheet["grade"], start=1):
+        name = _entry_name(number, entry)
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(key), str) for key in ("id", "key_fact", "answer")
+        ):
+            problems.append(f"{name} needs an id, a key_fact and an answer.")
+        elif entry.get("verdict") not in VERDICTS:
+            problems.append(
+                f"{name} has the verdict {entry.get('verdict')!r}: set it to stated, missing or contradicted."
+            )
+        elif (entry["id"], entry["key_fact"]) in entries:
+            problems.append(f"{name} grades a fact that an earlier entry already grades.")
+        else:
+            entries[entry["id"], entry["key_fact"]] = (entry["answer"], entry["verdict"])
+    if problems:
+        raise JudgingError(
+            "\n".join(
+                [*problems, f"Grades can only be carried over from a fully graded sheet, and {path!r} isn't."]
+            )
+        )
+    return CarriedGrades(path, file_sha256(path), entries)
+
+
+def format_sheet(
+    run_path: str,
+    run_sha256: str,
+    selected: Sequence[tuple[RunAnswer, Question]],
+    carried: CarriedGrades | None = None,
+) -> str:
+    """The grading sheet for a run: one entry per fact that ``judge`` would judge.
+
+    Each verdict is empty, or with ``carried`` the earlier sheet's verdict for the same fact of the same
+    question when the run's answer is the same, word for word.
+    """
+    grades: list[str] = []
     for answer, question in selected:
         if not is_judged(question, answer.outcome):
             continue
         for position, fact in enumerate(question.key_facts, start=1):
-            lines += [
+            verdict = carried.verdict(question.id, fact.fact, answer.answer or "") if carried else ""
+            grades += [
                 "",
                 "[[grade]]",
                 f"id = {_toml_string(question.id)}",
@@ -490,9 +538,25 @@ def format_sheet(run_path: str, run_sha256: str, selected: Sequence[tuple[RunAns
                 f"question = {_toml_string(question.question)}",
                 f"answer = {_toml_multiline(answer.answer or '')}",
                 f"key_fact = {_toml_string(fact.fact)}",
-                'verdict = ""',
+                f"verdict = {_toml_string(verdict)}",
             ]
-    return "\n".join(lines) + "\n"
+    lines = [
+        SHEET_HEADER,
+        f"run = {_toml_string(os.path.basename(run_path))}",
+        f'run_sha256 = "{run_sha256}"',
+    ]
+    if not grades:
+        # With no facts to grade there are no [[grade]] entries, so say so, and the sheet still reads as one.
+        lines.append("grade = []")
+    if carried is not None:
+        lines += [
+            "",
+            "# Verdicts already filled in were carried over from this sheet, for answers that didn't change.",
+            "[carried_from]",
+            f"sheet = {_toml_string(recorded_path(carried.path))}",
+            f'sha256 = "{carried.sha256}"',
+        ]
+    return "\n".join(lines + grades) + "\n"
 
 
 def default_sheet_path(run_path: str) -> str:
@@ -757,6 +821,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--output",
         help="The sheet to write, which mustn't exist. Defaults to <run>.grades.toml next to the run.",
     )
+    sheet.add_argument(
+        "--from",
+        dest="carry_from",
+        metavar="SHEET",
+        help="A fully graded sheet of an earlier run. Its verdicts are carried over for each answer that "
+        "is the same, word for word, so only changed answers are left to grade.",
+    )
     _add_golden_argument(sheet)
     add_verbose_argument(sheet)
 
@@ -872,18 +943,26 @@ def run_sheet(args: argparse.Namespace) -> int:
         questions = load_golden_set(args.golden)
         _, answers = read_run(args.run)
         run_sha256 = file_sha256(args.run)
+        carried = read_carried_grades(args.carry_from) if args.carry_from else None
     except (GoldenSetError, JudgingError) as exc:
         return report_error(exc)
     selected, _ = select_questions(answers, {question.id: question for question in questions})
-    text = format_sheet(args.run, run_sha256, selected)
+    text = format_sheet(args.run, run_sha256, selected, carried)
     entries = sum(len(q.key_facts) for answer, q in selected if is_judged(q, answer.outcome))
+    filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
         with open(output, "x", encoding="utf-8") as file:
             file.write(text)
     except OSError as exc:
         return report_error(f"Can't write the grading sheet {output!r}: {exc}")
-    print(f"Grading sheet with {entries} facts to grade saved to {output}")
+    if carried is None:
+        print(f"Grading sheet with {entries} facts to grade saved to {output}")
+    else:
+        print(
+            f"Grading sheet with {entries} facts saved to {output}: carried over {filled} grades from "
+            f"{carried.path}, and {entries - filled} left to grade."
+        )
     return 0
 
 

@@ -63,6 +63,13 @@ rfc-search "Content-Length" --limit 3
 rfc-search "Content-Length" --method keyword
 ```
 
+`--method hybrid` fuses the two rankings, as described in
+[Evaluation](evaluation.md#hybrid-search). It needs Ollama, as the default does:
+
+```
+rfc-search "three-way handshake" --method hybrid
+```
+
 `rfc-search` reads `index.db` from the data directory, chosen with `--data-dir` or `RFC_QA_DATA_DIR`
 in the same way as for `rfc-ingest`. `--index` names a single index file instead, and takes
 precedence over the data directory. It takes Ollama's address from the query configuration, chosen

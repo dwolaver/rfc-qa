@@ -478,7 +478,7 @@ FAKE_RANKING = ["rfc9110-s8.6-p0", "rfc8446-s2.2-p0", "rfc9846-s2.2-p0", "rfc911
 def test_a_query_and_both_scorers_follow_one_ranking(run, monkeypatch, capsys):
     """Replacing passage retrieval once changes what a query sends, retrieval's ranks and the causes."""
 
-    def fake_retrieve(index_path, question, limit, service):
+    def fake_retrieve(index_path, question, limit, service, **options):
         return [SearchResult(CHUNKS_BY_ID[chunk_id], 0.0) for chunk_id in FAKE_RANKING[:limit]]
 
     monkeypatch.setattr(retriever, "retrieve", fake_retrieve)

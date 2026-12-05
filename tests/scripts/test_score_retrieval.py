@@ -507,7 +507,7 @@ def keyword_ranking(monkeypatch):
     """Rank by keyword search, so that the ranks a test expects are easy to see. The report still names
     the method passage retrieval uses."""
 
-    def by_keyword(index_path, question, limit, service):
+    def by_keyword(index_path, question, limit, service, **options):
         return search(index_path, question, limit)
 
     monkeypatch.setattr(retriever, "retrieve", by_keyword)
@@ -545,6 +545,94 @@ def test_the_first_line_names_the_retrieval_method(data_dir, tmp_path, capsys):
     assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
     first_line = capsys.readouterr().out.splitlines()[0]
     assert first_line.endswith("(vector retrieval, search depth 20)")
+
+
+def test_without_method_the_default_is_scored(data_dir, tmp_path, monkeypatch, capsys):
+    methods = []
+    real_retrieve = retriever.retrieve
+
+    def recording(*args, **options):
+        methods.append(options["method"])
+        return real_retrieve(*args, **options)
+
+    monkeypatch.setattr(retriever, "retrieve", recording)
+    assert _run(data_dir, _write(tmp_path, GOLDEN)) == 0
+    assert methods == [retriever.METHOD] * 3
+
+
+def test_hybrid_with_chosen_settings_is_scored_and_named(data_dir, tmp_path, monkeypatch, capsys):
+    seen = []
+    real_retrieve = retriever.retrieve
+
+    def recording(*args, **options):
+        seen.append((options["method"], options["hybrid_settings"]))
+        return real_retrieve(*args, **options)
+
+    monkeypatch.setattr(retriever, "retrieve", recording)
+    golden = _write(tmp_path, GOLDEN)
+    assert _run(data_dir, golden, "--method", "hybrid", "--fusion-k", "10", "--vector-weight", "2") == 0
+    assert seen == [("hybrid", retriever.HybridSettings(fusion_k=10, vector_weight=2))] * 3
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line.endswith("(hybrid retrieval, k = 10, w = 2, fusion depth 20, search depth 20)")
+
+
+def test_hybrid_without_settings_names_the_default_settings(data_dir, tmp_path, capsys):
+    assert _run(data_dir, _write(tmp_path, GOLDEN), "--method", "hybrid") == 0
+    settings = retriever.HYBRID_SETTINGS
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert f"(hybrid retrieval, k = {settings.fusion_k:g}, w = {settings.vector_weight:g}," in first_line
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--fusion-k", "10"],
+        ["--method", "vector", "--vector-weight", "2"],
+        ["--method", "keyword", "--fusion-k", "1"],
+    ],
+)
+def test_fusion_settings_without_hybrid_exit_2(data_dir, tmp_path, fake_ollama, capsys, flags):
+    fake_ollama.embedded.clear()
+    with pytest.raises(SystemExit) as excinfo:
+        _run(data_dir, _write(tmp_path, GOLDEN), *flags)
+    assert excinfo.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "apply only to --method hybrid" in err
+    assert fake_ollama.embedded == []
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--fusion-k", "-1"],
+        ["--vector-weight", "0"],
+        ["--fusion-k", "inf"],
+        ["--fusion-k", "nan"],
+        ["--vector-weight", "inf"],
+        ["--vector-weight", "nan"],
+    ],
+)
+def test_invalid_fusion_settings_exit_2(data_dir, tmp_path, fake_ollama, capsys, flags):
+    fake_ollama.embedded.clear()
+    with pytest.raises(SystemExit) as excinfo:
+        _run(data_dir, _write(tmp_path, GOLDEN), "--method", "hybrid", *flags)
+    assert excinfo.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "--fusion-k" in err
+    assert fake_ollama.embedded == []
+
+
+def test_keyword_scoring_needs_no_ollama(data_dir, tmp_path, fake_ollama, monkeypatch, capsys):
+    fake_ollama.reachable = False
+    fake_ollama.requests.clear()
+    monkeypatch.setenv(paths.CONFIG_DIR_ENV, str(tmp_path / "nowhere"))
+    assert _run(data_dir, _write(tmp_path, GOLDEN), "--method", "keyword") == 0
+    out, _ = capsys.readouterr()
+    assert out.splitlines()[0].endswith("(keyword retrieval, search depth 20)")
+    assert "not-found   direct               1  -" in out
+    assert fake_ollama.requests == []
 
 
 def test_questions_are_embedded_through_ollama(data_dir, tmp_path, fake_ollama, capsys):

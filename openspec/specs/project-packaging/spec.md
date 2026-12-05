@@ -316,10 +316,10 @@ the project declares the versions it supports.
 
 ### Requirement: Search as a query retrieves
 
-`rfc-search` SHALL rank results with passage retrieval by default, so that it shows the passages a
-query would retrieve. It SHALL take the Ollama address and timeout from the query configuration. A
-`--method keyword` flag SHALL search by keyword instead, which needs no Ollama, and `--method vector`
-SHALL select the default explicitly.
+`rfc-search` SHALL rank results with passage retrieval's default method by default, so that it shows
+the passages a query would retrieve. It SHALL take the Ollama address and timeout from the query
+configuration. A `--method` flag SHALL choose `vector`, `keyword` or `hybrid` instead. The `keyword`
+method SHALL need no Ollama.
 
 #### Scenario: Default search
 
@@ -330,6 +330,11 @@ SHALL select the default explicitly.
 
 - **WHEN** `rfc-search "Content-Length" --method keyword` is run while Ollama isn't running
 - **THEN** it prints the keyword search results and exits with status 0
+
+#### Scenario: Hybrid search
+
+- **WHEN** `rfc-search "three-way handshake" --method hybrid --limit 5` is run
+- **THEN** it prints the first 5 chunks of hybrid search for that text, with the fusion settings hybrid search uses
 
 #### Scenario: Vector search without Ollama
 

@@ -41,6 +41,18 @@ It reads `index.db` in the data directory, chosen as the commands choose it: `--
 `OLLAMA_BASE_URL` when it's set. `--golden` names another question file, and `-v` shows the top five
 results for each question on standard error.
 
+`--method` scores another retrieval method than the one queries use: `vector`, `keyword` or `hybrid`.
+`keyword` needs no Ollama. With `--method hybrid`, `--fusion-k` and `--vector-weight` replace the
+fusion settings for that run, described in [Hybrid search](#hybrid-search). The first line names the
+method and any fusion settings, so that reports for different settings can't be confused:
+
+```
+python scripts/score_retrieval.py --method keyword
+python scripts/score_retrieval.py --method hybrid --fusion-k 10 --vector-weight 2
+```
+
+The fusion flags with any other method are an error, with status 2.
+
 The script first checks that every labeled section has a chunk in the index. If one doesn't, it
 names each missing section and its question, and scores nothing. It exits with status 1 for that, for
 a problem in the golden set, for a missing index, or when Ollama or the embedding model is
@@ -327,6 +339,23 @@ and model usually gives the same answers. The report's second line says which of
 - an entry's fact no longer matches the golden set;
 - an entry grades a fact twice, or a question the run didn't answer.
 
+### Carrying grades over to a new run
+
+When a change alters only some answers, a new run's sheet can take the grades of an earlier, fully
+graded sheet, so that only the changed answers need grading:
+
+```
+python -m scripts.judge_answers sheet RUN --from eval/calibration/answers-20261128T144235Z.grades.toml
+```
+
+An entry gets the earlier verdict when the earlier sheet grades the same key fact, in the same wording,
+of the same question, and the run's answer is the same, word for word, as the one graded. Every other
+entry is left with `verdict = ""`: a changed answer, a question the earlier run didn't answer, or a fact
+reworded since. The sheet's `[carried_from]` table names the earlier sheet and its SHA-256, and the
+command prints how many grades it carried over and how many are left. An earlier sheet with any
+ungraded or misspelled verdict, or with two entries for the same fact, is refused, with status 1. Once the rest are graded, `grades` reports
+from the new sheet as from any other.
+
 ## Comparing embedding models
 
 `scripts/compare_embeddings.py` measures how well an embedding model would retrieve, before the
@@ -373,6 +402,57 @@ status 1. It exits with status 0 once every variant is scored.
 
 The first comparison, which chose `nomic-embed-text` for step 3 of the roadmap, is saved in
 [`eval/experiments/compare-embeddings-2026-12-03.txt`](../eval/experiments/compare-embeddings-2026-12-03.txt).
+
+## Hybrid search
+
+Hybrid search fuses the first 20 results of vector search and of keyword search by weighted
+reciprocal rank fusion. A passage at rank r adds w / (k + r) to its score for its vector rank, and
+1 / (k + r) for its keyword rank, and the passages are ranked by the sum, ties broken by chunk ID. k is
+the fusion constant: the smaller it is, the more the first few ranks count compared with the rest. w is
+the vector weight: above 1, vector search outvotes keyword search where they disagree. It always fuses
+20 of each, so a search for 5 passages gives the first 5 of a search for 20, and it returns at most 40.
+
+### Choosing the settings, and whether hybrid is the default
+
+Four settings were fixed before measuring, each for a stated reason: k = 60 (the usual default) and
+k = 10, each with w = 1 and w = 2. So was the rule. The setting with the highest hit@5 is the best, with
+ties going to the higher MRR. It becomes the default method only if it has hit@5 of at least 25/33,
+which is 3 above vector search alone, MRR of at least 0.47, and a trap rate of at most 2/9. A smaller
+gap is within noise for 33 questions.
+
+Measured on 2026-12-05, with each method scored by `score_retrieval.py`:
+
+| Ranking | hit@1 | hit@5 | MRR | trap rate |
+| --- | --- | --- | --- | --- |
+| vector | 11/33 | 22/33 | 0.47 | 1/9 |
+| keyword | 6/33 | 17/33 | 0.30 | 3/9 |
+| hybrid, k = 60, w = 1 | 11/33 | 20/33 | 0.50 | 2/9 |
+| hybrid, k = 60, w = 2 | 10/33 | 22/33 | 0.48 | 1/9 |
+| hybrid, k = 10, w = 1 | 11/33 | 22/33 | 0.50 | 2/9 |
+| hybrid, k = 10, w = 2 | 10/33 | 23/33 | 0.48 | 2/9 |
+
+The best setting is k = 10, w = 2, at 23/33, 2 short of the bar, so **vector search stays the
+default**. `--method hybrid` uses k = 10, w = 2. Against vector search, it brings
+`tls13-resumption` and `tls-certificate-formats` into the first 5, and drops
+`websocket-message-fragmenting` out of them.
+
+What the grid shows:
+
+- With k = 60 and w = 1, the same fusion as the embedding comparison's, every rank is the same as that
+  comparison's, which checks this implementation against it.
+- A smaller k keeps a passage that one method ranks first from being outvoted by passages both methods
+  rank lower. With k = 60, `tcp-data-in-syn`, which both methods rank first, falls to 6th. With k = 10
+  it's 3rd or 2nd.
+- A higher w keeps vector search's passage where keyword search finds nothing relevant. Keyword search
+  doesn't index RFC numbers, so it misses `rfc4346-required-ciphers` and `rfc8446-client-first-msg`.
+  With w = 1 both fall out of the first 5, and with k = 10 and w = 2 both stay there.
+- Fusion lifts two `stale-trap` questions whose current RFC keyword search ranks higher than vector
+  search does, but it also brings in obsolete RFCs, so the trap rate is 2/9 at three of the four
+  settings.
+
+Step 4 measures the hybrid again on the larger golden set. The six reports, the ranks side by side, and
+the questions each setting gains and loses against vector search are in
+[`eval/experiments/compare-fusion-2026-12-05.txt`](../eval/experiments/compare-fusion-2026-12-05.txt).
 
 ## The kinds of question
 

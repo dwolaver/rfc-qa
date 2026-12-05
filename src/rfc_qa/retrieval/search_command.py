@@ -1,8 +1,8 @@
-"""The rfc-search command: show the passages a query would retrieve, or search by keyword.
+"""The rfc-search command: show the passages a query would retrieve, or those another method finds.
 
-By default it ranks with :func:`~rfc_qa.retrieval.retriever.retrieve`, as a query does, embedding the
-search text through the Ollama that the query configuration names. ``--method keyword`` searches by
-keyword instead, which reads no configuration and needs no Ollama.
+It ranks with :func:`~rfc_qa.retrieval.retriever.retrieve`, by its default method unless ``--method``
+names another, embedding the search text through the Ollama that the query configuration names.
+``--method keyword`` reads no configuration and needs no Ollama.
 """
 
 import argparse
@@ -16,28 +16,28 @@ from rfc_qa.query import load_query_config
 from rfc_qa.retrieval import keyword_index, retriever
 from rfc_qa.retrieval.keyword_index import SearchResult
 
-METHODS = (retriever.METHOD, "keyword")
-
 
 def _search(args: argparse.Namespace, index_path: str) -> list[SearchResult]:
-    if args.method == "keyword":
-        return keyword_index.search(index_path, args.query, args.limit)
-    config_dir = paths.resolve_config_dir(args.config_dir)
-    config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
-    return retriever.retrieve(index_path, args.query, args.limit, config.embedding_service)
+    service = None
+    if args.method != "keyword":
+        config_dir = paths.resolve_config_dir(args.config_dir)
+        service = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE)).embedding_service
+    return retriever.retrieve(index_path, args.query, args.limit, service, method=args.method)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Console entry point: print the matching chunks and return an exit code."""
     default_data_dir = paths.default_data_dir()
-    parser = argparse.ArgumentParser(description="Search the RFC index, as a query retrieves or by keyword.")
+    parser = argparse.ArgumentParser(
+        description="Search the RFC index, as a query retrieves or by another method."
+    )
     parser.add_argument("query", help="The search text.")
     parser.add_argument(
         "--method",
-        choices=METHODS,
+        choices=retriever.METHODS,
         default=retriever.METHOD,
-        help=f"How to rank: {retriever.METHOD}, as a query retrieves (the default, which needs Ollama), or "
-        "keyword.",
+        help=f"How to rank. The default, {retriever.METHOD}, is how a query retrieves. Every method but "
+        "keyword needs Ollama.",
     )
     parser.add_argument(
         "--config-dir",
