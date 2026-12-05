@@ -943,7 +943,9 @@ def run_sheet(args: argparse.Namespace) -> int:
     selected, _ = select_questions(answers, {question.id: question for question in questions})
     text = format_sheet(args.run, run_sha256, selected, carried)
     entries = sum(len(q.key_facts) for answer, q in selected if is_judged(q, answer.outcome))
-    filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
+    # A run with no judged answers has no [[grade]] entries, so the sheet has no grade array.
+    grades = tomllib.loads(text).get("grade", []) if carried else []
+    filled = sum(entry["verdict"] != "" for entry in grades)
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
         with open(output, "x", encoding="utf-8") as file:

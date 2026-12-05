@@ -1320,3 +1320,21 @@ def test_a_sheet_carried_over_from_its_own_grades_reports_the_same(judging, tmp_
     capsys.readouterr()
     assert _grades(judging, carried) == 0
     assert capsys.readouterr().out.splitlines()[1:] == original[1:]
+
+
+def test_carrying_over_to_a_run_with_no_judged_answers(judging, tmp_path, capsys):
+    earlier = _graded_sheet(judging, tmp_path)
+    lines = [RUN_LINES[0]] + [
+        _run_line(line["id"], line["kind"], "abstained", "The indexed RFCs don't answer this question.")
+        for line in RUN_LINES[1:]
+    ]
+    run = tmp_path / "all-abstained.jsonl"
+    run.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    capsys.readouterr()
+    status, carried = _carry(judging, earlier, str(run), tmp_path)
+    assert status == 0
+    assert capsys.readouterr().out == (
+        f"Grading sheet with 0 facts saved to {carried}: carried over 0 grades from {earlier}, "
+        "and 0 left to grade.\n"
+    )
+    assert "grade" not in tomllib.loads(carried.read_text(encoding="utf-8"))

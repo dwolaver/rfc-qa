@@ -13,6 +13,7 @@ the format and how to read the output.
 
 import argparse
 import logging
+import math
 import os
 import sys
 import tomllib
@@ -480,6 +481,8 @@ def _hybrid_settings(
         fusion_k=default.fusion_k if args.fusion_k is None else args.fusion_k,
         vector_weight=default.vector_weight if args.vector_weight is None else args.vector_weight,
     )
+    if not all(map(math.isfinite, (settings.fusion_k, settings.vector_weight))):
+        parser.error("--fusion-k and --vector-weight must be finite numbers.")
     if settings.fusion_k < 0 or settings.vector_weight <= 0:
         parser.error("--fusion-k must be at least 0, and --vector-weight more than 0.")
     return settings

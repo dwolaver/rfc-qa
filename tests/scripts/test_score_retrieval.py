@@ -602,11 +602,26 @@ def test_fusion_settings_without_hybrid_exit_2(data_dir, tmp_path, fake_ollama, 
     assert fake_ollama.embedded == []
 
 
-@pytest.mark.parametrize("flags", [["--fusion-k", "-1"], ["--vector-weight", "0"]])
-def test_invalid_fusion_settings_exit_2(data_dir, tmp_path, capsys, flags):
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--fusion-k", "-1"],
+        ["--vector-weight", "0"],
+        ["--fusion-k", "inf"],
+        ["--fusion-k", "nan"],
+        ["--vector-weight", "inf"],
+        ["--vector-weight", "nan"],
+    ],
+)
+def test_invalid_fusion_settings_exit_2(data_dir, tmp_path, fake_ollama, capsys, flags):
+    fake_ollama.embedded.clear()
     with pytest.raises(SystemExit) as excinfo:
         _run(data_dir, _write(tmp_path, GOLDEN), "--method", "hybrid", *flags)
     assert excinfo.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "--fusion-k" in err
+    assert fake_ollama.embedded == []
 
 
 def test_keyword_scoring_needs_no_ollama(data_dir, tmp_path, fake_ollama, monkeypatch, capsys):
