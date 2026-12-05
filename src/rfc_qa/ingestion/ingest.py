@@ -1,8 +1,8 @@
 """Build the RFC search index from the corpus manifest.
 
-This is the offline half of the RAG pipeline: it downloads any missing RFCs, parses and chunks
-them, then builds the index. A problem with any RFC fails the whole run, so the index is complete
-or left unchanged.
+This is the offline half of the RAG pipeline: it checks that Ollama has the embedding model, downloads
+any missing RFCs, parses and chunks them, embeds every chunk, then builds the index. A problem with any
+RFC or chunk fails the whole run, so the index is complete or left unchanged.
 """
 
 import argparse
@@ -13,9 +13,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
-from rfc_qa import paths
+from rfc_qa import embedding, paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
+from rfc_qa.embedding import EmbeddingRejectedError, EmbeddingService
 from rfc_qa.errors import ConfigError, IngestError, RfcQaError
 from rfc_qa.ingestion.chunker import chunk_sections
 from rfc_qa.ingestion.rfc_downloader import download_rfc
@@ -25,6 +26,11 @@ from rfc_qa.retrieval.keyword_index import build_index
 logger = logging.getLogger(__name__)
 
 FAMILIES = ("http", "tls", "tcp")
+
+# When set and not empty, replaces the configured embedding_model.base_url.
+OLLAMA_BASE_URL_ENV = "OLLAMA_BASE_URL"
+# Chunks sent to Ollama in one embedding call.
+EMBED_BATCH_SIZE = 32
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,9 @@ class IngestConfig:
     embedding_max_tokens: int
     chars_per_token: float
     target_chunk_tokens: int
+    service: EmbeddingService
+    document_prefix: str
+    query_prefix: str
 
     @property
     def max_chunk_chars(self) -> int:
@@ -53,6 +62,8 @@ class IngestConfig:
             "chars_per_token": self.chars_per_token,
             "target_chunk_tokens": self.target_chunk_tokens,
             "max_chunk_chars": self.max_chunk_chars,
+            "document_prefix": self.document_prefix,
+            "query_prefix": self.query_prefix,
         }
 
 
@@ -107,8 +118,24 @@ def _positive_integer(value: object, name: str) -> int:
     return value
 
 
+def _non_empty_string(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"Config {name} must be a non-empty string, got {value!r}.")
+    return value
+
+
+def _string(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"Config {name} must be a string, which may be empty, got {value!r}.")
+    return value
+
+
 def load_config(path: paths.ConfigFile) -> IngestConfig:
-    """Return the validated configuration, raising :class:`~rfc_qa.errors.ConfigError` if it's invalid."""
+    """Return the validated configuration, raising :class:`~rfc_qa.errors.ConfigError` if it's invalid.
+
+    ``OLLAMA_BASE_URL``, when set and not empty, replaces ``embedding_model.base_url``. The file must
+    still give a valid ``embedding_model.base_url``, so that it stays complete on its own.
+    """
     data = paths.read_toml(path)
     model = data.get("embedding_model")
     if not isinstance(model, dict):
@@ -117,13 +144,20 @@ def load_config(path: paths.ConfigFile) -> IngestConfig:
     if not isinstance(name, str) or not name.strip():
         raise ConfigError(f"Config embedding_model.name must be a name, got {name!r}.")
     max_tokens = _positive_integer(model.get("max_tokens"), "embedding_model.max_tokens")
+    base_url = _non_empty_string(model.get("base_url"), "embedding_model.base_url")
+    service = EmbeddingService(
+        os.environ.get(OLLAMA_BASE_URL_ENV) or base_url,
+        _positive_number(model.get("timeout_seconds"), "embedding_model.timeout_seconds"),
+    )
+    document_prefix = _string(model.get("document_prefix"), "embedding_model.document_prefix")
+    query_prefix = _string(model.get("query_prefix"), "embedding_model.query_prefix")
     chars_per_token = _positive_number(data.get("chars_per_token"), "chars_per_token")
     target = _positive_integer(data.get("target_chunk_tokens"), "target_chunk_tokens")
     if target > max_tokens:
         raise ConfigError(
             f"Config target_chunk_tokens ({target}) exceeds embedding_model.max_tokens ({max_tokens})."
         )
-    config = IngestConfig(name, max_tokens, chars_per_token, target)
+    config = IngestConfig(name, max_tokens, chars_per_token, target, service, document_prefix, query_prefix)
     if config.max_chunk_chars < 1:
         raise ConfigError("Config produces an empty chunk size limit.")
     return config
@@ -155,6 +189,49 @@ def _chunk_rfc(entry: CorpusEntry, rfc_dir: str, max_chunk_chars: int) -> list[C
     return chunks
 
 
+def _embed_batch(config: IngestConfig, batch: Sequence[Chunk]) -> list[list[float]]:
+    """Embed one batch. A batch Ollama refuses is embedded one chunk at a time, to name the chunk."""
+    texts = [embedding.document_text(chunk, config.document_prefix) for chunk in batch]
+    name, num_ctx = config.embedding_model_name, config.embedding_max_tokens
+    try:
+        return embedding.embed(config.service, name, texts, num_ctx)
+    except EmbeddingRejectedError as exc:
+        logger.info("A batch of %d chunks was refused (%s). Retrying one at a time.", len(batch), exc)
+    vectors: list[list[float]] = []
+    for chunk, text in zip(batch, texts, strict=True):
+        try:
+            vectors += embedding.embed(config.service, name, [text], num_ctx)
+        except EmbeddingRejectedError as exc:
+            raise IngestError(
+                f"RFC {chunk.rfc_number}: {name} can't embed chunk {chunk.chunk_id} whole. {exc}."
+            ) from exc
+    return vectors
+
+
+def _embed_chunks(config: IngestConfig, chunks: Sequence[Chunk]) -> list[list[float]]:
+    vectors: list[list[float]] = []
+    for start in range(0, len(chunks), EMBED_BATCH_SIZE):
+        vectors += _embed_batch(config, chunks[start : start + EMBED_BATCH_SIZE])
+        logger.info(
+            "Embedded %d of %d chunks with %s", len(vectors), len(chunks), config.embedding_model_name
+        )
+    if len({len(vector) for vector in vectors}) > 1:
+        raise IngestError(f"{config.embedding_model_name} returned vectors of different lengths.")
+    return vectors
+
+
+def _check_model(config: IngestConfig) -> embedding.ModelDetails:
+    """Confirm that Ollama has the model and that its context holds the configured token limit."""
+    details = embedding.model_details(config.service, config.embedding_model_name)
+    if config.embedding_max_tokens > details.context_length:
+        raise ConfigError(
+            f"Config embedding_model.max_tokens ({config.embedding_max_tokens}) exceeds the context "
+            f"Ollama reports for {details.name} ({details.context_length})."
+        )
+    logger.info("Embedding with %s, digest %s", details.name, details.digest)
+    return details
+
+
 def run_ingestion(
     corpus_path: paths.ConfigFile, config_path: paths.ConfigFile, data_dir: str
 ) -> IngestSummary:
@@ -162,12 +239,15 @@ def run_ingestion(
 
     Raises :class:`~rfc_qa.errors.ConfigError` for an invalid manifest or configuration,
     :class:`~rfc_qa.errors.DownloadError` for an RFC that can't be downloaded,
-    :class:`~rfc_qa.errors.IngestError` for one that can't be read or yields no chunks, and
-    :class:`~rfc_qa.errors.IndexBuildError` if the index can't be written.
+    :class:`~rfc_qa.errors.IngestError` for one that can't be read, yields no chunks or has a chunk
+    the model can't embed whole, :class:`~rfc_qa.errors.ModelUnavailableError` when Ollama or the
+    embedding model is unavailable, and :class:`~rfc_qa.errors.IndexBuildError` if the index can't be
+    written.
     """
     entries = load_corpus(corpus_path)
     logger.info("%d RFCs in the manifest %r", len(entries), str(corpus_path))
     config = load_config(config_path)
+    model = _check_model(config)
     rfc_dir = os.path.join(data_dir, paths.RFCS_FOLDER)
     _ensure_downloaded(entries, rfc_dir)
 
@@ -176,7 +256,13 @@ def run_ingestion(
         chunks.extend(_chunk_rfc(entry, rfc_dir, config.max_chunk_chars))
     logger.info("Chunked %d RFCs into %d chunks", len(entries), len(chunks))
 
-    build_index(chunks, config.as_metadata(), os.path.join(data_dir, paths.INDEX_FILE))
+    vectors = _embed_chunks(config, chunks)
+    metadata = {
+        **config.as_metadata(),
+        "embedding_model_digest": model.digest,
+        "embedding_dimensions": len(vectors[0]),
+    }
+    build_index(chunks, metadata, os.path.join(data_dir, paths.INDEX_FILE), vectors)
     return IngestSummary(len(entries), len(chunks), max(len(chunk.text) for chunk in chunks))
 
 

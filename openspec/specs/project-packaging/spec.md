@@ -39,8 +39,8 @@ top level. No service module SHALL remain at the repository root.
 
 Installing the project, in editable mode or as a regular install, SHALL provide three commands:
 `rfc-ingest` builds the index, `rfc-query` answers a question, and `rfc-search` searches the index
-by keyword. Each command SHALL accept the same arguments, print the same output and exit with the
-same status as the command line it replaces.
+as a query retrieves, or by keyword. Each command SHALL accept the same arguments, print the same
+output and exit with the same status as the command line it replaces.
 
 #### Scenario: Commands available after install
 
@@ -149,10 +149,10 @@ configuration file or configuration directory SHALL remain at the repository roo
 
 ### Requirement: Select the configuration directory
 
-The configuration directory SHALL be chosen in this order: the `--config-dir` flag of `rfc-ingest`
-or `rfc-query`, then the `RFC_QA_CONFIG_DIR` environment variable, then the default. A relative
-directory given by the flag or the variable SHALL resolve from the working directory. An empty
-variable SHALL count as unset.
+The configuration directory SHALL be chosen in this order: the `--config-dir` flag of `rfc-ingest`,
+`rfc-query` or `rfc-search`, then the `RFC_QA_CONFIG_DIR` environment variable, then the default. A
+relative directory given by the flag or the variable SHALL resolve from the working directory. An
+empty variable SHALL count as unset.
 
 #### Scenario: Environment variable
 
@@ -178,6 +178,11 @@ variable SHALL count as unset.
 
 - **WHEN** the programmatic query entry point is called with a configuration directory
 - **THEN** it reads the query configuration from that directory, ahead of `RFC_QA_CONFIG_DIR` and the default
+
+#### Scenario: Search with a configuration directory
+
+- **WHEN** `rfc-search` is run with `--config-dir staging`
+- **THEN** it embeds the search text through the Ollama address in `staging/query.toml`
 
 ### Requirement: Override one ingestion file
 
@@ -308,3 +313,25 @@ the project declares the versions it supports.
 
 - **WHEN** the project is installed with pip into an environment on Python 3.11
 - **THEN** pip refuses, reporting that the project requires Python 3.12 or later
+
+### Requirement: Search as a query retrieves
+
+`rfc-search` SHALL rank results with passage retrieval by default, so that it shows the passages a
+query would retrieve. It SHALL take the Ollama address and timeout from the query configuration. A
+`--method keyword` flag SHALL search by keyword instead, which needs no Ollama, and `--method vector`
+SHALL select the default explicitly.
+
+#### Scenario: Default search
+
+- **WHEN** `rfc-search "three-way handshake" --limit 5` is run
+- **THEN** it prints the same 5 chunks, in the same order, that a query for that text retrieves with a limit of 5
+
+#### Scenario: Keyword search without Ollama
+
+- **WHEN** `rfc-search "Content-Length" --method keyword` is run while Ollama isn't running
+- **THEN** it prints the keyword search results and exits with status 0
+
+#### Scenario: Vector search without Ollama
+
+- **WHEN** `rfc-search "Content-Length"` is run while Ollama isn't running
+- **THEN** it reports the address it tried and says to start Ollama, on one line on standard error, and exits with status 1

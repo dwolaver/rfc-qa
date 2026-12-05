@@ -10,12 +10,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["platformdirs", "requests"]
+dependencies = ["platformdirs", "requests", "sqlite-vec"]
 
 [project.scripts]
 rfc-ingest = "rfc_qa.ingestion.ingest:main"
 rfc-query = "rfc_qa.query:main"
-rfc-search = "rfc_qa.retrieval.keyword_index:main"
+rfc-search = "rfc_qa.retrieval.search_command:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -54,6 +54,11 @@ python_version = "3.12"
 strict = true
 # A type: ignore must name the error it suppresses. strict also fails one that isn't needed.
 enable_error_code = ["ignore-without-code"]
+
+# sqlite-vec ships no type information.
+[[tool.mypy.overrides]]
+module = "sqlite_vec"
+ignore_missing_imports = true
 
 # Tests don't need annotations, but the bodies of their functions are still checked.
 [[tool.mypy.overrides]]

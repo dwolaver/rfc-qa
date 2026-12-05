@@ -1,24 +1,23 @@
 import logging
+import math
 import os
 import pathlib
 import sqlite3
 
 import pytest
+import sqlite_vec
 
-from rfc_qa import paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.errors import IndexBuildError, IndexUnavailableError
-from rfc_qa.retrieval import keyword_index
 from rfc_qa.retrieval.keyword_index import (
     build_index,
     list_sections,
-    main,
     read_chunks,
     read_metadata,
     read_section_texts,
     search,
+    vector_search,
 )
-from tests.conftest import split_stderr
 
 METADATA = {"embedding_model_name": "nomic-embed-text", "max_chunk_chars": 2970}
 
@@ -177,6 +176,93 @@ def test_query_with_no_tokens_is_empty(index_path):
     assert search(index_path, "!!! ---") == []
 
 
+# --- Vectors ---
+
+# Unit vectors in two dimensions, at decreasing similarity to (1, 0).
+VECTORS = [[1.0, 0.0], [0.6, 0.8], [0.0, 1.0], [0.8, 0.6]]
+
+
+def _unit(x, y):
+    length = math.hypot(x, y)
+    return [x / length, y / length]
+
+
+@pytest.fixture
+def vector_index(tmp_path):
+    path = str(tmp_path / "index.db")
+    build_index(CHUNKS, METADATA, path, vectors=VECTORS)
+    return path
+
+
+def test_build_writes_one_vector_for_each_chunk_in_the_same_file(vector_index, tmp_path):
+    connection = sqlite3.connect(vector_index)
+    try:
+        rows = connection.execute(
+            "SELECT c.chunk_id, length(v.embedding) FROM chunk_vectors AS v JOIN chunks AS c ON c.id = v.id"
+        ).fetchall()
+    finally:
+        connection.close()
+    assert sorted(rows) == sorted((chunk.chunk_id, 2 * 4) for chunk in CHUNKS)
+    assert os.listdir(tmp_path) == ["index.db"]
+
+
+def test_build_needs_a_vector_for_each_chunk(tmp_path):
+    with pytest.raises(ValueError, match="Got 3 vectors for 4 chunks"):
+        build_index(CHUNKS, METADATA, str(tmp_path / "index.db"), vectors=VECTORS[:3])
+    assert os.listdir(tmp_path) == []
+
+
+def test_failed_vector_build_leaves_existing_index_and_no_temporary_file(vector_index, tmp_path):
+    before = pathlib.Path(vector_index).read_bytes()
+    with pytest.raises(IndexBuildError):
+        build_index([CHUNKS[0], CHUNKS[0]], METADATA, vector_index, vectors=VECTORS[:2])
+    assert pathlib.Path(vector_index).read_bytes() == before
+    assert os.listdir(tmp_path) == ["index.db"]
+
+
+def test_vector_search_ranks_by_similarity(vector_index):
+    results = vector_search(vector_index, [1.0, 0.0], 4)
+    assert _ids(results) == [CHUNKS[i].chunk_id for i in (0, 3, 1, 2)]
+    assert [round(result.score, 6) for result in results] == [1.0, 0.8, 0.6, 0.0]
+
+
+def test_vector_search_breaks_ties_by_chunk_id(tmp_path):
+    path = str(tmp_path / "index.db")
+    same = _unit(1, 1)
+    build_index(CHUNKS, METADATA, path, vectors=[same, same, same, same])
+    assert _ids(vector_search(path, [1.0, 0.0], 4)) == sorted(chunk.chunk_id for chunk in CHUNKS)
+
+
+def test_deeper_vector_search_extends_a_shallower_one(tmp_path):
+    path = str(tmp_path / "index.db")
+    vectors = [_unit(1, 1), _unit(1, 1), [1.0, 0.0], _unit(1, 1)]
+    build_index(CHUNKS, METADATA, path, vectors=vectors)
+    for depth in range(1, 5):
+        assert vector_search(path, [0.0, 1.0], depth) == vector_search(path, [0.0, 1.0], 4)[:depth]
+
+
+def test_vector_search_with_zero_limit_is_empty(vector_index):
+    assert vector_search(vector_index, [1.0, 0.0], 0) == []
+
+
+def test_index_without_vectors_says_to_run_ingest_again(index_path):
+    with pytest.raises(IndexUnavailableError) as excinfo:
+        vector_search(index_path, [1.0, 0.0], 5)
+    assert str(excinfo.value) == (
+        f"The index at {index_path!r} has no vectors, because it was built before vector search. "
+        "Run rfc-ingest again to rebuild it."
+    )
+
+
+def test_python_without_extension_loading_is_explained(vector_index, monkeypatch):
+    def refuse(connection):
+        raise AttributeError("'sqlite3.Connection' object has no attribute 'enable_load_extension'")
+
+    monkeypatch.setattr(sqlite_vec, "load", refuse)
+    with pytest.raises(IndexUnavailableError, match="sqlite3 module can't load"):
+        vector_search(vector_index, [1.0, 0.0], 5)
+
+
 # --- Listing sections ---
 
 
@@ -220,7 +306,14 @@ def test_read_chunks_of_an_empty_index(tmp_path):
 
 @pytest.mark.parametrize(
     "read",
-    [lambda path: search(path, "handshake"), read_metadata, list_sections, read_section_texts, read_chunks],
+    [
+        lambda path: search(path, "handshake"),
+        lambda path: vector_search(path, [1.0, 0.0], 5),
+        read_metadata,
+        list_sections,
+        read_section_texts,
+        read_chunks,
+    ],
 )
 def test_missing_index_raises_and_is_not_created(tmp_path, capsys, read):
     path = str(tmp_path / "missing.db")
@@ -235,6 +328,7 @@ def test_missing_index_raises_and_is_not_created(tmp_path, capsys, read):
     ("read", "action"),
     [
         (lambda path: search(path, "handshake"), "search"),
+        (lambda path: vector_search(path, [1.0, 0.0], 5), "search"),
         (read_metadata, "read"),
         (list_sections, "read"),
         (read_chunks, "read"),
@@ -253,86 +347,6 @@ def test_unreadable_index_raises_with_the_database_error(tmp_path, capsys, read,
     assert path.read_bytes() == content
     assert os.listdir(tmp_path) == ["index.db"]
     assert capsys.readouterr() == ("", "")
-
-
-# --- Console search (task 4.3) ---
-
-
-def test_cli_prints_results(index_path, capsys):
-    assert main(["ECONNRESET", "--index", index_path]) == 0
-    output = capsys.readouterr().out
-    assert "rfc9110-s1-p0" in output
-    assert "RFC 9110 section 1: Introduction" in output
-    assert "ECONNRESET appears" in output
-
-
-def test_cli_limit(index_path, capsys):
-    assert main(["handshake", "--index", index_path, "--limit", "1"]) == 0
-    assert capsys.readouterr().out.count("section") == 1
-
-
-def test_cli_reports_no_matches(index_path, capsys):
-    assert main(["zzzzqqqq", "--index", index_path]) == 0
-    assert "No matches." in capsys.readouterr().out
-
-
-def test_cli_missing_index_prints_one_line_and_exits_1(tmp_path, capsys):
-    path = str(tmp_path / "missing.db")
-    assert main(["handshake", "--index", path]) == 1
-    assert capsys.readouterr() == ("", f"Index not found: {path!r}. Run rfc-ingest to build it.\n")
-
-
-def test_cli_unreadable_index_prints_one_line_and_exits_1(tmp_path, capsys):
-    path = tmp_path / "index.db"
-    path.write_bytes(b"this is not a database at all, but it is long enough to be read")
-    assert main(["handshake", "--index", str(path)]) == 1
-    out, err = capsys.readouterr()
-    assert out == ""
-    assert err.count("\n") == 1
-    assert err.startswith(f"Failed to search index {str(path)!r}: ")
-
-
-def test_cli_unknown_option_exits_2_with_usage(capsys):
-    with pytest.raises(SystemExit) as excinfo:
-        main(["--bogus", "x"])
-    assert excinfo.value.code == 2
-    assert "usage:" in capsys.readouterr().err
-
-
-def _data_dir_with_index(path):
-    path.mkdir()
-    build_index(CHUNKS, METADATA, str(path / "index.db"))
-    return str(path)
-
-
-def test_cli_data_dir_flag_finds_its_index(tmp_path, capsys):
-    data_dir = _data_dir_with_index(tmp_path / "flag")
-    assert main(["ECONNRESET", "--data-dir", data_dir]) == 0
-    assert "rfc9110-s1-p0" in capsys.readouterr().out
-
-
-def test_cli_data_dir_from_the_environment(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(paths.DATA_DIR_ENV, _data_dir_with_index(tmp_path / "env"))
-    assert main(["ECONNRESET"]) == 0
-    assert "rfc9110-s1-p0" in capsys.readouterr().out
-
-
-def test_cli_index_flag_wins_over_the_data_directory(index_path, tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "empty"))
-    assert main(["ECONNRESET", "--index", index_path]) == 0
-    assert "rfc9110-s1-p0" in capsys.readouterr().out
-
-
-def test_cli_data_dir_without_an_index(tmp_path, capsys):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert main(["handshake", "--data-dir", str(empty)]) != 0
-    assert "Run rfc-ingest" in capsys.readouterr().err
-    assert os.listdir(empty) == []
-
-
-def test_long_excerpts_are_shortened():
-    assert keyword_index._excerpt("word " * 100).endswith("...")
 
 
 # --- Logging ---
@@ -367,43 +381,3 @@ def test_missing_index_is_raised_not_logged(tmp_path, caplog):
         search(str(tmp_path / "missing.db"), "handshake")
     assert _index_records(caplog) == []
     assert all(str(excinfo.value) not in record.getMessage() for record in caplog.records)
-
-
-# --- -v ---
-
-
-def test_cli_is_quiet_without_v(index_path, capsys):
-    assert main(["handshake", "--index", index_path]) == 0
-    assert capsys.readouterr().err == ""
-
-
-def test_cli_v_leaves_output_unchanged_and_shows_no_detail(index_path, capsys):
-    assert main(["handshake", "--index", index_path]) == 0
-    quiet_out = capsys.readouterr().out
-    assert main(["handshake", "--index", index_path, "-v"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == quiet_out
-    # A search logs only detail, so -v adds nothing.
-    assert captured.err == ""
-
-
-def test_cli_vv_shows_the_search(index_path, capsys):
-    assert main(["handshake", "--index", index_path, "-vv"]) == 0
-    captured = capsys.readouterr()
-    levels, other = split_stderr(captured.err)
-    assert other == []
-    assert set(levels) == {"DEBUG"}
-    assert f"Searched {index_path!r} for 'handshake' (limit 5): 2 results" in captured.err
-
-
-def test_cli_vv_failure_ends_with_the_error_once(tmp_path, capsys):
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert main(["handshake", "--data-dir", str(empty), "-vv"]) == 1
-    captured = capsys.readouterr()
-    message = f"Index not found: {str(empty / 'index.db')!r}. Run rfc-ingest to build it."
-    levels, other = split_stderr(captured.err)
-    assert levels == ["DEBUG"]
-    assert other == [message]
-    assert captured.err.endswith(message + "\n")
-    assert captured.out == ""

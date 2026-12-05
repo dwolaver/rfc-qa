@@ -7,8 +7,9 @@ each labeled with the RFC sections that answer it. Three scripts score against i
 
 - `scripts/score_retrieval.py` retrieves passages for each question as a query does, and reports
   where the first correct section ranks. Each change to retrieval runs it before and after, so the change can show
-  what it improved and what it made worse. It reads only the index, needs no model, and gives the
-  same result on every run against the same index.
+  what it improved and what it made worse. It needs Ollama with the index's embedding model to
+  embed each question, but no answer model, and gives the same result on every run against the
+  same index and model.
 - `scripts/score_answers.py` asks each question through `query()` and scores the answer by the
   sections it cites, as described in [Scoring answers](#scoring-answers). It needs Ollama.
 - `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
@@ -21,7 +22,7 @@ Each release's scores are recorded in [Baselines](baselines.md), for later chang
 
 Retrieval scoring and answer scoring rank questions with the same retrieval that `query()` uses, so a
 change to how retrieval works changes the scores with it. Retrieval scoring's first line names the
-method, such as `keyword retrieval`, and so does each answer run. A script that compares methods side
+method, such as `vector retrieval`, and so does each answer run. A script that compares methods side
 by side, such as `compare_embeddings.py`, may call a method directly instead.
 
 ## Running the scores
@@ -35,13 +36,15 @@ python scripts/score_retrieval.py
 ```
 
 It reads `index.db` in the data directory, chosen as the commands choose it: `--data-dir`, then
-`RFC_QA_DATA_DIR`, then the default. `--golden` names another question file, and `-v` shows the top
-five results for each question on standard error.
+`RFC_QA_DATA_DIR`, then the default. It embeds each question through the Ollama address in
+`query.toml`, from the configuration directory chosen with `--config-dir` or `RFC_QA_CONFIG_DIR`, or
+`OLLAMA_BASE_URL` when it's set. `--golden` names another question file, and `-v` shows the top five
+results for each question on standard error.
 
 The script first checks that every labeled section has a chunk in the index. If one doesn't, it
 names each missing section and its question, and scores nothing. It exits with status 1 for that, for
-a problem in the golden set, or for a missing index, and with status 0 once it has scored, whatever
-the scores.
+a problem in the golden set, for a missing index, or when Ollama or the embedding model is
+unavailable, and with status 0 once it has scored, whatever the scores.
 
 ## Reading the output
 

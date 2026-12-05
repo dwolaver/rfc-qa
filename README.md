@@ -52,20 +52,21 @@ In a virtual environment on Python 3.12 or later, with [Ollama](https://ollama.c
 
 ```
 pip install .
+ollama pull nomic-embed-text
 ollama pull llama3.2
 rfc-ingest
 rfc-query "What does a 404 status code mean?"
 ```
 
-`rfc-ingest` downloads the RFCs and builds the index, which needs network access the first time. The
-answer is printed with its sources:
+`rfc-ingest` downloads the RFCs, embeds every passage with `nomic-embed-text` and builds the index.
+It needs network access the first time, and Ollama every time. The answer is printed with its sources:
 
 ```
 The origin server did not find a current representation for the target resource or is not willing to disclose that one exists.
 
 Sources:
-  RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
   RFC 7231 section 6.5.4: 404 Not Found (rfc7231-s6.5.4-p0)
+  RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
   RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0)
 ```
 

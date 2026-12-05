@@ -21,12 +21,13 @@ limit = 5   # passages sent to the model, an integer (they must fit in llm.num_c
 [llm]
 
 model    = "llama3.2"                 # Ollama model name. Install it with `ollama pull llama3.2`
-base_url = "http://localhost:11434"   # Ollama's address. OLLAMA_BASE_URL replaces it when set,
-                                      # but this value is still required
+base_url = "http://localhost:11434"   # Ollama's address, which also embeds each question with
+                                      # the model the index records. OLLAMA_BASE_URL replaces it
+                                      # when set, but this value is still required
 
 num_ctx           = 8192   # the model's context window, in tokens (an integer)
 max_answer_tokens = 512    # the most tokens the answer may use (an integer)
-timeout_seconds   = 120    # how long to wait for Ollama to respond, in seconds
+timeout_seconds   = 120    # how long to wait for each Ollama response, in seconds
 
 #  The context window has to hold the passages, the prompt and the answer:
 #

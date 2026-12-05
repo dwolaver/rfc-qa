@@ -1,20 +1,21 @@
-"""Build and search the keyword index. All SQL in the project stays in this module."""
+"""Build and search the index: chunks, their keyword index and their vectors, in one SQLite file.
 
-import argparse
+All SQL in the project stays in this module.
+"""
+
 import logging
 import os
 import pathlib
 import re
 import sqlite3
-import sys
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from rfc_qa import paths
+import sqlite_vec
+
 from rfc_qa.chunk import Chunk
-from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
-from rfc_qa.errors import IndexBuildError, IndexUnavailableError, RfcQaError
+from rfc_qa.errors import IndexBuildError, IndexUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,11 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(
 );
 """
 
+# Each chunk's vector, at unit length, as 32-bit floats. Written only when ingestion embeds the chunks.
+_VECTOR_SCHEMA = """
+CREATE TABLE chunk_vectors (id INTEGER PRIMARY KEY REFERENCES chunks(id), embedding BLOB NOT NULL);
+"""
+
 _SEARCH_SQL = """
 SELECT c.chunk_id, c.rfc_number, c.rfc_title, c.family, c.section_number, c.section_title, c.text,
        bm25(chunks_fts, ?, ?) AS rank
@@ -53,6 +59,16 @@ FROM chunks_fts
 JOIN chunks AS c ON c.id = chunks_fts.rowid
 WHERE chunks_fts MATCH ?
 ORDER BY rank, c.chunk_id
+LIMIT ?
+"""
+
+# An exact scan, so that ties break by chunk ID and a deeper search extends a shallower one.
+_VECTOR_SEARCH_SQL = """
+SELECT c.chunk_id, c.rfc_number, c.rfc_title, c.family, c.section_number, c.section_title, c.text,
+       vec_distance_cosine(v.embedding, ?) AS distance
+FROM chunk_vectors AS v
+JOIN chunks AS c ON c.id = v.id
+ORDER BY distance, c.chunk_id
 LIMIT ?
 """
 
@@ -65,7 +81,12 @@ class SearchResult:
     score: float
 
 
-def _write_index(path: str, chunks: Iterable[Chunk], metadata: Mapping[str, object]) -> None:
+def _write_index(
+    path: str,
+    chunks: Sequence[Chunk],
+    metadata: Mapping[str, object],
+    vectors: Sequence[Sequence[float]] | None,
+) -> None:
     connection = sqlite3.connect(path)
     try:
         # The file is only moved into place once complete, so a journal adds nothing.
@@ -84,18 +105,36 @@ def _write_index(path: str, chunks: Iterable[Chunk], metadata: Mapping[str, obje
             ],
         )
         connection.execute("INSERT INTO chunks_fts (chunks_fts) VALUES ('rebuild')")
+        if vectors is not None:
+            connection.executescript(_VECTOR_SCHEMA)
+            connection.executemany(
+                "INSERT INTO chunk_vectors (id, embedding) SELECT id, ? FROM chunks WHERE chunk_id = ?",
+                [
+                    (sqlite_vec.serialize_float32(list(vector)), chunk.chunk_id)
+                    for chunk, vector in zip(chunks, vectors, strict=True)
+                ],
+            )
         connection.commit()
     finally:
         connection.close()
 
 
-def build_index(chunks: Iterable[Chunk], metadata: Mapping[str, object], path: str) -> None:
-    """Write ``chunks`` and ``metadata`` to a new index at ``path``, replacing it atomically.
+def build_index(
+    chunks: Iterable[Chunk],
+    metadata: Mapping[str, object],
+    path: str,
+    vectors: Sequence[Sequence[float]] | None = None,
+) -> None:
+    """Write ``chunks``, ``metadata`` and, if given, each chunk's vector to a new index at ``path``,
+    replacing it atomically.
 
-    Raises :class:`~rfc_qa.errors.IndexBuildError` on failure, leaving any existing index
-    unchanged and no temporary file behind.
+    ``vectors`` must hold one unit-length vector for each chunk, in the same order. An index built
+    without them supports keyword search only. Raises :class:`~rfc_qa.errors.IndexBuildError` on
+    failure, leaving any existing index unchanged and no temporary file behind.
     """
     chunks = list(chunks)
+    if vectors is not None and len(vectors) != len(chunks):
+        raise ValueError(f"Got {len(vectors)} vectors for {len(chunks)} chunks.")
     logger.info("Writing %d chunks to the index at %r", len(chunks), path)
     tmp_path: str | None = None
     try:
@@ -103,7 +142,7 @@ def build_index(chunks: Iterable[Chunk], metadata: Mapping[str, object], path: s
             dir=os.path.dirname(os.path.abspath(path)), prefix=".index.", suffix=".tmp"
         )
         os.close(tmp_fd)
-        _write_index(tmp_path, chunks, metadata)
+        _write_index(tmp_path, chunks, metadata, vectors)
         os.replace(tmp_path, path)
     except (OSError, sqlite3.Error) as exc:
         if tmp_path is not None and os.path.exists(tmp_path):
@@ -223,46 +262,56 @@ def search(path: str, query_text: str, limit: int = DEFAULT_LIMIT) -> list[Searc
     return results
 
 
-def _excerpt(text: str) -> str:
+def _load_vector_extension(connection: sqlite3.Connection) -> None:
+    try:
+        connection.enable_load_extension(True)
+        sqlite_vec.load(connection)
+        connection.enable_load_extension(False)
+    except (AttributeError, sqlite3.Error) as exc:
+        raise IndexUnavailableError(
+            "Vector search needs the sqlite-vec extension, which this Python's sqlite3 module "
+            f"can't load: {exc}"
+        ) from exc
+
+
+def vector_search(path: str, vector: Sequence[float], limit: int) -> list[SearchResult]:
+    """Return up to ``limit`` chunks whose vectors are most similar to ``vector``, best first.
+
+    ``vector`` must be unit length, with as many dimensions as the index's vectors. Each result's score
+    is the cosine similarity, and ties are broken by chunk ID. Raises
+    :class:`~rfc_qa.errors.IndexUnavailableError` if the index is missing, can't be read, or has no
+    vectors.
+    """
+    connection = _connect_read_only(path)
+    try:
+        has_vectors = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunk_vectors'"
+        ).fetchone()
+        if has_vectors is None:
+            raise no_vectors(path)
+        _load_vector_extension(connection)
+        results: list[SearchResult] = []
+        if limit > 0:
+            rows = connection.execute(_VECTOR_SEARCH_SQL, (sqlite_vec.serialize_float32(list(vector)), limit))
+            results = [SearchResult(Chunk(*row[:7]), 1.0 - row[7]) for row in rows]
+    except sqlite3.Error as exc:
+        raise _unreadable("search", path, exc) from exc
+    finally:
+        connection.close()
+    logger.debug("Searched %r by vector (limit %d): %d results", path, limit, len(results))
+    return results
+
+
+def no_vectors(path: str) -> IndexUnavailableError:
+    """The error for an index built before vector search, which has no vectors."""
+    return IndexUnavailableError(
+        f"The index at {path!r} has no vectors, because it was built before vector search. "
+        "Run rfc-ingest again to rebuild it."
+    )
+
+
+def excerpt(text: str) -> str:
     flattened = " ".join(text.split())
     if len(flattened) <= _EXCERPT_CHARS:
         return flattened
     return flattened[:_EXCERPT_CHARS].rstrip() + "..."
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """Console entry point: print matching chunks and return an exit code."""
-    default_data_dir = paths.default_data_dir()
-    parser = argparse.ArgumentParser(description="Search the RFC keyword index.")
-    parser.add_argument("query", help="The search text.")
-    parser.add_argument(
-        "--data-dir",
-        help=f"Directory holding {paths.INDEX_FILE}. Defaults to ${paths.DATA_DIR_ENV}, then the user data "
-        f"directory ({default_data_dir}).",
-    )
-    parser.add_argument("--index", help="Path to the index file, instead of the one in the data directory.")
-    parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="Maximum results.")
-    add_verbose_argument(parser)
-    args = parser.parse_args(argv)
-    configure_logging(args.verbose)
-
-    index_path = args.index
-    if index_path is None:
-        index_path = paths.resolve_data_dir(args.data_dir).file(paths.INDEX_FILE)
-    try:
-        results = search(index_path, args.query, args.limit)
-    except RfcQaError as exc:
-        return report_error(exc)
-    for result in results:
-        chunk = result.chunk
-        print(
-            f"{chunk.chunk_id}  RFC {chunk.rfc_number} section {chunk.section_number}: {chunk.section_title}"
-        )
-        print("    " + _excerpt(chunk.text))
-    if not results:
-        print("No matches.")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
