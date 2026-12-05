@@ -38,6 +38,18 @@ rules:
       [Unreleased], in the Keep a Changelog category that fits, such as Added,
       Changed, Fixed or Removed. Write the entry for users and contributors: what
       changed for them, not how it was done.
+    - >-
+      Include a tracked task that updates ARCHITECTURE.md when the change
+      affects anything it describes: a workflow, a diagram step, a public or
+      internal interface, a configuration field, or a key decision. Follow the
+      structure and key-decision rules in sections 4 and 5 of the
+      update-architecture skill: a change may add a key decision with status
+      New and set one to Review needed, but never sets Current or Last
+      reviewed, and leaves the check line unchanged. If the change affects
+      none of these, the task says so. When the change links its own design
+      from ARCHITECTURE.md, the archive step in the Workflow follow-up section
+      repoints the link to the archived design, in the same commit as the
+      archive.
 skillsScope: project
 
 # Per-operation guidance (optional)

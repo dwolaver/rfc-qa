@@ -56,7 +56,8 @@ most list key facts that a correct answer states:
 
 Development is supported by GitHub Actions workflows in `.github/workflows/` that gate pull
 requests, a pre-commit configuration in `.pre-commit-config.yaml` with lint, format, type and secret
-checks, and `scripts/update_architecture.py`, which regenerates this file with a pinned model.
+checks, and the `update-architecture` skill in `.claude/skills/`, which checks this file against
+the code before each release.
 
 ```mermaid
 flowchart LR
@@ -463,38 +464,6 @@ flowchart LR
 
 Both workflows set `permissions: contents: read`.
 
-### Regenerating ARCHITECTURE.md
-
-```mermaid
-flowchart TD
-    A["update_architecture.main(release)"] --> B["read_pinned_model from SKILL.md"]
-    B --> C{"ARCHITECTURE.md has uncommitted changes?"}
-    C -- yes --> X["Refuse, exit 1"]
-    C -- no --> D["Save the current file"]
-    D --> E["claude -p /update-architecture release, headless JSON"]
-    E --> F["parse_result, check_run"]
-    F --> G{"Accepted, and no other file changed?"}
-    G -- no --> R["Restore ARCHITECTURE.md, exit 1"]
-    G -- yes --> K["Print the report and models used, exit 0"]
-```
-
-1. `main` rejects an empty release or one containing whitespace, then calls
-   `update_architecture(ROOT, release)`.
-2. `read_pinned_model` reads the `model:` field from the frontmatter of
-   `.claude/skills/update-architecture/SKILL.md`, and requires a full model ID rather than an alias.
-3. The script records the changed and untracked files from `git status`, and refuses to run if
-   `ARCHITECTURE.md` is among them. It saves the file's current content, if any.
-4. It runs `claude -p "/update-architecture <release>" --model <pinned> --output-format json` with
-   the tools in `ALLOWED_TOOLS` and `--permission-mode acceptEdits`.
-5. `parse_result` takes the last JSON object in the output. `check_run` accepts the run only if the
-   exit status is 0, `is_error` is false, the pinned model appears in `modelUsage`, and it produced
-   more output tokens than every other model listed.
-6. Any file other than `ARCHITECTURE.md` that changed during the run rejects it, and those files
-   are listed but left as they are.
-7. On rejection, `ARCHITECTURE.md` is restored, or deleted if it didn't exist, and an
-   `ArchitectureError` is printed. On acceptance the run's report is printed with the models used,
-   followed by a reminder to review and commit the file.
-
 ## Public interfaces
 
 ### Query API (`rfc_qa.query`)
@@ -566,7 +535,6 @@ show progress on standard error.
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.keyword_index:main` | `query`: the search text; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 only if the index can't be read |
-| `python scripts/update_architecture.py RELEASE` | `main` | `release`: one word, such as `v0.1.0` | Prints the run's report and models used; exits 0 when kept, or 1 when refused or rejected |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--golden` (default `eval/golden.toml`) | Prints a row per question with its rank and trap result, hit@1, hit@5, MRR, trap rate and hits by kind; exits 0 once scored, or 1 for a problem with the golden set, its labels or the index |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
@@ -806,19 +774,6 @@ Besides the public API above:
 - `main(argv=None) -> int`: the `rfc-query` command line.
 - `OLLAMA_BASE_URL_ENV`, `PROMPT_ALLOWANCE_TOKENS` (512) and `COLD_START_THRESHOLD_MS` (500).
 
-### `scripts/update_architecture.py`
-
-- `ArchitectureError`: a reason not to run, or not to keep a result.
-- `read_pinned_model(skill_path) -> str`: the full model ID from the skill's frontmatter.
-- `parse_result(stdout) -> dict[str, Any] | None`: the last JSON object in headless output.
-- `describe_usage(result) -> str`: each model in `modelUsage` with its output tokens.
-- `check_run(exit_code, result, pinned_model) -> str | None`: `None` to keep the run, otherwise the
-  reason to reject it.
-- `update_architecture(root, release) -> str`: runs the skill and returns its report, raising
-  `ArchitectureError` after restoring `ARCHITECTURE.md`.
-- `main(argv=None) -> int`: the command line.
-- `ROOT`, `SKILL_RELATIVE_PATH`, `DOC_RELATIVE_PATH` and `ALLOWED_TOOLS`.
-
 ### `scripts/score_retrieval.py`
 
 The golden set's loader and checks, which the other two evaluation scripts import from
@@ -917,7 +872,8 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 | The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `QueryErrorCode` values are retired when removed, never reused or renumbered, since the v0.1.0 release | Once a release exists, callers outside the repository can depend on the values. Before v0.1.0 no outside caller did, so values were renumbered to stay consecutive | Callers outside the repository may store or compare the numeric values, so the codes stay part of the public interface | Current | v0.2.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Ollama loads the model on demand, and a load of at least 500 ms marks a cold start | A preliminary check would add a call to every query, and the request already reports its load time | Measured loads stay far from 500 ms: about 2 ms warm and 4,852 ms cold. `keep_alive` stays at Ollama's default | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| `scripts/update_architecture.py` enforces the pinned model by checking `modelUsage` after a headless run | A skill's `model` field fails open when a policy blocks the model, and a fallback model can take over | Claude Code skills still can't refuse to run on a model mismatch. A helper model may still appear in `modelUsage`, but with less output | Current | v0.1.0 | [add-architecture-generator design](openspec/changes/archive/2026-11-07-add-architecture-generator/design.md) |
+| `scripts/update_architecture.py` enforces the pinned model by checking `modelUsage` after a headless run | A skill's `model` field fails open when a policy blocks the model, and a fallback model can take over | Claude Code skills still can't refuse to run on a model mismatch. A helper model may still appear in `modelUsage`, but with less output | Superseded by [simplify-architecture-updates](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) | v0.1.0 | [add-architecture-generator design](openspec/changes/archive/2026-11-07-add-architecture-generator/design.md) |
+| Each change updates `ARCHITECTURE.md` in its own pull request, and the `update-architecture` skill checks the whole file against the code before each release, on any model | The file stays close to the code between releases, and its changes are reviewed with the code that caused them. A pinned model forced a full regeneration whenever model IDs changed | Each change's task for the file is done honestly, so a release check finds little drift. A large diff at release means changes are missing their updates | New | - | [simplify-architecture-updates design](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) |
 | The library raises one family of exceptions, `RfcQaError` in `errors.py`, and never prints. `query()` maps four subclasses to the existing `QueryErrorCode` values, and each command reports an error once with `report_error` | A caller can catch every failure in one place or one kind with `except`. A single class with a code attribute would tie the errors to `QueryErrorCode`, and caller bugs stay `TypeError` and `ValueError` | The only callers of `download_rfc`, `build_index`, `read_metadata` and `search` are in this repository, and no failure other than the four mapped subclasses can happen in a query | Current | v0.2.0 | [consistent-error-handling design](openspec/changes/archive/2026-11-20-consistent-error-handling/design.md) |
 | The default configuration ships inside the package in `src/rfc_qa/config/`, is read through `importlib.resources`, and a selected configuration directory must provide every file | One copy of the defaults, which works from a regular install outside a checkout, without a context manager around every command | pip installs the package as files on disk, so `str()` of a packaged file is a real path in error messages | Current | v0.2.0 | [run-outside-checkout design](openspec/changes/archive/2026-11-20-run-outside-checkout/design.md) |
 | The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=False)`, can be changed only by `--data-dir`, `data_dir` or `RFC_QA_DATA_DIR`, and always holds `index.db` | A query from any working directory finds the index, and the platform rules for macOS and Windows are easy to get wrong by hand | `platformdirs` stays small, typed and free of dependencies. CI runs only on Linux, so the macOS and Windows defaults are untested | Current | v0.2.0 | [run-outside-checkout design](openspec/changes/archive/2026-11-20-run-outside-checkout/design.md) |
@@ -933,4 +889,4 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 
 ---
 
-Generated from commit 1816e7e by claude-opus-5-5, for release v0.3.0.
+Checked against the code for release v0.3.0.

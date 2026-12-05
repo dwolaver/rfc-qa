@@ -2,8 +2,9 @@
 
 ## Purpose
 
-Keeps an `ARCHITECTURE.md` that describes the system as the source code shows it, produced only by a
-pinned model, with key decisions whose assumptions are reviewed at each release.
+Keeps an `ARCHITECTURE.md` that describes the system as the source code shows it, kept current by
+each change and checked for drift at each release, with key decisions whose assumptions are reviewed
+at each release.
 
 ## Requirements
 
@@ -23,54 +24,64 @@ supply the reasons for key decisions, but not facts about the current code.
 - **WHEN** an archived design describes something the code no longer does
 - **THEN** the file follows the code
 
-### Requirement: Update the file from a starting point
+### Requirement: Keep the file current in each change
 
-When `ARCHITECTURE.md` exists and was produced by the pinned model, the generator SHALL use the
-changes since a starting point to find the sections to revise: the tag of the release in the
-generation line, otherwise the commit it records. It SHALL then check every file, function, parameter
-and diagram step the file names against the current code, and correct any that are wrong, including
-in sections the changes didn't touch.
+A change that affects anything `ARCHITECTURE.md` describes, such as a workflow, a diagram step, a
+public or internal interface, a configuration field or a key decision, SHALL update the file in the
+same pull request. Every change's tasks SHALL include a tracked task for this, which states that the
+change has no effect on the file when that is so.
 
-#### Scenario: Code changed since the last update
+#### Scenario: Change adds a command-line option
 
-- **WHEN** the generator runs after code changes since the starting point
-- **THEN** the affected sections are revised to match the code
+- **WHEN** a change adds an option to a command that the file documents
+- **THEN** the same pull request updates the file's public interfaces to include it
 
-#### Scenario: Stale claim outside the changed area
+#### Scenario: Change with no effect on the file
 
-- **WHEN** the file names a function that no longer exists, in a section the recent changes didn't touch
-- **THEN** the generator corrects that section too
+- **WHEN** a change touches nothing the file describes, such as a fix to a test
+- **THEN** its tasks still include the task, stating that the file needs no update
 
-#### Scenario: Release tag exists
+### Requirement: Check the file for drift at each release
 
-- **WHEN** the generation line names release v0.1.0 and the tag `v0.1.0` exists
-- **THEN** the changes are taken from `v0.1.0` to `HEAD`, even if the recorded commit is also available
+Before each release, the skill SHALL check every file, function, parameter, configuration field and
+diagram step that `ARCHITECTURE.md` names against the code at `HEAD`, correct what doesn't match in
+any section, and report what it corrected. It SHALL use the changes since the release named in the
+check line, when that tag exists, to find what to look at first. Any model MAY run it.
 
-#### Scenario: Only the recorded commit exists
+#### Scenario: File stayed current
 
-- **WHEN** the release named in the generation line has no tag, and the recorded commit is available
-- **THEN** the changes are taken from the recorded commit to `HEAD`
+- **WHEN** every change since the last release updated the file
+- **THEN** the check reports no drift, and the only change to the file is its check line
 
-#### Scenario: Neither starting point exists
+#### Scenario: Stale claim
 
-- **WHEN** the release has no tag and the recorded commit isn't available, for example after a squash merge and branch deletion
-- **THEN** the generator checks every section against the code, keeps the key decisions under the usual rules, and reports that no starting point was found
+- **WHEN** the file names a function that no longer exists
+- **THEN** the check corrects that section and reports the correction
 
-#### Scenario: Starting point reported
+#### Scenario: Release tag missing
 
-- **WHEN** an update finishes
-- **THEN** the report names the starting point it used, or says that none was available
+- **WHEN** the release named in the check line has no tag
+- **THEN** the check verifies every section against the code and reports that no starting point was found
 
-### Requirement: Record what produced the file
+#### Scenario: Any model
 
-The file SHALL end with a generation line, after a horizontal rule, giving the commit it was
-generated from, the full ID of the model that generated it, and the release it was generated for.
-Nothing SHALL follow it.
+- **WHEN** the session runs on a model other than the one that last checked the file
+- **THEN** the check runs as usual, with no full regeneration
 
-#### Scenario: Generation line after a run
+### Requirement: Record the release the file was checked for
 
-- **WHEN** the generator runs at commit `3b64fbc` with `claude-opus-5-5` for v0.1.0
-- **THEN** the file's last line reads `Generated from commit 3b64fbc by claude-opus-5-5, for release v0.1.0.`
+The file SHALL end with a check line, after a horizontal rule, naming the release it was last checked
+against the code for. The line SHALL NOT name a commit or a model. Nothing SHALL follow it.
+
+#### Scenario: Check line after a release check
+
+- **WHEN** the release check runs for v0.4.0
+- **THEN** the file's last line reads `Checked against the code for release v0.4.0.`
+
+#### Scenario: Edit in a change
+
+- **WHEN** a change updates the file between releases
+- **THEN** the check line is left unchanged
 
 ### Requirement: Organize the file from overview to detail
 
@@ -108,111 +119,54 @@ without a leading underscore that connect modules. Names with a leading undersco
 ### Requirement: Keep reviewed key decisions
 
 The key decisions section SHALL give each decision its reason, the assumption that would change it,
-its status, the release it was last reviewed at, and its source. The generator MAY add a decision
-with status `New`, or set an existing decision to `Review needed` with a reason. Only the repository
-owner SHALL set a decision to `Current` or change when it was last reviewed. Each run SHALL list the
-assumptions it can't check from the code.
+its status, the release it was last reviewed at, and its source. Any edit, by a change or by the
+release check, MAY add a decision with status `New`, or set an existing decision to `Review needed`
+with a reason. Only the repository owner SHALL set a decision to `Current` or change when it was last
+reviewed. Each release check SHALL list the assumptions it can't check from the code.
 
 #### Scenario: Assumption touched by a release
 
-- **WHEN** code changes affect what a `Current` decision assumes
-- **THEN** the generator sets it to `Review needed`, with the reason, and leaves `Last reviewed` unchanged
+- **WHEN** code changes since the last release affect what a `Current` decision assumes, and no change marked it
+- **THEN** the release check sets it to `Review needed`, with the reason, and leaves `Last reviewed` unchanged
+
+#### Scenario: Assumption touched by a change
+
+- **WHEN** a change affects what a `Current` decision assumes
+- **THEN** the change sets it to `Review needed`, with the reason, and leaves `Last reviewed` unchanged
 
 #### Scenario: New decision
 
-- **WHEN** the generator records a decision that isn't in the section yet
+- **WHEN** a change or the release check records a decision that isn't in the section yet
 - **THEN** it has status `New` and no `Last reviewed` value
 
 #### Scenario: Assumption outside the code
 
 - **WHEN** a decision rests on something outside the code, such as a library's features
-- **THEN** the run lists it as a question for the owner, without changing its status
+- **THEN** the release check lists it as a question for the owner, without changing its status
 
 ### Requirement: Preserve key decisions across regeneration
 
-Regenerating the file SHALL keep the existing key decisions, including their review notes and any
-`Superseded` rows. A decision overturned by review SHALL stay in the section as `Superseded`, with a
-link to the change that replaced it.
+Every edit to the file, including regenerating a section, SHALL keep the existing key decisions,
+including their review notes and any `Superseded` rows. A decision overturned by a change SHALL stay
+in the section as `Superseded`, with a link to the change that replaced it.
 
 #### Scenario: Full regeneration
 
 - **WHEN** the rest of the file is regenerated from scratch
 - **THEN** every existing key decision row is carried over, with only status changes this requirement and the previous one allow
 
-### Requirement: Pin the model by its full ID
+#### Scenario: Decision overturned
 
-The skill SHALL name the model by its full ID, not an alias, and that SHALL be the only place the
-model is set. The skill SHALL stop at its first step when it isn't running as that model.
+- **WHEN** a change replaces the approach a key decision describes
+- **THEN** the change sets that row to `Superseded`, with a link to the change, and keeps the row
 
-#### Scenario: Alias in the skill
+### Requirement: Point key decisions at the archived design
 
-- **WHEN** the skill's model is an alias such as `opus`
-- **THEN** the script refuses to run and says a full model ID is required
+When a change adds or updates a key decision whose source is the change's own design, the Source link
+SHALL point to the design at its active path while the change is open. The change's archive step SHALL
+repoint the link to the archived design, so that no link in the file is broken after the archive.
 
-### Requirement: Accept only results from the pinned model
+#### Scenario: Change archived
 
-The script SHALL run the skill headlessly and keep the result only when the run succeeded and the
-pinned model did the main work. Otherwise it SHALL restore `ARCHITECTURE.md` to its state before the
-run, report why, and exit with a non-zero status.
-
-#### Scenario: Pinned model did the work
-
-- **WHEN** the run succeeds and the pinned model produced more output than any other model it used
-- **THEN** the new `ARCHITECTURE.md` is kept for review
-
-#### Scenario: Small helper model
-
-- **WHEN** a small helper model also appears in the run, with less output than the pinned model
-- **THEN** the result is accepted
-
-#### Scenario: Another model did the work
-
-- **WHEN** the pinned model is missing from the run, or another model produced more output
-- **THEN** the result is rejected, the file is restored, and the report names the models and their output
-
-#### Scenario: Run fails
-
-- **WHEN** the run exits with an error or reports an error result, such as an unavailable model
-- **THEN** the result is rejected and the file is restored
-
-#### Scenario: File didn't exist before
-
-- **WHEN** a rejected run had created `ARCHITECTURE.md` where none existed
-- **THEN** the file is removed
-
-### Requirement: Protect work outside the run
-
-The script SHALL refuse to start when `ARCHITECTURE.md` has uncommitted changes. When a run changes
-any other file, the script SHALL reject the result and list those files, without changing them.
-
-#### Scenario: Uncommitted edits
-
-- **WHEN** `ARCHITECTURE.md` has uncommitted changes
-- **THEN** the script exits with a non-zero status before running anything
-
-#### Scenario: Other file changed
-
-- **WHEN** a run modifies a file other than `ARCHITECTURE.md`
-- **THEN** the result is rejected and the changed files are listed
-
-### Requirement: Validate a model switch more thoroughly
-
-When the model recorded in the file's generation line differs from the pinned model, the generator SHALL
-regenerate every section except the key decisions, rather than following the changes, and SHALL list
-what changed in meaning for the owner to review.
-
-#### Scenario: Pinned model changed
-
-- **WHEN** the generation line names a different model from the one the skill pins
-- **THEN** the file is regenerated apart from key decisions, and the run lists the changes in meaning
-
-### Requirement: Explain why the script exists
-
-The script SHALL state in its comments why it enforces the model instead of the skill, link the Claude
-Code documentation on skill models, and state that it can be removed in favor of the skill alone once
-a skill can refuse to run on a model mismatch.
-
-#### Scenario: Reading the script
-
-- **WHEN** someone opens the script
-- **THEN** its opening comment gives the rationale, the documentation link and the condition for removing it
+- **WHEN** a change that added a key decision linking `openspec/changes/<name>/design.md` is archived
+- **THEN** the link points to `openspec/changes/archive/<date>-<name>/design.md` in the same commit as the archive

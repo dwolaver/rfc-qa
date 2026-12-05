@@ -2,9 +2,9 @@
 
 [Back to README](../README.md)
 
-A release updates `ARCHITECTURE.md` and the changelog, sets the version, and goes through a pull
-request like any other change. The tag and the GitHub release come after the merge. The steps below
-use `v0.2.0` as the example version.
+A release checks `ARCHITECTURE.md` for drift, updates the changelog, sets the version, and goes
+through a pull request like any other change. The tag and the GitHub release come after the merge.
+The steps below use `v0.2.0` as the example version.
 
 ## Steps
 
@@ -15,16 +15,16 @@ use `v0.2.0` as the example version.
    git checkout -b release/v0.2.0
    ```
 
-2. **Update `ARCHITECTURE.md`**, as described in [Updating
-   ARCHITECTURE.md](#updating-architecturemd) below, review its report, and commit the result to
-   the release branch:
+2. **Check `ARCHITECTURE.md` for drift**, as described in [Checking
+   ARCHITECTURE.md](#checking-architecturemd) below. In Claude Code, on the release branch, run:
 
    ```
-   python scripts/update_architecture.py v0.2.0
+   /update-architecture v0.2.0
    ```
 
-   The update doesn't need a pull request of its own: it merges to `main` with the changelog and
-   the version, in the release pull request.
+   Review its report and the diff, and commit the result to the release branch. The update doesn't
+   need a pull request of its own: it merges to `main` with the changelog and the version, in the
+   release pull request.
 
 3. **Turn `[Unreleased]` into the release** in [`CHANGELOG.md`](../CHANGELOG.md):
    - rename the `## [Unreleased]` heading to `## [0.2.0] - <today's date>`, in `YYYY-MM-DD` form;
@@ -56,21 +56,22 @@ use `v0.2.0` as the example version.
    rm notes.md
    ```
 
-## Updating ARCHITECTURE.md
+## Checking ARCHITECTURE.md
 
-`ARCHITECTURE.md` is generated from the source code just before each release, and reviewed in a pull
-request. It doesn't go through the OpenSpec process. Run the script on the release branch, and
-commit the result there:
+`ARCHITECTURE.md` describes the code, and each change keeps it current: a change that affects
+anything the file describes updates it in the same pull request, like the other documents. Before a
+release, the `update-architecture` skill checks the whole file against the code on the release
+branch, fixes what has drifted, and ends the file with `Checked against the code for release
+v0.2.0.` Any model can run it:
 
 ```
-python scripts/update_architecture.py v0.2.0
+/update-architecture v0.2.0
 ```
 
-The script runs the `update-architecture` skill in headless Claude Code with the model pinned in
-[its `SKILL.md`](../.claude/skills/update-architecture/SKILL.md), and keeps the result only if that
-model did the work. Otherwise it restores the file and exits with an error. Commit or discard any
-edits to `ARCHITECTURE.md` first, because the script won't run over them.
+[The skill](../.claude/skills/update-architecture/SKILL.md) starts from the changes since the
+previous release's tag, then checks every file, function, parameter and diagram step the file names.
+It reports what drifted, the key decisions it added or flagged for review, and the assumptions it
+can't check from the code. A large diff is a sign that a change missed its update.
 
-The run reports the key decisions it added or flagged for review, and the assumptions it can't check
-from the code. Only the repository owner marks a decision as reviewed. Changing the pinned model is a
-deliberate edit to `SKILL.md`, and the next run regenerates the file for a more thorough review.
+The skill also holds the rules for every edit to the file, including those in a change. Only the
+repository owner marks a key decision as reviewed.
