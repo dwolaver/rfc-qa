@@ -473,7 +473,7 @@ question = "How does TCP set up a connection with the three-way handshake?"
 answer = """
 TCP sets up a connection with the three-way handshake by sending a SYN segment, receiving an ACK segment, and then sending an ACK segment in response."""
 key_fact = "The initiating peer sends a SYN with its initial sequence number"
-verdict = "stated"
+verdict = "missing"
 
 [[grade]]
 id = "tcp-three-way-handshake"
@@ -518,7 +518,7 @@ question = "After making an HTTP request, what is the format of an error respons
 answer = """
 The entity body of error responses SHOULD contain enough information to communicate the nature of the error to the client. The content-type of the response entity can vary across implementations."""
 key_fact = "For a 4xx or 5xx error, the server should send a representation explaining the error and whether it is temporary or permanent"
-verdict = "stated"
+verdict = "missing"
 
 [[grade]]
 id = "http-encryption"

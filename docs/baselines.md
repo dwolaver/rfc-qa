@@ -46,10 +46,10 @@ The v0.3.0 numbers are the ones its section reports.
 | Trap rate | 3/9 (0.33) | 0/9 (0.00) |
 | Stale exposure | not recorded | 2/9 (0.22) |
 | Cited an expected section | 15/33 (0.45) | 22/33 (0.67) |
-| Stale-trap answers citing the obsolete RFC | 4/9 (0.44) | 0/9 (0.00) |
+| Stale-trap answers citing a labelled obsolete section | 4/9 (0.44) | 0/9 (0.00) |
 | Out-of-corpus questions declined | 1/7 (0.14) | 5/7 (0.71) |
 | Answers stating every key fact | 4/33 (0.12) | 2/33 (0.06) |
-| Key facts stated | 27/78 (0.35), of 29 answered questions | 26/88 (0.30), of 33 answered questions |
+| Key facts stated | 27/78 (0.35), of 29 answered questions | 24/88 (0.27), of 33 answered questions |
 
 Retrieval, citations, stale citations and abstention all improved. Correctness didn't: see
 [What the scores show](#what-the-scores-show).
@@ -64,9 +64,11 @@ Retrieval, citations, stale citations and abstention all improved. Correctness d
 | stale-trap | 4/9 (0.44) | 6/9 (0.67) |
 | version-specific | 2/8 (0.25) | 7/8 (0.88) |
 
-Mean reciprocal rank is 0.50. No obsolete RFC outranks the current one (trap rate 0/9). A passage
-from an obsolete RFC is among the five sent for 2 of the 9 stale-trap questions (stale exposure
-0.22): `rfc5246-replaced` names RFC 5246, so its passages keep their places, and
+Mean reciprocal rank is 0.50. For no stale-trap question does one of its labelled obsolete
+sections rank above every expected section (trap rate 0/9). The trap rate checks only the sections
+the golden set labels, unlike stale exposure, which counts any passage from an RFC the index records
+as obsolete. Such a passage is among the five sent for 2 of the 9 stale-trap questions (stale
+exposure 0.22): `rfc5246-replaced` names RFC 5246, so its passages keep their places, and
 `tls-certificate-formats` has only 4 current passages in its top 20.
 
 ### Citations and abstention
@@ -76,7 +78,7 @@ from an obsolete RFC is among the five sent for 2 of the 9 stale-trap questions 
 | Cited an expected section | 22/33 (0.67) of answerable questions |
 | Misses put down to retrieval | 8 of 11 |
 | Misses put down to generation | 3 of 11 |
-| Stale-trap answers citing the obsolete RFC | 0/9 (0.00) |
+| Stale-trap answers citing a labelled obsolete section | 0/9 (0.00) |
 | Out-of-corpus questions declined | 5/7 (0.71) |
 | Answerable questions declined | 0/33 (0.00) |
 | Rejected answers | 0/40 |
@@ -84,6 +86,10 @@ from an obsolete RFC is among the five sent for 2 of the 9 stale-trap questions 
 
 By kind, an expected section was cited for 4/8 direct, 6/8 multi-section, 5/9 stale-trap and 7/8
 version-specific questions.
+
+A stale citation counts only the obsolete sections the golden set labels for each question. One
+answer cites an obsolete RFC outside them: `rfc5246-replaced` cites RFC 5246 section 1.2, which the
+question names, while its labelled obsolete section is RFC 8446 section 1.2.
 
 ### Answer correctness
 
@@ -95,13 +101,13 @@ written for this run.
 
 | Kind | correct | partial | incomplete | wrong | not attempted |
 | --- | --- | --- | --- | --- | --- |
-| All 33 answerable | 2/33 (0.06) | 19/33 (0.58) | 7/33 (0.21) | 5/33 (0.15) | 0/33 (0.00) |
+| All 33 answerable | 2/33 (0.06) | 18/33 (0.55) | 8/33 (0.24) | 5/33 (0.15) | 0/33 (0.00) |
 | direct | 0/8 | 5/8 | 3/8 | 0/8 | 0/8 |
 | multi-section | 0/8 | 4/8 | 2/8 | 2/8 | 0/8 |
-| stale-trap | 0/9 | 5/9 | 1/9 | 3/9 | 0/9 |
+| stale-trap | 0/9 | 4/9 | 2/9 | 3/9 | 0/9 |
 | version-specific | 2/8 | 5/8 | 1/8 | 0/8 | 0/8 |
 
-Of the 88 key facts of the 33 answered questions, 26 are stated (0.30), 55 missing (0.62) and 7
+Of the 88 key facts of the 33 answered questions, 24 are stated (0.27), 57 missing (0.65) and 7
 contradicted (0.08).
 
 ### What the scores show
@@ -111,33 +117,41 @@ contradicted (0.08).
   8/8. Direct questions are still the weakest, at 4/8.
 - **Citations followed retrieval.** 22 answers cite an expected section, against 15. Misses put down
   to retrieval fell from 16 to 8, and those put down to generation rose from 2 to 3.
-- **Obsolete RFCs no longer reach the answers.** No stale-trap answer cites the obsolete RFC, against
-  4 of 9, and no obsolete RFC outranks the current one.
+- **The labelled obsolete sections no longer reach the answers.** No stale-trap answer cites one of
+  its labelled obsolete sections, against 4 of 9, and none of them outranks every expected section.
+  That doesn't mean no obsolete RFC reaches an answer: `rfc5246-replaced` cites RFC 5246, which the
+  question names, and 2 of the 9 stale-trap questions have an obsolete passage among the five sent.
 - **The model declines when it should more often.** It declines 5 of the 7 out-of-corpus questions,
   against 1, and now answers all 33 answerable questions, against 29. The model and its prompt are
   the same, so the passages it is given account for both.
 - **Correctness didn't improve.** 2 answers state every key fact, against 4. On the 78 facts graded
-  in both baselines, 24 are stated, against 27, and 7 are contradicted in each. The number of facts
-  stated changed for 17 questions, rising for 8 and falling for 9. A difference of 3 facts is within
-  what one question's answer can move, so this set can't tell it from noise. The 10 facts of the 4
-  questions that v0.3.0 declined add 2 stated facts.
+  in both baselines, 22 are stated, against 27, and 7 are contradicted in each. The number of facts
+  stated changed for 17 questions, rising for 7 and falling for 10. With half the questions moving,
+  in both directions, this set can't tell a net fall of 5 facts of 78 from noise. The 10 facts of
+  the 4 questions that v0.3.0 declined add 2 stated facts.
 - **Correct citations still don't mean correct answers.** Of the 22 answers that cite an expected
   section, 2 state every key fact and 3 contradict a fact. Of the 11 that cite none, none states
   every key fact.
 
 ### Rerunning it
 
-Check out `v0.4.0`, pull `nomic-embed-text` with digest `0a109f422b47` and `llama3.2` with digest
-`a80c4f17acd5`, and build the index with `rfc-ingest`. Then run:
+The grading sheet was committed after the tag, so a checkout of `v0.4.0` doesn't have it. Run the
+scoring in a separate worktree at the tag, and grade from a checkout that has the sheet, such as
+`main`. Pull `nomic-embed-text` with digest `0a109f422b47` and `llama3.2` with digest
+`a80c4f17acd5`. Then, from the repository root:
 
 ```
-python -m scripts.score_retrieval
-python -m scripts.score_answers
+git worktree add ../rfc-qa-v0.4.0 v0.4.0
+cd ../rfc-qa-v0.4.0
+PYTHONPATH=src python -m rfc_qa.ingestion.ingest
+PYTHONPATH=src python -m scripts.score_retrieval
+PYTHONPATH=src python -m scripts.score_answers
+cd -
 python -m scripts.judge_answers grades eval/baselines/v0.4.0/answers-20261206T003617Z.grades.toml RUN
 ```
 
-`RUN` is the run file that `score_answers` saved. If any answer differs from the graded one,
-`grades` names the question, and its facts need grading again.
+`RUN` is the absolute path of the run file that `score_answers` saved. If any answer differs from
+the graded one, `grades` names the question, and its facts need grading again.
 
 ### Full output
 
@@ -288,8 +302,8 @@ alpn-design-security           multi-section     correct     incomplete     0/3
 tcp-fast-open-attacks          multi-section     correct     partial        1/2
 tls13-resumption               stale-trap        wrong-cite  wrong          0/3
 http2-flow-control             stale-trap        correct     partial        2/3
-tcp-three-way-handshake        stale-trap        correct     wrong          1/3
-http-problem-details-format    stale-trap        wrong-cite  partial        1/3
+tcp-three-way-handshake        stale-trap        correct     wrong          0/3
+http-problem-details-format    stale-trap        wrong-cite  incomplete     0/3
 http-encryption                stale-trap        wrong-cite  partial        1/3
 tls-certificate-formats        stale-trap        correct     partial        1/3
 http1-status-codes             stale-trap        correct     wrong          0/2
@@ -305,8 +319,8 @@ rfc-1323-timestamp             version-specific  correct     correct        1/1
 rfc-8312-congestion            version-specific  correct     partial        2/3
 
 correct        2/33 (0.06)
-partial        19/33 (0.58)
-incomplete     7/33 (0.21)
+partial        18/33 (0.55)
+incomplete     8/33 (0.24)
 wrong          5/33 (0.15)
 not attempted  0/33 (0.00)
 judge-error    0, left out of the shares above
@@ -314,10 +328,10 @@ judge-error    0, left out of the shares above
 kind              correct       partial       incomplete    wrong         not attempted
 direct            0/8 (0.00)    5/8 (0.62)    3/8 (0.38)    0/8 (0.00)    0/8 (0.00)
 multi-section     0/8 (0.00)    4/8 (0.50)    2/8 (0.25)    2/8 (0.25)    0/8 (0.00)
-stale-trap        0/9 (0.00)    5/9 (0.56)    1/9 (0.11)    3/9 (0.33)    0/9 (0.00)
+stale-trap        0/9 (0.00)    4/9 (0.44)    2/9 (0.22)    3/9 (0.33)    0/9 (0.00)
 version-specific  2/8 (0.25)    5/8 (0.62)    1/8 (0.12)    0/8 (0.00)    0/8 (0.00)
 
-facts  stated 26/88 (0.30), missing 55/88 (0.62), contradicted 7/88 (0.08), judge-error 0/88 (0.00)
+facts  stated 24/88 (0.27), missing 57/88 (0.65), contradicted 7/88 (0.08), judge-error 0/88 (0.00)
 
 Correct means every key fact is stated, unlike answer scoring's correct, which is about citations.
 

@@ -61,9 +61,10 @@ Step 3 is six changes, each measured against the golden set, and each changing o
 6. **A release and its baseline** (complete). [The v0.4.0 baseline](baselines.md#v040) compares
    step 3's result with v0.3.0's. Retrieval, citations and abstention improved: hit@5 rose from
    17/33 to 25/33, answers citing an expected section from 15/33 to 22/33, and out-of-corpus
-   questions declined from 1/7 to 5/7, while no answer cites an obsolete RFC, against 4/9.
-   Correctness, from the owner's hand grades of all 88 key facts, didn't improve: 2/33 answers state
-   every key fact, against 4/33, a difference this set can't tell from noise.
+   questions declined from 1/7 to 5/7, while no answer cites one of its question's labelled obsolete
+   sections, against 4/9. Correctness, from the owner's hand grades of all 88 key facts, didn't
+   improve: 2/33 answers state every key fact, against 4/33, a difference this set can't tell from
+   noise.
 
 ## Step 4: golden set, cloud model, abstention and grounding
 
