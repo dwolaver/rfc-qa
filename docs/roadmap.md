@@ -2,9 +2,10 @@
 
 [Back to README](../README.md)
 
-Basic CI, the walking skeleton and the golden set are complete, so a question gets a cited answer
-from keyword search and a local model, and [the v0.3.0 baseline](baselines.md#v030) records how well
-it does. The steps below improve and measure it, then deploy it.
+Basic CI, the walking skeleton, the golden set and the move to vector search are complete, so a
+question gets a cited answer from vector search with status-aware ranking and a local model, and
+[the v0.4.0 baseline](baselines.md#v040) records how well it does. The steps below improve and
+measure it, then deploy it.
 
 ```
  [0] Basic CI (complete)
@@ -13,7 +14,7 @@ it does. The steps below improve and measure it, then deploy it.
   |
  [2] Small golden question set, including stale-citation traps (complete)
   |
- [3] Embeddings / hybrid search, then status-aware retrieval
+ [3] Embeddings / hybrid search, then status-aware retrieval (complete)
   |
  [4] Larger golden set, cloud LLM choice, abstention and grounding
   |
@@ -57,9 +58,13 @@ Step 3 is six changes, each measured against the golden set, and each changing o
    obsolete passage among the five sent. Under a rule fixed in advance, exposure fell from 9/9 to 2/9,
    hit@5 rose from 22/33 to 25/33 and `version-specific` hit@5 held at 7/8, so it is on by default.
    The [result](evaluation.md#status-aware-ranking) explains how to run it again.
-6. **A release and its baseline.** It measures answer correctness for the first time since v0.3.0,
-   with the owner's grades carried over from the calibration sheet by `judge_answers.py sheet
-   --from`, so that only answers that changed need grading.
+6. **A release and its baseline** (complete). [The v0.4.0 baseline](baselines.md#v040) compares
+   step 3's result with v0.3.0's. Retrieval, citations and abstention improved: hit@5 rose from
+   17/33 to 25/33, answers citing an expected section from 15/33 to 22/33, and out-of-corpus
+   questions declined from 1/7 to 5/7, while no answer cites one of its question's labelled obsolete
+   sections, against 4/9. Correctness, from the owner's hand grades of all 88 key facts, didn't
+   improve: 2/33 answers state every key fact, against 4/33, a difference this set can't tell from
+   noise.
 
 ## Step 4: golden set, cloud model, abstention and grounding
 
@@ -90,6 +95,6 @@ in this order, because each depends on the ones before it:
 - Chunk size, which has two limits to balance. Each chunk must fit the embedding model's 2,048-token
   context, which the longest chunk now uses about half of. The answer model must also fit its 5
   passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would sharpen matching
-  and leave room for more passages, but split more sections. This waits until hybrid search is in
-  place.
+  and leave room for more passages, but split more sections. This waits until the golden set is
+  larger, in step 4, so that a change in chunk size can be told from noise.
 

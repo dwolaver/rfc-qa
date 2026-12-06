@@ -43,7 +43,8 @@ interfaces, with diagrams and the key decisions behind it. In short:
 
 - A curated set of 59 HTTP, TLS and TCP RFCs, deliberately including obsolete RFCs alongside the ones
   that replaced them.
-- An offline ingestion step that parses RFCs into sections and chunks, and builds a keyword index.
+- An offline ingestion step that parses RFCs into sections and chunks, embeds each chunk
+  with `nomic-embed-text`, and builds a vector index.
 - A query step that retrieves passages and asks a local `llama3.2` model, served by Ollama, to answer
   only from them, with citations that code checks against what was retrieved.
 
@@ -80,7 +81,7 @@ Sources:
   |
  [2] Small golden question set, including stale-citation traps (complete)
   |
- [3] Embeddings / hybrid search, then status-aware retrieval
+ [3] Embeddings / hybrid search, then status-aware retrieval (complete)
   |
  [4] Larger golden set, cloud LLM choice, abstention and grounding
   |
