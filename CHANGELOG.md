@@ -10,6 +10,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The v0.4.0 baseline in [Baselines](docs/baselines.md): retrieval, citation and answer correctness
+  scores for the v0.4.0 release, with its answer run and the owner's hand grades of all 88 key facts
+  in `eval/baselines/v0.4.0/`, compared with the v0.3.0 baseline.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

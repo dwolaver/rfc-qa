@@ -9,10 +9,10 @@ change. It records the v0.4.0 baseline, so that step 4, which changes the golden
 has a fixed starting point, and so that the baseline shows what step 3 changed since v0.3.0.
 
 Correctness comes from the repository owner's hand grades of all 88 key facts. No local judge passed
-calibration. The v0.3.0 hand grades can't be carried over, because none of the answers is the same:
-the latest run's 33 answerable answers all differ from the graded run's, so `sheet --from` would
-carry none of the 88 facts. The repository owner chose to grade them all, rather than leave
-correctness to step 4, which changes the model too.
+calibration. Few of the v0.3.0 hand grades can be carried over, because few answers are the same:
+in the baseline run, 2 of the 33 answerable answers match the graded run's word for word, so
+`sheet --from` carries 6 of the 88 facts. The repository owner chose to grade the other 82, rather
+than leave correctness to step 4, which changes the model too.
 
 The baseline runs on the `v0.4.0` tag, as v0.3.0's did, so that `git checkout v0.4.0` reproduces
 it. The release itself follows [Releasing](../../../docs/releasing.md) and isn't part of this change.

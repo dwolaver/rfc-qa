@@ -9,14 +9,14 @@ See proposal.md for why. Today:
   `eval/baselines/v0.3.0/`. Retrieval scoring ran in the same worktree. `judge_answers.py grades`
   turned hand grades into the correctness report.
 - `judge_answers.py sheet RUN --from SHEET` writes a grading sheet for a run, carrying over the
-  verdicts of every answer that is the same, word for word. Against the latest `vector+status` run
-  it would carry none of the 88 facts.
+  verdicts of every answer that is the same, word for word. Against the baseline run it carries 6
+  of the 88 facts, from the 2 answers that match the graded run's.
 - An answer run's header records the answer model and digest, `retrieval_method`, the commit and
   `working_tree_changed`. The index's `metadata` table records the embedding model, its digest, its
   prefixes and the chunk settings.
 - Retrieval scoring reports hit@1, hit@5, MRR, the trap rate and stale exposure, overall and by kind.
-- The current index was built at the `add-status-aware-ranking` commit and records which RFCs are
-  obsolete.
+- The current index was built from the `add-status-aware-ranking` working tree, a few minutes before
+  that change's commit, and records which RFCs are obsolete.
 
 ## Goals / Non-Goals
 
@@ -50,7 +50,9 @@ the release would follow a baseline of code it doesn't name.
 Before the run, compare the commit that built the current index with the tag, over
 `src/rfc_qa/config/`, `src/rfc_qa/ingestion/` and `src/rfc_qa/retrieval/keyword_index.py`. If none
 of them changed, the index is what `rfc-ingest` builds at the tag, and the run uses it. Otherwise,
-rebuild it with the worktree's `rfc-ingest` first. Either way, check that its metadata names
+rebuild it with the worktree's `rfc-ingest` first. The index doesn't record the commit that built
+it, so the commit is inferred from when the index was built. If that can't be pinned to a commit,
+rebuild. Either way, check that its metadata names
 `nomic-embed-text` with digest `0a109f422b47` before running.
 
 *Alternative:* always rebuild. It takes as long as the last ingestion and gives the same index when
@@ -59,8 +61,8 @@ nothing changed.
 ### 3. A new sheet beside the run, graded by the owner
 
 Make the sheet with `sheet RUN --from eval/calibration/answers-20261128T144235Z.grades.toml
---output eval/baselines/v0.4.0/<run>.grades.toml`. `--from` is used even though it is expected to
-carry nothing, so any answer that happens to match keeps its verdict. Apply pauses here until the
+--output eval/baselines/v0.4.0/<run>.grades.toml`. `--from` keeps the verdicts of any answer that
+matches the graded run's, so only the answers that changed need grading. Apply pauses here until the
 owner has graded every fact. Then `grades SHEET RUN` must exit 0 before the report is written.
 
 The sheet sits beside its run, not in `eval/calibration/`, because it grades the baseline run, not a
