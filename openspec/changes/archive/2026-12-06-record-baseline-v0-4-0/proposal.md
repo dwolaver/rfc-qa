@@ -15,7 +15,7 @@ in the baseline run, 2 of the 33 answerable answers match the graded run's word 
 than leave correctness to step 4, which changes the model too.
 
 The baseline runs on the `v0.4.0` tag, as v0.3.0's did, so that `git checkout v0.4.0` reproduces
-it. The release itself follows [Releasing](../../../docs/releasing.md) and isn't part of this change.
+it. The release itself follows [Releasing](../../../../docs/releasing.md) and isn't part of this change.
 
 ## What Changes
 
