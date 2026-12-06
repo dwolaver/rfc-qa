@@ -13,6 +13,7 @@ from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     ROOT,
     SEARCH_DEPTH,
+    GapFact,
     GoldenSetError,
     KeyFact,
     Label,
@@ -121,7 +122,7 @@ FACT = 'fact = "It is so", rfc = 2, section = "1", quote = "x"'
         (
             _head("lookup") + _expected(),
             "question 'a': 'kind' must be one of direct, multi-section, stale-trap, version-specific, "
-            "out-of-corpus, not 'lookup'.",
+            "partial, out-of-corpus, not 'lookup'.",
         ),
         ('kind = "direct"\nquestion = "Q?"\n' + _expected(), "question 1 needs an 'id'."),
         (_head("direct", "  ") + _expected(), "question 'a' needs the question text in 'question'."),
@@ -193,8 +194,35 @@ FACT = 'fact = "It is so", rfc = 2, section = "1", quote = "x"'
             "question 'a': key fact 1 names RFC 3 section 1, which isn't one of its expected sections.",
         ),
         (
-            _head("direct") + _expected() + _facts(FACT, FACT, FACT, FACT),
-            "question 'a': lists 4 key facts, more than 3.",
+            _head("direct") + _expected() + _facts(*[FACT] * 6),
+            "question 'a': lists 6 key facts, more than 5.",
+        ),
+        (
+            _head("partial") + _expected() + _facts(FACT),
+            "question 'a': a partial question needs a 'gap': the part no RFC answers.",
+        ),
+        (
+            _head("direct") + _expected() + _facts(FACT) + 'gap = "how QUIC resumes"\n',
+            "question 'a': only a partial question has a 'gap'.",
+        ),
+        (
+            _head("partial") + _expected() + _facts(FACT) + 'gap = " "\n',
+            "question 'a': 'gap' must name the part of the question no RFC answers.",
+        ),
+        (
+            _head("partial") + _expected() + _obsolete() + _facts(FACT) + 'gap = "how QUIC resumes"\n',
+            "question 'a': only a stale-trap question lists obsolete sections.",
+        ),
+        (
+            _head("partial")
+            + _expected('rfc = 1, section = "1", quote = "x", replaced_by = 2')
+            + _facts('fact = "It is so", rfc = 1, section = "1", quote = "x"')
+            + 'gap = "how QUIC resumes"\n',
+            "question 'a': only a version-specific question's expected sections have 'replaced_by'.",
+        ),
+        (
+            _head("partial") + _expected() + _facts(*[FACT] * 5) + 'gap = "how QUIC resumes"\n',
+            "question 'a': lists 5 key facts and a gap, more than 5 facts in all.",
         ),
         (
             _head("direct") + _expected() + _facts('fact = " ", rfc = 2, section = "1", quote = "x"'),
@@ -231,6 +259,34 @@ def test_key_facts_load_in_order(tmp_path):
     )
     [question] = load_golden_set(_write(tmp_path, _with(body)))
     assert question.key_facts == (KeyFact("It is so", 2, "1", "x"), KeyFact("Also so", 2, "1", "y"))
+
+
+def test_five_key_facts_load(tmp_path):
+    golden = _with(_head("multi-section") + _expected() + _facts(*[FACT] * 5))
+    [question] = load_golden_set(_write(tmp_path, golden))
+    assert len(question.key_facts) == 5
+
+
+def test_a_partial_question_loads_with_its_gap(tmp_path):
+    body = _head("partial") + _expected() + _facts(*[FACT] * 4) + 'gap = "how QUIC resumes a session"\n'
+    [question] = load_golden_set(_write(tmp_path, _with(body)))
+    assert question.kind == "partial"
+    assert question.gap == "how QUIC resumes a session"
+    assert len(question.key_facts) == 4
+
+
+def test_a_partial_questions_gap_is_graded_last():
+    fact = KeyFact("It is so", 2, "1", "x")
+    gap = "how QUIC resumes a session"
+    question = Question("a", "partial", "Q?", (Label(2, "1", "x"),), (), (fact,), gap)
+    assert question.graded_facts() == (fact, GapFact(gap))
+    assert question.graded_facts()[-1].fact == "The answer says the RFCs don't answer " + gap
+
+
+def test_other_questions_are_graded_on_their_key_facts():
+    fact = KeyFact("It is so", 2, "1", "x")
+    question = Question("a", "direct", "Q?", (Label(2, "1", "x"),), (), (fact,))
+    assert question.graded_facts() == (fact,)
 
 
 def test_a_question_without_key_facts_has_none(tmp_path):
@@ -315,7 +371,8 @@ def test_the_golden_set_has_a_valid_structure():
 
 
 def test_every_answerable_golden_question_has_key_facts():
-    # The loader already rejects more than MAX_KEY_FACTS, and facts outside the expected sections.
+    # The loader already rejects more than MAX_KEY_FACTS, facts outside the expected sections, and a
+    # partial question without a gap or with more than MAX_KEY_FACTS facts with its gap.
     without = [q.id for q in load_golden_set(DEFAULT_GOLDEN) if q.kind != "out-of-corpus" and not q.key_facts]
     assert without == []
 
@@ -438,6 +495,23 @@ def test_totals_by_kind():
     assert list(by_kind) == ["stale-trap", "version-specific"]
     assert (by_kind["stale-trap"].scored, by_kind["stale-trap"].hits) == (2, {1: 1, 5: 2})
     assert (by_kind["version-specific"].scored, by_kind["version-specific"].hits) == (2, {1: 1, 5: 1})
+
+
+def test_a_partial_question_is_scored_by_its_expected_sections_in_its_own_row():
+    partial = Question(
+        "p", "partial", "Q?", (Label(9110, "15.5", "quote"),), (), (), "how QUIC resumes a session"
+    )
+    score = score_question(partial, [_result(9110, "1"), _result(9110, "15.5")])
+    assert score.rank == 2
+    by_kind = {totals.kind: totals for totals in summarize([score]).by_kind}
+    assert list(by_kind) == ["partial"]
+    assert (by_kind["partial"].scored, by_kind["partial"].hits) == (1, {1: 0, 5: 1})
+
+
+def test_a_gap_is_not_checked_against_the_index():
+    fact = KeyFact("It is so", 2, "1", "It is so.")
+    partial = Question("p", "partial", "Q?", (Label(2, "1", "x"),), (), (fact,), "how QUIC resumes")
+    assert unsupported_quotes([partial], {(2, "1"): "It is so."}) == []
 
 
 def test_skipped_questions_are_counted_and_left_out_of_totals():

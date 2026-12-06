@@ -16,6 +16,17 @@ All notable changes to this project are recorded here. The format follows
   scores for the v0.4.0 release, with its answer run and the owner's hand grades of all 88 key facts
   in `eval/baselines/v0.4.0/`, compared with the v0.3.0 baseline.
 
+### Changed
+
+- Golden questions can list up to five key facts instead of three, each stating one claim, as
+  [Adding a question](docs/evaluation.md#adding-a-question) describes.
+- A new `partial` kind of golden question tests a question the RFCs answer only in part. Its `gap`
+  names the part they don't, and is graded as one more fact, `stated` when the answer says it can't
+  answer that part: see [Gap facts](docs/evaluation.md#gap-facts).
+- Answer scoring counts a stale citation when a `stale-trap` answer cites any section of an RFC the
+  index records as obsolete, not only a section the question labels. Runs scored earlier keep the
+  values they recorded.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

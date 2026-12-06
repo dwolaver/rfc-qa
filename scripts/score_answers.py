@@ -18,7 +18,7 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass
 from typing import IO, Any
 
@@ -29,7 +29,7 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.query import QueryErrorCode, QueryResponse, load_query_config, query
-from rfc_qa.retrieval import retriever
+from rfc_qa.retrieval import keyword_index, retriever
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
@@ -111,13 +111,19 @@ def _outcome(question: Question, response: QueryResponse, cited: set[tuple[int, 
 
 
 def score_answer(
-    question: Question, retrieval: Score | None, response: QueryResponse, retrieval_limit: int
+    question: Question,
+    retrieval: Score | None,
+    response: QueryResponse,
+    retrieval_limit: int,
+    *,
+    obsolete_rfcs: Collection[int],
 ) -> AnswerScore:
     """Score ``response`` to ``question``.
 
     ``retrieval`` is the question's retrieval score from the same index, and ``None`` only for an
     out-of-corpus question, which retrieval doesn't score. ``retrieval_limit`` is the number of
-    passages the query sent the model.
+    passages the query sent the model. ``obsolete_rfcs`` are the RFCs the index records as obsolete:
+    a stale-trap answer that cites any of them, labelled or not, is a stale citation.
     """
     if (retrieval is None) != (question.kind == OUT_OF_CORPUS):
         raise ValueError(
@@ -129,8 +135,9 @@ def score_answer(
     cause = None
     if question.kind != OUT_OF_CORPUS and outcome != CORRECT:
         cause = GENERATION if rank is not None and rank <= retrieval_limit else RETRIEVAL
+    labelled = {(label.rfc, label.section) for label in question.obsolete}
     stale = question.kind == STALE_TRAP and any(
-        (label.rfc, label.section) in cited for label in question.obsolete
+        section in labelled or section[0] in obsolete_rfcs for section in cited
     )
     cited_expected = len({(label.rfc, label.section) for label in question.expected} & cited)
     return AnswerScore(question, rank, response, outcome, cause, stale, cited_expected)
@@ -382,6 +389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for message in problems:
                 report_error(message)
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
+        obsolete = frozenset(keyword_index.obsolete_rfcs(index_path))
         config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
         digest = model_digest(config.model)
     except (GoldenSetError, RfcQaError, ScoringError) as exc:
@@ -433,7 +441,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             response = query(question.question, config_dir=selected_config_dir, data_dir=data_dir.path)
             if not response.success and response.error_code in STOPPING_ERRORS:
                 raise ScoringError(f"Stopped at question {question.id!r}: {response.error_string}")
-            score = score_answer(question, retrieval, response, config.retrieval_limit)
+            score = score_answer(
+                question, retrieval, response, config.retrieval_limit, obsolete_rfcs=obsolete
+            )
             scores.append(score)
             _write_line(run_file, question_record(score))
             print(format_row(score, width), flush=True)

@@ -10,11 +10,12 @@
 #  Each question is a [[question]] table with these fields:
 #
 #      id         a short, stable name for the question, unique in this file
-#      kind       one of the five kinds below
+#      kind       one of the six kinds below
 #      question   the question, worded the way a user would ask it
 #      expected   the sections that answer it: any one of them counts as a correct result
 #      obsolete   stale-trap only: sections of obsolete RFCs that also match the question
-#      key_facts  every kind but out-of-corpus: one to three statements that a correct answer makes
+#      key_facts  every kind but out-of-corpus: one to five statements that a correct answer makes
+#      gap        partial only: the part of the question that no RFC in the corpus answers
 #
 #  A section is { rfc = <number>, section = "<number>" }, with the section number as a string,
 #  exactly as the index records it. A result matches only its exact section: 15.5.5 isn't 15.5.
@@ -27,6 +28,15 @@
 #  as evidence for the statement. Word a fact so that an answer that leaves it out and an answer that
 #  contradicts it are both easy to tell. A version-specific question's facts describe the old version.
 #
+#  Each fact states one claim that a complete answer must contain. When a statement has two claims and
+#  both are essential, write two facts: "The initiator sends a SYN" and "The SYN carries the
+#  initiator's initial sequence number", not one fact with both. Leave out a claim that is only
+#  supporting detail.
+#
+#  A gap is a short phrase, such as gap = "how QUIC resumes a session". The answer is graded on it
+#  as one more fact, after the key facts: "The answer says the RFCs don't answer <gap>". A partial
+#  question's key facts and gap together are at most five.
+#
 #  The kinds:
 #
 #      direct             one topic in one place answers it
@@ -35,6 +45,8 @@
 #                         Lists obsolete sections, each with replaced_by
 #      version-specific   it asks about an earlier version, so an obsolete RFC answers it.
 #                         Each expected section has replaced_by
+#      partial            the corpus answers part of it, and its gap names the part it doesn't.
+#                         Its expected sections and key facts cover the part the corpus answers
 #      out-of-corpus      no RFC in the corpus answers it: no expected sections
 
 # --------------------------------------------------------------------------------------------------

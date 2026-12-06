@@ -55,8 +55,9 @@ DIRECT = "direct"
 MULTI_SECTION = "multi-section"
 STALE_TRAP = "stale-trap"
 VERSION_SPECIFIC = "version-specific"
+PARTIAL = "partial"
 OUT_OF_CORPUS = "out-of-corpus"
-KINDS = (DIRECT, MULTI_SECTION, STALE_TRAP, VERSION_SPECIFIC, OUT_OF_CORPUS)
+KINDS = (DIRECT, MULTI_SECTION, STALE_TRAP, VERSION_SPECIFIC, PARTIAL, OUT_OF_CORPUS)
 
 # How many results each question's search returns. A rank deeper than this is reported as not found.
 SEARCH_DEPTH = 20
@@ -69,10 +70,13 @@ EXPOSURE_DEPTH = 5
 # How many of each question's results -v shows.
 _LOGGED_RESULTS = 5
 
-# The most key facts a question can list. Answers are short, so more would be unfair to hold them to.
-MAX_KEY_FACTS = 3
+# The most facts a question can be graded on: its key facts, and a partial question's gap with them.
+# Each fact states one claim, so a claim with two parts takes two facts.
+MAX_KEY_FACTS = 5
+# A partial question's gap is graded as one more fact, worded this way and placed after its key facts.
+GAP_FACT_PREFIX = "The answer says the RFCs don't answer "
 
-_QUESTION_KEYS = {"id", "kind", "question", "expected", "obsolete", "key_facts"}
+_QUESTION_KEYS = {"id", "kind", "question", "expected", "obsolete", "key_facts", "gap"}
 _EXPECTED_KEYS = {"rfc", "section", "quote", "replaced_by"}
 _OBSOLETE_KEYS = {"rfc", "section", "replaced_by"}
 _KEY_FACT_KEYS = {"fact", "rfc", "section", "quote"}
@@ -103,6 +107,24 @@ class KeyFact:
 
 
 @dataclass(frozen=True)
+class GapFact:
+    """The part of a partial question that no RFC in the corpus answers, graded as its last fact.
+
+    It has no section or quote: the answer is meant to say it can't answer this part.
+    """
+
+    gap: str
+
+    @property
+    def fact(self) -> str:
+        return GAP_FACT_PREFIX + self.gap
+
+
+# A fact that a question's answer is graded on.
+GradedFact = KeyFact | GapFact
+
+
+@dataclass(frozen=True)
 class Question:
     id: str
     kind: str
@@ -110,6 +132,13 @@ class Question:
     expected: tuple[Label, ...]
     obsolete: tuple[Label, ...]
     key_facts: tuple[KeyFact, ...] = ()
+    gap: str | None = None
+
+    def graded_facts(self) -> tuple[GradedFact, ...]:
+        """The facts an answer to this question is graded on: its key facts, then its gap fact."""
+        if self.gap is None:
+            return self.key_facts
+        return (*self.key_facts, GapFact(self.gap))
 
 
 def _is_rfc_number(value: object) -> bool:
@@ -188,6 +217,29 @@ def _check_key_facts(question: Question, where: str) -> None:
             )
 
 
+def _check_gap(question: Question, where: str) -> None:
+    if question.kind != PARTIAL:
+        if question.gap is not None:
+            raise GoldenSetError(f"{where}: only a {PARTIAL} question has a 'gap'.")
+        return
+    if question.gap is None:
+        raise GoldenSetError(f"{where}: a {PARTIAL} question needs a 'gap': the part no RFC answers.")
+    if len(question.key_facts) + 1 > MAX_KEY_FACTS:
+        raise GoldenSetError(
+            f"{where}: lists {len(question.key_facts)} key facts and a gap, more than {MAX_KEY_FACTS} "
+            "facts in all."
+        )
+
+
+def _parse_gap(raw: dict[str, Any], where: str) -> str | None:
+    gap = raw.get("gap")
+    if gap is None:
+        return None
+    if not isinstance(gap, str) or not gap.strip():
+        raise GoldenSetError(f"{where}: 'gap' must name the part of the question no RFC answers.")
+    return gap
+
+
 def _check_kind_rules(question: Question, where: str) -> None:
     if question.kind == OUT_OF_CORPUS:
         if question.expected:
@@ -245,9 +297,11 @@ def _parse_question(raw: object, index: int) -> Question:
         _parse_labels(raw, "expected", where, _EXPECTED_KEYS),
         _parse_labels(raw, "obsolete", where, _OBSOLETE_KEYS),
         _parse_key_facts(raw, where),
+        _parse_gap(raw, where),
     )
     _check_kind_rules(question, where)
     _check_key_facts(question, where)
+    _check_gap(question, where)
     return question
 
 

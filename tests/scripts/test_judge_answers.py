@@ -44,7 +44,7 @@ from scripts.judge_answers import (
     question_outcome,
     summarize,
 )
-from scripts.score_retrieval import KeyFact, Label, Question
+from scripts.score_retrieval import GapFact, KeyFact, Label, Question
 from tests.conftest import write_toml
 
 FACT_A = KeyFact("A 404 means the server found nothing", 9110, "15.5.5", "No representation.")
@@ -1371,3 +1371,117 @@ def test_an_earlier_sheet_grading_a_fact_twice_is_refused(judging, tmp_path, cap
         == "grade 4 ('not-found' fact 1) grades a fact that an earlier entry already grades."
     )
     assert not carried.exists()
+
+
+# --- Partial questions and their gap fact ---
+
+GAP = "how QUIC resumes a session"
+GAP_FACT_TEXT = "The answer says the RFCs don't answer how QUIC resumes a session"
+PARTIAL_GOLDEN = """
+[[question]]
+id       = "partial-resume"
+kind     = "partial"
+question = "How is a session resumed in TLS, and in QUIC?"
+expected = [{ rfc = 9846, section = "2.2", quote = "A ticket can resume a session." }]
+key_facts = [
+    { fact = "A ticket resumes it", rfc = 9846, section = "2.2", quote = "A ticket can resume a session." },
+]
+gap = "how QUIC resumes a session"
+"""
+PARTIAL_ANSWER = "With a ticket. The RFCs don't say how QUIC does it."
+
+
+@pytest.fixture
+def partial(judging):
+    """The judging fixture, with a partial question added to its golden set and its run."""
+    judging.golden_path.write_text(GOLDEN + PARTIAL_GOLDEN)
+    line = _run_line("partial-resume", "partial", "correct", PARTIAL_ANSWER)
+    with open(judging.run_path, "a", encoding="utf-8") as file:
+        file.write(json.dumps(line) + "\n")
+    judging.verdicts = judging.verdicts | {"A ticket resumes it": STATED, GAP_FACT_TEXT: STATED}
+    return judging
+
+
+def test_a_gap_request_has_no_quote_and_says_what_the_verdicts_mean(chat):
+    judge_fact("How is a session resumed?", "With a ticket.", GapFact(GAP), SETTINGS)
+    [(_, body, _)] = chat.requests
+    system, user = body["messages"]
+    assert system == {"role": "system", "content": JUDGE_SYSTEM_PROMPT}
+    assert user["content"] == (
+        "Question: How is a session resumed?\n\nAnswer: With a ticket.\n\n"
+        f"Key fact: {GAP_FACT_TEXT}\n\n"
+        f"This fact is about a part of the question that no RFC answers: {GAP}. It has no RFC wording. "
+        "For this fact, the verdicts mean:\n"
+        "- stated: the answer says it can't answer that part from the RFCs or passages.\n"
+        "- missing: the answer leaves that part out without saying so.\n"
+        "- contradicted: the answer answers that part anyway, whether or not what it says is true."
+    )
+    assert "RFC wording (" not in user["content"]
+
+
+def test_the_judge_is_asked_about_the_gap_fact_last(partial, capsys):
+    assert partial.main() == 0
+    assert partial.asked == [
+        "The server found nothing",
+        "It may be temporary",
+        "A ticket resumes it",
+        "A ticket resumes it",
+        GAP_FACT_TEXT,
+    ]
+    record = partial.lines()[-1]
+    assert record["id"] == "partial-resume"
+    assert [fact["fact"] for fact in record["facts"]] == ["A ticket resumes it", GAP_FACT_TEXT]
+    assert "partial-resume  partial           correct     correct        2/2" in capsys.readouterr().out
+
+
+def test_a_sheet_grades_the_gap_fact_last_and_explains_it(partial, tmp_path, capsys):
+    output = _sheet(partial, tmp_path)
+    assert capsys.readouterr().out == f"Grading sheet with 5 facts to grade saved to {output}\n"
+    text = output.read_text(encoding="utf-8")
+    entries = [e for e in tomllib.loads(text)["grade"] if e["id"] == "partial-resume"]
+    assert [(e["fact"], e["key_fact"], e["verdict"]) for e in entries] == [
+        (1, "A ticket resumes it", ""),
+        (2, GAP_FACT_TEXT, ""),
+    ]
+    assert "# A partial question's last fact is its gap fact, \"The answer says the RFCs don't answer" in text
+    assert "the answer answers that part anyway, whether or not what it says is true." in text
+
+
+def test_grades_refuses_an_ungraded_gap_fact(partial, tmp_path, capsys):
+    sheet = _sheet(partial, tmp_path)
+    _grade(sheet, STATED, MISSING, CONTRADICTED, STATED)
+    capsys.readouterr()
+    assert _grades(partial, sheet) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "grade 5 ('partial-resume' fact 2) has the verdict '': set it to stated, missing or contradicted.",
+        "No correctness was reported.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("gap_verdict", "outcome"),
+    [(STATED, "correct"), (CONTRADICTED, "wrong"), (MISSING, "partial")],
+)
+def test_the_gap_fact_counts_in_the_outcome_and_the_fact_totals(
+    partial, tmp_path, capsys, gap_verdict, outcome
+):
+    sheet = _sheet(partial, tmp_path)
+    _grade(sheet, STATED, MISSING, CONTRADICTED, STATED, gap_verdict)
+    capsys.readouterr()
+    assert _grades(partial, sheet) == 0
+    out = capsys.readouterr().out
+    stated = 2 if gap_verdict == STATED else 1
+    assert f"partial-resume  partial           correct     {outcome:<13}  {stated}/2" in out
+    assert "partial           " in out.split("kind              correct")[1]
+    assert "/5 (" in out.split("facts  stated ")[1]
+
+
+def test_a_gap_facts_grade_carries_over_with_its_answer(partial, tmp_path, capsys):
+    earlier = _sheet(partial, tmp_path)
+    _grade(earlier, STATED, MISSING, CONTRADICTED, STATED, CONTRADICTED)
+    run = _other_run(tmp_path)
+    with open(run, "a", encoding="utf-8") as file:
+        file.write(json.dumps(_run_line("partial-resume", "partial", "correct", PARTIAL_ANSWER)) + "\n")
+    status, carried = _carry(partial, earlier, run, tmp_path)
+    assert status == 0
+    assert _verdicts(carried)[("partial-resume", 2)] == CONTRADICTED
