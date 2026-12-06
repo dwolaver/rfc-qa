@@ -85,9 +85,13 @@ FAILED = QueryResponse(
 )
 
 
+# The RFCs the index records as obsolete, in the unit tests below.
+OBSOLETE = frozenset({8446, 5246})
+
+
 def _score(question, response, rank=1):
     retrieval = None if question.kind == "out-of-corpus" else Score(question, rank)
-    return score_answer(question, retrieval, response, LIMIT)
+    return score_answer(question, retrieval, response, LIMIT, obsolete_rfcs=OBSOLETE)
 
 
 # --- Outcomes for answerable questions ---
@@ -147,9 +151,9 @@ def test_out_of_corpus_failed_query_is_an_error():
 
 def test_a_retrieval_score_is_needed_exactly_for_answerable_questions():
     with pytest.raises(ValueError, match="status-404"):
-        score_answer(DIRECT, None, NOT_FOUND, LIMIT)
+        score_answer(DIRECT, None, NOT_FOUND, LIMIT, obsolete_rfcs=OBSOLETE)
     with pytest.raises(ValueError, match="quic"):
-        score_answer(OOC, Score(OOC, None), NOT_FOUND, LIMIT)
+        score_answer(OOC, Score(OOC, None), NOT_FOUND, LIMIT, obsolete_rfcs=OBSOLETE)
 
 
 # --- Causes ---
@@ -167,8 +171,8 @@ def test_a_miss_whose_section_reached_the_model_is_generation(rank):
 
 def test_the_cause_uses_the_limit_given():
     retrieval = Score(DIRECT, 4)
-    assert score_answer(DIRECT, retrieval, NOT_FOUND, 3).cause == RETRIEVAL
-    assert score_answer(DIRECT, retrieval, NOT_FOUND, 4).cause == GENERATION
+    assert score_answer(DIRECT, retrieval, NOT_FOUND, 3, obsolete_rfcs=OBSOLETE).cause == RETRIEVAL
+    assert score_answer(DIRECT, retrieval, NOT_FOUND, 4, obsolete_rfcs=OBSOLETE).cause == GENERATION
 
 
 def test_errors_and_rejections_get_a_cause_too():
@@ -193,8 +197,40 @@ def test_a_trap_answer_citing_only_the_current_rfc_is_not_stale():
     assert _score(TRAP, _answered((9846, "2.2"))).stale_citation is False
 
 
+def test_a_trap_answer_citing_an_unlabelled_section_of_an_obsolete_rfc_is_stale():
+    score = _score(TRAP, _answered((9846, "2.2"), (8446, "4.6.1")))
+    assert (score.outcome, score.stale_citation) == (CORRECT, True)
+
+
+def test_a_trap_answer_citing_another_current_rfc_is_not_stale():
+    assert _score(TRAP, _answered((9110, "15.5.5"))).stale_citation is False
+
+
 def test_only_traps_are_marked_stale():
     assert _score(VERSION, _answered((5246, "7.4.1.2"))).stale_citation is False
+
+
+PARTIAL = Question(
+    "partial-resume",
+    "partial",
+    "How does TLS 1.3 resume a session, and how does QUIC do it?",
+    (Label(9846, "2.2", "PSKs can also be established"),),
+    (),
+    (),
+    "how QUIC resumes a session",
+)
+
+
+def test_a_partial_question_is_scored_like_any_answerable_question():
+    correct = _score(PARTIAL, _answered((9846, "2.2")))
+    assert (correct.outcome, correct.cause, correct.stale_citation) == (CORRECT, None, False)
+    missed = _score(PARTIAL, _answered((9110, "15.5.5")), rank=LIMIT + 1)
+    assert (missed.outcome, missed.cause) == (WRONG_CITE, RETRIEVAL)
+    declined = _score(PARTIAL, NOT_FOUND)
+    assert (declined.outcome, declined.is_correct, declined.cause) == (ABSTAINED, False, GENERATION)
+    summary = summarize([correct, declined])
+    assert (summary.answerable, summary.correct, summary.abstentions_on_answerable) == (2, 1, 1)
+    assert [(k.kind, k.questions, k.correct) for k in summary.by_kind] == [("partial", 2, 1)]
 
 
 def test_cited_count_for_a_multi_section_question():
@@ -449,6 +485,17 @@ def test_main_prints_the_report_and_writes_the_run_file(run, capsys):
     assert first["response"]["citations"][0]["chunk_id"] == "rfc9110-s15.5.5-p0"
     assert questions[1]["stale_citation"] is True
     assert questions[2]["retrieval_rank"] is None
+
+
+def test_a_citation_of_an_rfc_the_index_records_as_obsolete_is_stale(run, capsys):
+    # RFC 9110 is current, but an index that records it as obsolete makes any citation of it stale.
+    build_vector_index(
+        INDEX_CHUNKS, os.path.join(run.data_dir, paths.INDEX_FILE), obsolete={9110: (9846,), 8446: (9846,)}
+    )
+    run.answers["How is a session resumption done?"] = "rfc9110-s8.6-p0"
+    assert run.main("--output", run.output) == 0
+    assert "resumption  stale-trap" in capsys.readouterr().out
+    assert run.lines()[2]["stale_citation"] is True
 
 
 @pytest.mark.parametrize(("status_aware", "name"), [(False, "vector"), (True, "vector+status")])

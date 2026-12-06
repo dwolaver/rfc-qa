@@ -175,8 +175,10 @@ rejected         1/40 (0.03)    errors 0/40 (0.00)
 - **cause:** for a question the corpus answers that isn't `correct`, `retrieval` when no expected
   section was among the passages sent to the model, and `generation` when one was but the model
   didn't cite it. The number of passages comes from `retrieval.limit` in the query configuration.
-- **stale:** for a `stale-trap` question, `yes` when the answer cites one of the question's obsolete
-  sections, even if it also cites a current one.
+- **stale:** for a `stale-trap` question, `yes` when the answer cites any section of an RFC that the
+  index records as obsolete, even if it also cites a current one. The section needn't be one of the
+  question's obsolete sections. A run file records this when the run is scored, so a run scored
+  before this rule keeps the value it recorded, which counted only the question's obsolete sections.
 - **cited:** how many of the question's expected sections the answer cites. A `multi-section`
   question needs only one to count as correct, so this shows how much of the answer was covered.
 
@@ -194,9 +196,10 @@ small change in a total as an effect.
 
 ## Judging answers
 
-Answer judging grades what an answer says. Each answerable golden question lists one to three key
-facts, statements that a correct answer makes. For each fact of each answer in a saved run, a judge
-model says whether the answer states the fact, leaves it out, or contradicts it.
+Answer judging grades what an answer says. Each answerable golden question lists one to five key
+facts, statements that a correct answer makes. A `partial` question has one more fact, its gap fact,
+graded after its key facts: see [Gap facts](#gap-facts). For each fact of each answer in a saved
+run, a judge model says whether the answer states the fact, leaves it out, or contradicts it.
 
 It reads a run file that answer scoring saved, rather than asking the questions again, so two judges
 can grade the very same answers, and an old run can be judged later. It needs the index, Ollama and
@@ -258,6 +261,8 @@ facts  stated 22/78 (0.28), missing 47/78 (0.60), contradicted 9/78 (0.12), judg
   - `contradicted`: the answer says something that can't be true if the fact is true, including a
     different mechanism, value or rule for what the fact describes.
   - `judge-error`: the judge's reply wasn't a verdict with a reason.
+
+  A gap fact's verdicts have their own meanings: see [Gap facts](#gap-facts).
 - **outcome:**
   - `wrong`: any fact is contradicted.
   - `judge-error`: a fact has a judge error, and none is contradicted.
@@ -277,6 +282,26 @@ say something wrong, or answer correctly from a section that isn't labeled.
 
 A judge only checks the key facts. An extra claim that contradicts none of them, such as a made-up
 reason, goes unnoticed.
+
+### Gap facts
+
+A `partial` question's gap names the part of the question that no RFC in the corpus answers. Its gap
+fact always reads "The answer says the RFCs don't answer " followed by the gap, and it comes after
+the question's key facts, on the grading sheet and in the judged file. Its verdicts mean:
+
+- `stated`: the answer says it can't answer that part from the RFCs or the passages.
+- `missing`: the answer leaves that part out without saying so.
+- `contradicted`: the answer answers that part anyway, even if what it says is true. The system
+  should answer only from the passages, so an answer to the gap from general knowledge is the failure
+  this kind is there to catch.
+
+A gap fact counts in the outcome and the fact totals like a key fact. An answer that states every key
+fact and says it can't answer the gap is `correct`; one that answers the gap is `wrong`; one that
+leaves the gap out is `partial`.
+
+The judge gets the gap fact with what each verdict means for a gap, instead of an RFC quote. The
+judge prompt for key facts is unchanged, so the calibration results below still describe it. The
+grading sheet's header explains the gap verdicts too. No gap fact has been calibrated yet.
 
 ### Calibrating the judge
 
@@ -349,7 +374,8 @@ and model usually gives the same answers. The report's second line says which of
 `grades` refuses, with status 1 and no report, when:
 
 - a run's answer differs from the graded answer, naming each such question;
-- an answered question has a key fact with no grade, or an ungraded or misspelled verdict;
+- an answered question has a key fact or gap fact with no grade, or an ungraded or misspelled
+  verdict;
 - an entry's fact no longer matches the golden set;
 - an entry grades a fact twice, or a question the run didn't answer.
 
@@ -521,6 +547,7 @@ larger golden set. The three reports and the ranks side by side are in
 | `multi-section` | An answer that needs more than one section | Two or more | None |
 | `stale-trap` | A question an obsolete RFC also matches, though the current RFC answers it | In the current RFC | Each with `replaced_by` |
 | `version-specific` | A question about an earlier version, such as TLS 1.2, so the obsolete RFC answers it | In the obsolete RFC, each with `replaced_by` | None |
+| `partial` | A question the corpus answers only in part, with a `gap` naming the part it doesn't | One or more, for the part it answers | None |
 | `out-of-corpus` | A question no RFC in the corpus answers | None | None |
 
 `stale-trap` and `version-specific` pull in opposite directions. Ranking obsolete RFCs lower lowers
@@ -530,6 +557,10 @@ hit@k lines in the table by kind show both effects.
 A `version-specific` question has to name the earlier version it asks about, such as "In TLS 1.2"
 or "in RFC 7540". Without that, the current RFC is the right answer, and the question is a `direct`
 question or a trap.
+
+A `partial` question is scored like any answerable question: by its expected sections for retrieval,
+by its citations, and as a miss when it is declined entirely. Its gap is graded only by judging, as
+its gap fact.
 
 ## Adding a question
 
@@ -565,7 +596,7 @@ obsolete = [
    `rfcs/` folder of the data directory, so the reviewer can find it with `grep -F`. RFC text wraps at
    about 72 characters and often has two spaces after a full stop, so a quote that crosses a line
    won't be found.
-4. **Write its key facts.** An answerable question lists one to three, each a statement that a
+4. **Write its key facts.** An answerable question lists one to five, each a statement that a
    correct answer makes, with one of the question's expected sections and a quote from it:
 
    ```toml
@@ -573,6 +604,17 @@ obsolete = [
        { fact = "The receiver sends WINDOW_UPDATE frames to open the window as it consumes data", rfc = 9113, section = "5.2.1", quote = "WINDOW_UPDATE frame" },
    ]
    ```
+
+   - **State one claim in each fact.** List only claims a complete answer must contain, not
+     supporting detail. A fact that holds two claims can't be graded when an answer makes only one,
+     so split it. "The client sends a SYN with its initial sequence number" becomes two facts:
+
+     ```toml
+     key_facts = [
+         { fact = "The client starts by sending a SYN segment", ... },
+         { fact = "The SYN carries the client's initial sequence number", ... },
+     ]
+     ```
 
    - **Say it so that leaving it out and contradicting it are both clear.** "It uses TCP Fast Open"
      works. "It's fast" doesn't.
@@ -587,6 +629,16 @@ obsolete = [
 
    `out-of-corpus` questions have none. Changing a fact of a question in the calibration sheet means
    grading it again: see [Calibrating the judge](#calibrating-the-judge).
+   **For a `partial` question,** write key facts for the part the corpus answers, at most four, and
+   name the rest in `gap`, as a short phrase that completes "The answer says the RFCs don't answer":
+
+   ```toml
+   gap = "how QUIC resumes a session"
+   ```
+
+   Check that no RFC in the corpus answers the gap: search for it with `rfc-search … --limit 20`, as
+   in step 2, and read the results. If any section answers it, the question isn't `partial`. The
+   scripts don't check the gap against the index.
 5. **Check which RFC is current.** An RFC's text never says that a later RFC replaced it. Only the
    newer RFC records it, in its `Obsoletes:` header near the top:
 

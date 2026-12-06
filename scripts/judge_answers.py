@@ -41,8 +41,9 @@ from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
     OUT_OF_CORPUS,
+    GapFact,
     GoldenSetError,
-    KeyFact,
+    GradedFact,
     Question,
     check_labels,
     load_golden_set,
@@ -281,19 +282,33 @@ def format_totals(summary: CorrectnessSummary) -> str:
 # --- The judge ---
 
 
-def build_messages(question: str, answer: str, fact: KeyFact) -> list[dict[str, str]]:
+# What each verdict means for a partial question's gap fact, which has no RFC wording. The judge gets it
+# in the gap fact's own request, so that the system prompt, and every key-fact request, stay as they are.
+GAP_VERDICTS = """\
+- stated: the answer says it can't answer that part from the RFCs or passages.
+- missing: the answer leaves that part out without saying so.
+- contradicted: the answer answers that part anyway, whether or not what it says is true."""
+
+
+def build_messages(question: str, answer: str, fact: GradedFact) -> list[dict[str, str]]:
     """The chat messages that ask the judge about one fact of one answer."""
+    if isinstance(fact, GapFact):
+        evidence = (
+            f"This fact is about a part of the question that no RFC answers: {fact.gap}. "
+            f"It has no RFC wording. For this fact, the verdicts mean:\n{GAP_VERDICTS}"
+        )
+    else:
+        evidence = f'RFC wording (RFC {fact.rfc} section {fact.section}): "{fact.quote}"'
     return [
         {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": f"Question: {question}\n\nAnswer: {answer}\n\nKey fact: {fact.fact}\n\n"
-            f'RFC wording (RFC {fact.rfc} section {fact.section}): "{fact.quote}"',
+            "content": f"Question: {question}\n\nAnswer: {answer}\n\nKey fact: {fact.fact}\n\n{evidence}",
         },
     ]
 
 
-def _request_body(question: str, answer: str, fact: KeyFact, settings: ModelSettings) -> dict[str, Any]:
+def _request_body(question: str, answer: str, fact: GradedFact, settings: ModelSettings) -> dict[str, Any]:
     return {
         "model": settings.model,
         "messages": build_messages(question, answer, fact),
@@ -317,7 +332,7 @@ def _ollama_error(response: requests.Response) -> str:
     return error if isinstance(error, str) else str(error)
 
 
-def judge_fact(question: str, answer: str, fact: KeyFact, settings: ModelSettings) -> FactVerdict:
+def judge_fact(question: str, answer: str, fact: GradedFact, settings: ModelSettings) -> FactVerdict:
     """Ask the judge whether ``answer`` states ``fact``.
 
     A reply that isn't a verdict gives ``JUDGE_ERROR``. Raises :class:`JudgingError` when the judge
@@ -353,7 +368,9 @@ def judge_question(question: Question, run_answer: RunAnswer, settings: ModelSet
     if not is_judged(question, run_answer.outcome):
         return JudgedQuestion(question, run_answer.outcome, NOT_ATTEMPTED, ())
     answer = run_answer.answer or ""
-    verdicts = tuple(judge_fact(question.question, answer, fact, settings) for fact in question.key_facts)
+    verdicts = tuple(
+        judge_fact(question.question, answer, fact, settings) for fact in question.graded_facts()
+    )
     outcome = question_outcome([verdict.verdict for verdict in verdicts])
     return JudgedQuestion(question, run_answer.outcome, outcome, verdicts)
 
@@ -452,6 +469,11 @@ SHEET_HEADER = """\
 #   "missing"       the answer doesn't say the fact, and says nothing against it.
 #   "contradicted"  the answer says something that can't be true if the fact is true, including a
 #                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
 # Grade only that fact. `compare` matches entries to a judged file by id and fact position.
 """
 
@@ -528,7 +550,7 @@ def format_sheet(
     for answer, question in selected:
         if not is_judged(question, answer.outcome):
             continue
-        for position, fact in enumerate(question.key_facts, start=1):
+        for position, fact in enumerate(question.graded_facts(), start=1):
             verdict = carried.verdict(question.id, fact.fact, answer.answer or "") if carried else ""
             grades += [
                 "",
@@ -651,7 +673,9 @@ def compare_grades(
 ) -> tuple[Comparison | None, list[str]]:
     """Match the sheet's hand grades to the judge's verdicts, or return every problem that prevents it."""
     facts = {
-        (q.id, position): fact.fact for q in questions for position, fact in enumerate(q.key_facts, start=1)
+        (q.id, position): fact.fact
+        for q in questions
+        for position, fact in enumerate(q.graded_facts(), start=1)
     }
     problems = []
     grades = []
@@ -712,7 +736,7 @@ def grade_run(
             continue
         verdicts = []
         changed = False
-        for position, fact in enumerate(question.key_facts, start=1):
+        for position, fact in enumerate(question.graded_facts(), start=1):
             key = (question.id, position)
             entry = entries.get(key)
             if entry is None:
@@ -733,7 +757,7 @@ def grade_run(
             changed = changed or entry.get("answer") != answer.answer
         if changed:
             problems.append(f"{question.id!r}: the run's answer isn't the answer that was graded.")
-        if len(verdicts) == len(question.key_facts):
+        if len(verdicts) == len(question.graded_facts()):
             outcome = question_outcome([verdict.verdict for verdict in verdicts])
             graded.append(JudgedQuestion(question, answer.outcome, outcome, tuple(verdicts)))
     for key, entry in entries.items():
@@ -948,7 +972,7 @@ def run_sheet(args: argparse.Namespace) -> int:
         return report_error(exc)
     selected, _ = select_questions(answers, {question.id: question for question in questions})
     text = format_sheet(args.run, run_sha256, selected, carried)
-    entries = sum(len(q.key_facts) for answer, q in selected if is_judged(q, answer.outcome))
+    entries = sum(len(q.graded_facts()) for answer, q in selected if is_judged(q, answer.outcome))
     filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)

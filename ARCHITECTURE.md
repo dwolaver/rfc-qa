@@ -433,13 +433,14 @@ sequenceDiagram
    configuration directory only when it isn't the packaged defaults. A failure with
    `MODEL_UNAVAILABLE`, `INDEX_UNAVAILABLE` or `CONFIG_INVALID` (`STOPPING_ERRORS`) stops the run with
    status 1, keeping the lines already written.
-5. `score_answer(question, retrieval, response, retrieval_limit)` gives the outcome: `error` for a
+5. `score_answer(question, retrieval, response, retrieval_limit, obsolete_rfcs=...)` gives the outcome: `error` for a
    failed query, `rejected` when `answer_rejected` is set, `abstained` when not found, and otherwise
    `answered` for an `out-of-corpus` question, or `correct` or `wrong-cite` for an answerable one by
    whether it cites an expected section. An answerable question that isn't `correct` gets the cause
    `generation` when its rank is at most `retrieval.limit`, and `retrieval` otherwise. A `stale-trap`
-   answer that cites an obsolete section is a stale citation, whatever its outcome. The count of
-   expected sections cited is recorded too.
+   answer that cites a labelled obsolete section, or any section of an RFC in `obsolete_rfcs`, is a
+   stale citation, whatever its outcome. `main` reads `obsolete_rfcs` once from the index with
+   `keyword_index.obsolete_rfcs`. The count of expected sections cited is recorded too.
 6. Each question's line is written and flushed, and its row printed, as it finishes. At the end
    `summarize` and `format_totals` print the share cited correctly, the misses by cause, stale
    citations, abstentions, rejections, errors and the correct count by kind. For an `out-of-corpus`
@@ -452,7 +453,7 @@ flowchart TD
     A["judge_answers.main"] --> B{"Subcommand"}
     B -- "judge RUN" --> J1["load_golden_set, check_labels, read_run, load_query_config, model_digest"]
     J1 --> J2["select_questions"]
-    J2 --> J3["judge_question for each: judge_fact per key fact"]
+    J2 --> J3["judge_question for each: judge_fact per graded fact"]
     J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals"]
     B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, format_sheet"]
     S1 --> S2["Grading sheet RUN.grades.toml, never overwritten"]
@@ -463,7 +464,9 @@ flowchart TD
     G2 --> G3["Correctness table and totals, as judge prints them"]
 ```
 
-`python -m scripts.judge_answers` has four subcommands:
+`python -m scripts.judge_answers` has four subcommands. Each grades a question's facts from
+`Question.graded_facts()`: its key facts, then, for a `partial` question, its gap fact, a `GapFact`
+whose statement is `GAP_FACT_PREFIX` followed by the gap.
 
 - **`judge RUN`** needs `--judge-model`, because `DEFAULT_JUDGE` is `None` until a judge passes
   calibration. It checks the golden set and labels as the other scripts do, reads the run with
@@ -472,8 +475,9 @@ flowchart TD
   `out-of-corpus` questions, IDs the golden set doesn't have, and judged answers whose question has
   no key facts, reporting the last two. For each remaining question, `judge_question` judges only
   answers whose citation outcome was `correct` or `wrong-cite`, and marks the rest `not attempted`.
-  `judge_fact` sends one non-streaming request to `/api/chat` per key fact, with
-  `JUDGE_SYSTEM_PROMPT`, the question, the answer, the fact and its quote, a JSON schema for
+  `judge_fact` sends one non-streaming request to `/api/chat` per graded fact, with
+  `JUDGE_SYSTEM_PROMPT`, the question, the answer, the fact and its quote, or, for a gap fact,
+  `GAP_VERDICTS` in place of a quote, a JSON schema for
   `verdict` and `reason`, temperature 0, `num_ctx` 4096 and `num_predict` 200. `parse_verdict`
   turns a reply that isn't a verdict with a reason into `judge-error`. A timeout, connection error,
   missing model or other non-200 status raises `JudgingError` and stops the run, keeping the lines
@@ -482,9 +486,10 @@ flowchart TD
   when none are. `summarize` and `format_totals` print the outcome shares, leaving `judge-error`
   questions out, the shares by kind and the fact verdict counts.
 - **`sheet RUN`** writes a TOML grading sheet, `<run stem>.grades.toml` by default, with one
-  `[[grade]]` entry, `verdict = ""`, per fact that `judge` would judge. It refuses to overwrite an
+  `[[grade]]` entry, `verdict = ""`, per fact that `judge` would judge, under `SHEET_HEADER`, which
+  explains the verdicts for key facts and gap facts. It refuses to overwrite an
   existing file. With `--from SHEET`, `read_carried_grades` reads an earlier, fully graded sheet, and
-  each fact whose question ID, key fact wording and answer text, word for word, match an entry there
+  each fact whose question ID, fact wording and answer text, word for word, match an entry there
   gets that entry's verdict. The sheet then records the earlier sheet and its SHA-256 in a
   `[carried_from]` table, and the command prints how many grades were carried over.
 - **`compare SHEET JUDGED`** refuses when the sheet's and judged file's `run_sha256` differ.
@@ -497,7 +502,7 @@ flowchart TD
   or fails.
 - **`grades SHEET RUN`** reports a run's correctness from hand grades, with no Ollama, index or
   configuration. `grade_run` requires a valid verdict, with the golden set's current wording, for
-  every key fact of every question `judge` would judge, and the same answer text, word for word, as
+  every graded fact of every question `judge` would judge, and the same answer text, word for word, as
   the graded one. It reports every entry that is missing, ungraded, out of date, or for a question
   the run didn't answer, prints no report and exits 1. Otherwise it prints the same table and totals
   as `judge`, saying whether the run is the graded one or another with the same answers, and exits
@@ -770,17 +775,18 @@ number, the second and later sections with that number get `-2`, `-3` and so on.
 ### Evaluation data
 
 `eval/golden.toml` is the golden question set: 40 `[[question]]` tables today, 8 `direct`, 8
-`multi-section`, 9 `stale-trap`, 8 `version-specific` and 7 `out-of-corpus`. No other top-level key
+`multi-section`, 9 `stale-trap`, 8 `version-specific`, 0 `partial` and 7 `out-of-corpus`. No other top-level key
 is allowed, and unknown fields are rejected at every level.
 
 | Field | Type | Rule |
 |---|---|---|
 | `id` | string | Non-empty and unique |
-| `kind` | string | One of `direct`, `multi-section`, `stale-trap`, `version-specific`, `out-of-corpus` |
+| `kind` | string | One of `direct`, `multi-section`, `stale-trap`, `version-specific`, `partial`, `out-of-corpus` |
 | `question` | string | Non-empty |
 | `expected` | array of sections | Required, except empty for `out-of-corpus`; each needs `quote` |
 | `obsolete` | array of sections | Required for `stale-trap` and allowed only there; each needs `replaced_by` |
-| `key_facts` | array of key facts | At most 3 (`MAX_KEY_FACTS`); none for `out-of-corpus`; a test requires them on every other question |
+| `key_facts` | array of key facts | At most 5 (`MAX_KEY_FACTS`); none for `out-of-corpus`; a test requires them on every other question |
+| `gap` | string | Required for `partial` and allowed only there: the part of the question no RFC in the corpus answers. Its key facts and gap together are at most `MAX_KEY_FACTS` |
 
 A section is `{ rfc, section, quote, replaced_by }`: `rfc` a positive integer, `section` a non-empty
 string written as the index records it, `quote` a non-empty string, and `replaced_by` a positive
@@ -1027,8 +1033,12 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `Label` (frozen dataclass): `rfc: int`, `section: str`, `quote: str | None`,
   `replaced_by: int | None`.
 - `KeyFact` (frozen dataclass): `fact: str`, `rfc: int`, `section: str`, `quote: str`.
+- `GapFact` (frozen dataclass): `gap: str`, with the property `fact`, `GAP_FACT_PREFIX` followed by
+  the gap. `GradedFact` is `KeyFact | GapFact`.
 - `Question` (frozen dataclass): `id: str`, `kind: str`, `question: str`,
-  `expected: tuple[Label, ...]`, `obsolete: tuple[Label, ...]`, `key_facts: tuple[KeyFact, ...]`.
+  `expected: tuple[Label, ...]`, `obsolete: tuple[Label, ...]`, `key_facts: tuple[KeyFact, ...]`,
+  `gap: str | None`, with `graded_facts() -> tuple[GradedFact, ...]`: the key facts, then the gap
+  fact when there is a gap.
 - `GoldenSetError`: a problem with the golden set or its labels, ready to show.
 - `load_golden_set(path) -> list[Question]`: reads and checks the file, raising `GoldenSetError`.
 - `rfcs_outside(questions, corpus) -> list[str]`: a message for each label whose RFC or
@@ -1051,16 +1061,17 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `recorded_path(path) -> str`: a path as saved files record it.
 - `main(argv=None) -> int`: the command line.
 - Constants: `ROOT`, `DEFAULT_GOLDEN`, the kinds `DIRECT`, `MULTI_SECTION`, `STALE_TRAP`,
-  `VERSION_SPECIFIC`, `OUT_OF_CORPUS` and `KINDS`, `SEARCH_DEPTH` (20), `HIT_KS` (`(1, 5)`),
-  `EXPOSURE_DEPTH` (5) and `MAX_KEY_FACTS` (3).
+  `VERSION_SPECIFIC`, `PARTIAL`, `OUT_OF_CORPUS` and `KINDS`, `SEARCH_DEPTH` (20), `HIT_KS`
+  (`(1, 5)`), `EXPOSURE_DEPTH` (5), `MAX_KEY_FACTS` (5) and `GAP_FACT_PREFIX`.
 
 ### `scripts/score_answers.py`
 
 - `AnswerScore` (frozen dataclass): `question`, `rank: int | None`, `response: QueryResponse`,
   `outcome: str`, `cause: str | None`, `stale_citation: bool`, `cited_expected: int`, with the
   property `is_correct`.
-- `score_answer(question, retrieval, response, retrieval_limit) -> AnswerScore`: `retrieval` is a
-  `Score`, or `None` exactly for an `out-of-corpus` question, otherwise it raises `ValueError`.
+- `score_answer(question, retrieval, response, retrieval_limit, *, obsolete_rfcs) -> AnswerScore`:
+  `retrieval` is a `Score`, or `None` exactly for an `out-of-corpus` question, otherwise it raises
+  `ValueError`. `obsolete_rfcs` is the index's obsolete RFC numbers, for stale citations.
 - `KindTotals` and `AnswerSummary` (frozen dataclasses), and `summarize(scores) -> AnswerSummary`.
 - `id_width(questions)`, `format_header(width)`, `format_row(score, width)`,
   `format_totals(summary)` and `format_report(scores, summary)`: the printed table, as strings.
@@ -1093,7 +1104,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   `read_sheet(path) -> dict[str, Any]`, each raising `JudgingError`.
 - `select_questions(answers, by_id) -> tuple[list[tuple[RunAnswer, Question]], int]`.
 - `CarriedGrades` (frozen dataclass): `path`, `sha256` and `entries`, the earlier verdicts by
-  question ID and key fact wording, with `verdict(question_id, fact, answer) -> str`, empty unless
+  question ID and fact wording, with `verdict(question_id, fact, answer) -> str`, empty unless
   the answer is the same. `read_carried_grades(path) -> CarriedGrades` raises `JudgingError` for a
   sheet that isn't fully graded.
 - `format_sheet(run_path, run_sha256, selected, carried=None) -> str`, `default_sheet_path(run_path)`,
@@ -1110,7 +1121,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - Constants: `DEFAULT_JUDGE` (`None`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
   and `JUDGE_ERROR`, the outcomes `CORRECT`, `PARTIAL`, `INCOMPLETE`, `WRONG`, `NOT_ATTEMPTED` and
   `OUTCOMES`, `JUDGED_ANSWER_OUTCOMES`, `JUDGE_SYSTEM_PROMPT`, `JUDGE_MAX_TOKENS` (200),
-  `JUDGE_NUM_CTX` (4096), `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
+  `JUDGE_NUM_CTX` (4096), `GAP_VERDICTS`, `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
 
 ### `scripts/compare_embeddings.py`
 
@@ -1159,7 +1170,7 @@ from `scripts.score_answers`. Nothing imports it.
 | The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=False)`, can be changed only by `--data-dir`, `data_dir` or `RFC_QA_DATA_DIR`, and always holds `index.db` | A query from any working directory finds the index, and the platform rules for macOS and Windows are easy to get wrong by hand | `platformdirs` stays small, typed and free of dependencies. CI runs only on Linux, so the macOS and Windows defaults are untested | Current | v0.2.0 | [run-outside-checkout design](openspec/changes/archive/2026-11-20-run-outside-checkout/design.md) |
 | Configuration is TOML, read by the standard library's `tomllib` through one reader, `paths.read_toml`, with validation in code and no schema library | Every setting can carry a comment in the file, and a malformed file is reported with its line and column, with no new dependency | The library never needs to write configuration, because `tomllib` has no writer, and no JSON fallback is needed because the project isn't deployed | Current | v0.2.0 | [toml-config design](openspec/changes/archive/2026-11-20-toml-config/design.md) |
 | The gitleaks version is pinned once, as the pre-commit hook's `rev`, and CI's `secrets` job downloads that release and checks its checksum | One version for the commit hook and CI, so a change that bumps the hook changes CI in the same commit | gitleaks keeps publishing a `linux_x64` archive and a checksums file under the same names for each release | Current | v0.2.0 | [add-secret-scanning design](openspec/changes/archive/2026-11-19-add-secret-scanning/design.md) |
-| The golden set is `eval/golden.toml`, one `[[question]]` table per question, with five kinds, and questions about an earlier version are `version-specific` rather than `direct` | TOML allows a banner comment and is easy for the owner to edit. A separate kind keeps step 3's trade-off visible: pushing obsolete RFCs down fixes traps but can bury the answers to these questions | Later changes keep reusing the format without changing it, and 40 questions give totals precise enough to read, given that one question moves hit@1 by a few points | New | - | [add-golden-question-set design](openspec/changes/archive/2026-11-23-add-golden-question-set/design.md) |
+| The golden set is `eval/golden.toml`, one `[[question]]` table per question, with five kinds, and questions about an earlier version are `version-specific` rather than `direct` | TOML allows a banner comment and is easy for the owner to edit. A separate kind keeps step 3's trade-off visible: pushing obsolete RFCs down fixes traps but can bury the answers to these questions | Later changes keep reusing the format without changing it, and 40 questions give totals precise enough to read, given that one question moves hit@1 by a few points | Review needed: the format gains the `partial` kind, its `gap` field and up to five key facts | - | [add-golden-question-set design](openspec/changes/archive/2026-11-23-add-golden-question-set/design.md) |
 | A result matches a label only by exact section, ranks count chunks rather than sections, and scoring searches 20 deep | Prefix matching would count a large parent section as correct for every subsection. Counting chunks makes hit@5 mean the section was among the passages the model sees | `retrieval.limit` stays at the number of chunks sent, and section numbers in the index stay stable enough that labels don't go stale | New | - | [add-golden-question-set design](openspec/changes/archive/2026-11-23-add-golden-question-set/design.md) |
 | `replaced_by` names the RFC with the latest publication month among those whose `Obsoletes:` header names the obsolete RFC, with a tie going to the lowest number | Anyone can apply the rule from the headers alone, and two labelers agree. Following the section's subject would make every label a judgment call | Nothing reads `replaced_by` in scoring yet, and it's checked only in review, not against the headers | New | - | [expand-golden-question-set design](openspec/changes/archive/2026-11-25-expand-golden-question-set/design.md) |
 | `GenerationResult` and `QueryResponse` gain `answer_rejected: bool`, leaving `found`, `answer` and `citations` as they were | Existing callers see no change, and a blank found answer to an out-of-corpus question isn't scored as a correct abstention. A three-way outcome in place of `found` would break callers | Callers only need to know that an answer was rejected, not its text | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
