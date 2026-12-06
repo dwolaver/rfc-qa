@@ -5,7 +5,8 @@
 Basic CI, the walking skeleton, the golden set and the move to vector search are complete, so a
 question gets a cited answer from vector search with status-aware ranking and a local model, and
 [the v0.4.0 baseline](baselines.md#v040) records how well it does. The steps below improve and
-measure it, then deploy it.
+measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
+this project's README.
 
 ```
  [0] Basic CI (complete)
@@ -20,13 +21,15 @@ measure it, then deploy it.
   |
  [5] HTTP API, with minimal observability   --+
   |                                           |
- [6] Docker                                   |
+ [6] Web UI                                   |
+  |                                           |
+ [7] Docker                                   |
   |                                           |  Deep evaluation, from the
- [7] Cloud + CD                               |  end of step 4 onward
+ [8] Cloud + CD                               |  end of step 4 onward
   |                                           |
- [8] Observability                            |
+ [9] Observability                            |
   |                                           |
- [9] Kubernetes (optional)                  --+
+[10] Kubernetes (optional)                  --+
 ```
 
 The golden set comes early so that each retrieval change can be measured against it. Deep
@@ -80,9 +83,10 @@ in this order, because each depends on the ones before it:
    it, and measure hybrid search again against vector search alone, with the same rule. It depends on
    change 1, because on the current set the models, and the two methods, differ by about as much as
    the noise.
-3. **Choose how the LLM runs in the cloud:** a GPU node, a small CPU model or a hosted API. It
-   depends on change 1, so the choice is measured on the larger set. A stronger model may also be
-   the judge that [no local model has passed](evaluation.md#calibration-results).
+3. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
+   out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
+   so the choice is measured on the larger set. A stronger model may also be the judge that
+   [no local model has passed](evaluation.md#calibration-results).
 4. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
    out-of-corpus questions. It depends on change 3, because whether a model abstains depends on the
@@ -90,11 +94,47 @@ in this order, because each depends on the ones before it:
 5. **A release and its baseline.** It depends on changes 1 to 4, and it is where deep evaluation
    starts.
 
-## Open questions
+## Steps 5 to 10: serving and deploying
 
-- Chunk size, which has two limits to balance. Each chunk must fit the embedding model's 2,048-token
-  context, which the longest chunk now uses about half of. The answer model must also fit its 5
-  passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would sharpen matching
-  and leave room for more passages, but split more sections. This waits until the golden set is
-  larger, in step 4, so that a change in chunk size can be told from noise.
+These steps turn the measured system into something people can use, then deploy and watch it:
 
+- **Step 5, HTTP API**, with a minimal slice of observability. The web UI is its first client, so
+  its responses are shaped for a browser: an answer a page can render, citations it can link to,
+  and abstaining as a normal answer rather than an error.
+- **Step 6, Web UI**, a single-page application in React with TypeScript, built with Vite, in
+  `web/` in this repository. It has its own lint, type-check and test jobs in CI. The HTTP API
+  serves its built files, so the page and the API share one origin and need no CORS. It comes after
+  the API because it is the API's client, and before Docker so that the image includes it.
+- **Step 7, Docker**, one image: Node builds the page, and the Python image serves it with the API.
+- **Step 8, Cloud + CD**, to two big-name providers. One serves the public link, which goes in this
+  project's README. CD also deploys to the other, to prove the system runs there, without keeping it
+  public.
+- **Step 9, Observability**, the rest of it, beyond step 5's minimal slice.
+- **Step 10, Kubernetes**, optional.
+
+## Decisions for later
+
+Each of these is decided by the step it names, so that none is forgotten:
+
+- **By step 4: chunk size,** which has two limits to balance. Each chunk must fit the embedding
+  model's 2,048-token context, which the longest chunk now uses about half of. The answer model must
+  also fit its 5 passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would
+  sharpen matching and leave room for more passages, but split more sections. This waits until the
+  golden set is larger, in step 4, so that a change in chunk size can be told from noise.
+- **By step 6: the first page's scope.** Whether it is a question box with the answer and its
+  citations, or more; whether citations link to the RFC text; and how an abstention and an answer
+  from an obsolete RFC are shown.
+- **By step 6: the page's toolchain:** the package manager, the Node version, the test runner and
+  the lint rules, and whether to add end-to-end tests in a browser.
+- **By step 6: the page's versions:** how they relate to the package's releases, and whether the
+  changelog covers both.
+- **By step 8: the two providers.**
+- **By step 8: which provider is public,** and how CD proves the other: deploying, testing and
+  tearing it down, or keeping it scaled to zero.
+- **By step 8: the public link's guardrails:** rate limits, a spending cap with alerts, and what to
+  do about abuse. They are in place before the link goes in the README, because anyone with the link
+  can make the system call the model.
+- **By step 8: when CD deploys,** on a release tag or on each merge to `main`, and how CI
+  authenticates to each cloud.
+- **By step 8: the link's address:** the provider's own URL or a custom domain.
+- **By step 10: which provider runs Kubernetes,** now that there are two.

@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
 - Answer scoring counts a stale citation when a `stale-trap` answer cites any section of an RFC the
   index records as obsolete, not only a section the question labels. Runs scored earlier keep the
   values they recorded.
+- The [roadmap](docs/roadmap.md) adds a web UI step before Docker, a React single-page application
+  served by the HTTP API. Cloud + CD deploys to two cloud providers and ends with a public link in
+  the README. A GPU node is ruled out for the cloud model by cost, and the decisions left for later
+  are listed, each with the step it is due by.
 
 ## [0.4.0] - 2026-12-05
 

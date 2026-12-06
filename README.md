@@ -87,16 +87,18 @@ Sources:
   |
  [5] HTTP API, with minimal observability   --+
   |                                           |
- [6] Docker                                   |
+ [6] Web UI                                   |
+  |                                           |
+ [7] Docker                                   |
   |                                           |  Deep evaluation, from the
- [7] Cloud + CD                               |  end of step 4 onward
+ [8] Cloud + CD                               |  end of step 4 onward
   |                                           |
- [8] Observability                            |
+ [9] Observability                            |
   |                                           |
- [9] Kubernetes (optional)                  --+
+[10] Kubernetes (optional)                  --+
 ```
 
-[The roadmap](docs/roadmap.md) explains the order and lists the open questions.
+[The roadmap](docs/roadmap.md) explains the order and lists the decisions left for later.
 
 ## Documentation
 
@@ -107,7 +109,7 @@ Sources:
 | [Usage](docs/usage.md) | Installing, building the index, searching, asking a question, `-v`, and exit statuses |
 | [Configuration](docs/configuration.md) | The configuration files, the query settings, and choosing the configuration and data directories |
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
-| [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the open questions |
+| [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the decisions left for later |
 | [Evaluation](docs/evaluation.md) | The golden question set, scoring retrieval and answers against it, judging answers against key facts, and adding a question |
 | [Baselines](docs/baselines.md) | The evaluation scores recorded for each release, starting with v0.3.0, for later changes to compare with |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setting up, the tests, the lint, type and secret checks, and how a change reaches `main` |
