@@ -147,11 +147,14 @@ PYTHONPATH=src python -m rfc_qa.ingestion.ingest
 PYTHONPATH=src python -m scripts.score_retrieval
 PYTHONPATH=src python -m scripts.score_answers
 cd -
-python -m scripts.judge_answers grades eval/baselines/v0.4.0/answers-20261206T003617Z.grades.toml RUN
+python -m scripts.judge_answers grades --golden ../rfc-qa-v0.4.0/eval/golden.toml \
+    eval/baselines/v0.4.0/answers-20261206T003617Z.grades.toml RUN
 ```
 
-`RUN` is the absolute path of the run file that `score_answers` saved. If any answer differs from
-the graded one, `grades` names the question, and its facts need grading again.
+`RUN` is the absolute path of the run file that `score_answers` saved. `--golden` names the tag's
+golden set, so the grades stay tied to the dataset this baseline recorded even if a later checkout
+revises a key fact. If any answer differs from the graded one, `grades` names the question, and its
+facts need grading again.
 
 ### Full output
 
