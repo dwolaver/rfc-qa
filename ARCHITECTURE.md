@@ -7,24 +7,30 @@
 rfc-qa answers natural-language questions about a curated set of IETF RFCs, and cites the RFC
 sections each answer came from. It is a retrieval-augmented generation (RAG) pipeline written by hand
 as the installable Python package `rfc_qa`, in `src/rfc_qa/`. Its runtime dependencies are
-`requests` and `platformdirs`, and it needs Python 3.14 or later.
+`requests`, `platformdirs` and `sqlite-vec`, and it needs Python 3.12 or later.
 
 The package has one subpackage per stage, `ingestion`, `retrieval` and `generation`, and a few shared
-modules: `chunk.py` (the `Chunk` passed between stages), `paths.py` (which configuration and data
-directories to use), `errors.py` (the exceptions the library raises) and `cli.py` (what the commands
-share). The two halves share one file, the index `index.db` in the data directory:
+modules: `chunk.py` (the `Chunk` passed between stages), `embedding.py` (the only code that calls
+Ollama's embedding API), `paths.py` (which configuration and data directories to use), `errors.py`
+(the exceptions the library raises) and `cli.py` (what the commands share). The two halves share
+one file, the index `index.db` in the data directory:
 
 - **Ingestion (offline).** `rfc_qa.ingestion.ingest` reads the manifest `corpus.toml` and the chunk
-  settings in `ingest.toml` from the configuration directory. It downloads any missing RFC text from
-  rfc-editor.org with `rfc_downloader`, splits each RFC into sections with `rfc_parser`, cuts sections
-  into citable chunks with `chunker`, and writes every chunk to a SQLite FTS5 keyword index with
-  `rfc_qa.retrieval.keyword_index`. The index also records the configuration that built it.
+  and embedding settings in `ingest.toml` from the configuration directory, and checks that Ollama
+  has the embedding model. It downloads any missing RFC text from rfc-editor.org with
+  `rfc_downloader`, splits each RFC into sections with `rfc_parser`, which also reads which RFCs it
+  obsoletes, cuts sections into citable chunks with `chunker`, and embeds every chunk through Ollama
+  with `rfc_qa.embedding`. `rfc_qa.retrieval.keyword_index` writes the chunks, a SQLite FTS5 keyword
+  index, each chunk's vector and the obsolete RFCs to the index, which also records the
+  configuration and the embedding model that built it.
 - **Querying (online).** `rfc_qa.query` is the main entry point. For each question it reads
   `query.toml`, checks that the retrieved passages and answer will fit the model's context window,
-  retrieves the best-matching chunks with keyword search, and passes them to
-  `rfc_qa.generation.answer_generator`. That module asks a local model served by Ollama to answer
-  from those passages only, as structured JSON, then maps the passages the model cited back to the
-  retrieved chunks. `query` returns the answer, its citations and timings in a `QueryResponse`.
+  and retrieves the best-matching chunks with `rfc_qa.retrieval.retriever`. By default that embeds
+  the question through the same Ollama, ranks chunks by vector similarity, and moves passages from
+  obsolete RFCs below current ones. The chunks go to `rfc_qa.generation.answer_generator`, which asks
+  a local model served by Ollama to answer from those passages only, as structured JSON, then maps
+  the passages the model cited back to the retrieved chunks. `query` returns the answer, its
+  citations and timings in a `QueryResponse`.
 
 The default configuration ships inside the package, in `src/rfc_qa/config/`, and is read with
 `importlib.resources`. A flag or environment variable can select another configuration directory.
@@ -33,8 +39,8 @@ such as `~/.local/share/rfc-qa` on Linux, unless a flag or environment variable 
 
 Library code raises an `RfcQaError` subclass for a failure the user or the environment causes, and
 never prints. It logs progress to loggers under `rfc_qa`, which stay silent unless a program
-configures logging or a command is run with `-v`. The three commands report an error once, on
-standard error.
+configures logging or a command is run with `-v`. The three commands, `rfc-ingest`, `rfc-query` and
+`rfc-search`, report an error once, on standard error.
 
 A citation check proves that a cited passage was retrieved. It can't prove that the passage supports
 the answer. When the model says it found an answer but no citation survives, or the answer is blank,
@@ -45,14 +51,20 @@ Evaluation is a set of developer scripts in `scripts/`, outside the installed pa
 golden question set `eval/golden.toml`. Each question names the RFC sections that answer it, and
 most list key facts that a correct answer states:
 
-- `scripts/score_retrieval.py` searches the index with each question and reports where the first
-  expected section ranks. It needs an index but no model.
+- `scripts/score_retrieval.py` retrieves passages for each question as a query does, or by another
+  method, and reports where the first expected section ranks and how often obsolete RFCs reach the
+  first five. It needs an index, and Ollama to embed the questions for every method but `keyword`,
+  but no answer model.
 - `scripts/score_answers.py` asks each question through `query()`, scores the answer by its
   citations and whether it abstained, and saves every response to a JSON Lines run file.
 - `scripts/judge_answers.py` asks a judge model, through Ollama, whether each answer in a saved run
-  states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades and
-  compares a judge's verdicts with them. The calibration run, its hand grades and three judged files
-  are committed in `eval/calibration/`.
+  states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
+  carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
+  run's correctness from hand grades alone. The calibration run, its hand grades and three judged
+  files are committed in `eval/calibration/`, and the v0.3.0 baseline run in `eval/baselines/`.
+- `scripts/compare_embeddings.py` scores Ollama embedding models, and each one's fusion with keyword
+  search, on the golden set, without changing the index. Its saved outputs, with those of the later
+  ranking experiments, are in `eval/experiments/`.
 
 Development is supported by GitHub Actions workflows in `.github/workflows/` that gate pull
 requests, a pre-commit configuration in `.pre-commit-config.yaml` with lint, format, type and secret
@@ -71,22 +83,30 @@ flowchart LR
     parser -->|"Section list"| ingest
     ingest --> chunker["ingestion/chunker.py"]
     chunker -->|"Chunk list"| ingest
+    ingest -->|"embed chunks"| emb["embedding.py"]
+    emb <-->|"/api/tags, /api/show, /api/embed"| ollama["Ollama"]
     ingest --> kidx["retrieval/keyword_index.py"]
     kidx --> db[("data dir: index.db")]
 
     caller["Caller or rfc-query"] -->|"question"| query["query.py"]
+    search["rfc-search: retrieval/search_command.py"] --> ret
     cfg --> query
-    query -->|"read_metadata, search"| kidx
+    query -->|"read_metadata"| kidx
+    query -->|"retrieve"| ret["retrieval/retriever.py"]
+    ret -->|"embed question"| emb
+    ret -->|"vector_search, search, obsolete_rfcs"| kidx
     db --> kidx
     query -->|"generate_answer"| gen["generation/answer_generator.py"]
-    gen <-->|"POST /api/chat"| ollama["Ollama"]
+    gen <-->|"POST /api/chat"| ollama
     query -->|"QueryResponse"| caller
 
     golden[("eval/golden.toml")]
     golden --> sr["scripts/score_retrieval.py"]
-    sr -->|"read_section_texts, search"| kidx
+    sr -->|"read_section_texts, obsolete_rfcs"| kidx
+    sr -->|"retrieve"| ret
     golden --> sa["scripts/score_answers.py"]
-    sa -->|"read_section_texts, search"| kidx
+    sa -->|"read_section_texts"| kidx
+    sa -->|"retrieve"| ret
     sa -->|"query"| query
     sa --> run[("Run file: answers-*.jsonl")]
     run --> ja["scripts/judge_answers.py"]
@@ -94,6 +114,9 @@ flowchart LR
     ja -->|"read_section_texts"| kidx
     ja <-->|"POST /api/chat"| ollama
     ja --> judged[("Judged file and grading sheet")]
+    golden --> ce["scripts/compare_embeddings.py"]
+    ce -->|"read_chunks, search"| kidx
+    ce <-->|"/api/embed"| ollama
 ```
 
 ## Workflows
@@ -134,11 +157,13 @@ flowchart TD
     B --> C["run_ingestion"]
     C --> D["load_corpus validates corpus.toml"]
     D --> E["load_config validates ingest.toml"]
-    E --> F["Create data-dir/rfcs and download_rfc each missing RFC"]
+    E --> M["embedding.model_details: Ollama has the model, max_tokens fits its context"]
+    M --> F["Create data-dir/rfcs and download_rfc each missing RFC"]
     F --> G["For each RFC: parse_rfc, chunk_sections, parse_obsoletes"]
     G --> H{"Every RFC produced chunks?"}
     H -- no --> X["IngestError, index left unchanged"]
-    H -- yes --> I["build_index writes data-dir/index.db atomically"]
+    H -- yes --> V["embedding.embed every chunk, in batches of 32"]
+    V --> I["build_index writes data-dir/index.db atomically"]
     I --> J["Return IngestSummary, print counts"]
 ```
 
@@ -153,23 +178,35 @@ flowchart TD
    `ConfigError`.
 3. `load_config` reads `ingest.toml` and returns an `IngestConfig`, or raises `ConfigError`.
    `target_chunk_tokens` may not exceed `embedding_model.max_tokens`. `IngestConfig.max_chunk_chars`
-   is `int(target_chunk_tokens * chars_per_token)`, and must be at least 1.
-4. Ingestion creates `<data-dir>/rfcs/` if needed and calls `download_rfc(number, directory)` for
+   is `int(target_chunk_tokens * chars_per_token)`, and must be at least 1. `OLLAMA_BASE_URL`, when
+   set and not empty, replaces `embedding_model.base_url`, which the file must still give.
+4. Before any download, `embedding.model_details` asks Ollama's `/api/tags` for the embedding
+   model's digest and `/api/show` for its context length. An unreachable Ollama or a missing model
+   raises `ModelUnavailableError`, and an `embedding_model.max_tokens` above the context raises
+   `ConfigError`.
+5. Ingestion creates `<data-dir>/rfcs/` if needed and calls `download_rfc(number, directory)` for
    every RFC whose `rfc<number>.txt` is missing. A `DownloadError` stops the run. `download_rfc`
    fetches `https://www.rfc-editor.org/rfc/rfc<number>.txt` with `Accept-Encoding: identity`, and
    verifies a 200 status, a non-empty body, the `Content-Length` when present and that the first
    4,096 bytes name the requested RFC. It writes the file through a temporary file, `fsync` and
    `os.replace`.
-5. For each RFC in manifest order, the text is read as UTF-8 (undecodable bytes replaced) and passed
+6. For each RFC in manifest order, the text is read as UTF-8 (undecodable bytes replaced) and passed
    to `parse_rfc`, which calls `remove_page_furniture` and returns the retained `Section` objects.
    `chunk_sections` then splits each section with `split_text` and returns `Chunk` objects carrying
    the manifest's title and family. An RFC that can't be read or produces no chunks raises
    `IngestError`. `parse_obsoletes` reads the RFC numbers in the same text's `Obsoletes:` header, and
    each one that is in the corpus is recorded as obsoleted by this RFC. `Updates:` is ignored.
-6. Only after every RFC has produced chunks, `build_index(chunks, metadata, path, vectors,
-   obsolete)` writes a new SQLite database to a temporary file in the same directory and moves it
-   over `<data-dir>/index.db`. On failure it raises `IndexBuildError` and the old index is kept.
-7. `run_ingestion` returns an `IngestSummary`, and `main` prints the RFC count, chunk count and
+7. Only after every RFC has produced chunks, the chunks are embedded in batches of `EMBED_BATCH_SIZE`
+   (32). Each chunk's text is `embedding.document_text(chunk, document_prefix)`: the document prefix,
+   a line naming its RFC and section, then its text. `embedding.embed` sends a batch to `/api/embed`
+   with `truncate` false and `num_ctx` set to `embedding_model.max_tokens`, and returns unit-length
+   vectors rounded to 32-bit floats. A batch Ollama refuses is retried one chunk at a time, and a
+   chunk it still refuses raises `IngestError` naming the chunk.
+8. `build_index(chunks, metadata, path, vectors, obsolete)` writes a new SQLite database to a
+   temporary file in the same directory and moves it over `<data-dir>/index.db`. The metadata adds
+   the model's digest and the vectors' dimensions to `IngestConfig.as_metadata()`. On failure it
+   raises `IndexBuildError` and the old index is kept.
+9. `run_ingestion` returns an `IngestSummary`, and `main` prints the RFC count, chunk count and
    largest chunk size.
 
 ### Answering a question
@@ -188,7 +225,10 @@ sequenceDiagram
     K-->>Q: target_chunk_tokens
     Q->>Q: check the prompt budget against num_ctx
     Q->>R: retrieve(index_path, user_query, retrieval_limit, embedding_service)
-    R->>R: rank by METHOD, then demote_obsolete when STATUS_AWARE
+    R->>K: obsolete_rfcs, index_embedding (read_metadata)
+    R->>O: GET /api/tags (digest check), POST /api/embed (question)
+    R->>K: vector_search 20 deep
+    R->>R: demote_obsolete, cut to the limit
     R-->>Q: SearchResult list
     alt no results
         Q-->>C: QueryResponse, found false
@@ -226,11 +266,25 @@ sequenceDiagram
    llm.max_answer_tokens` to be no more than `llm.num_ctx`, or the query returns `CONFIG_INVALID`
    before any search or model call.
 6. `retriever.retrieve(index_path, user_query, retrieval_limit, embedding_service)` returns up to
-   `limit` `SearchResult` objects, ranked by the default method, `METHOD`, and then, when
+   `limit` `SearchResult` objects, ranked by the default method, `METHOD` (`vector`), and then, when
    `STATUS_AWARE` is on, with passages from obsolete RFCs the question doesn't name moved below
-   current ones. It is timed as `retrieval_ms`. An `IndexUnavailableError` returns
-   `INDEX_UNAVAILABLE`. An empty list
-   returns a successful not-found response without calling the model.
+   current ones. The embedding service is `QueryConfig.embedding_service`: the Ollama address and
+   timeout in `query.toml`, the same Ollama that answers. It is timed as `retrieval_ms`.
+   - With status-aware ranking on, it first reads `obsolete_rfcs`, so an index built before status
+     was recorded fails before any Ollama call.
+   - `index_embedding` reads the embedding model, digest, dimensions, `embedding_max_tokens` and
+     `query_prefix` from the index's metadata. An index with no vectors fails here.
+   - `embedding.model_digest` asks Ollama for the model's current digest, and a digest that differs
+     from the index's raises `IndexUnavailableError`. `embedding.embed` then embeds the query prefix
+     and the question, and a vector with other dimensions than the index's raises
+     `IndexUnavailableError`.
+   - `keyword_index.vector_search` ranks every chunk by cosine similarity with `sqlite-vec`, ties
+     broken by chunk ID, `max(limit, STATUS_WINDOW)` deep, and `demote_obsolete` reorders the first
+     20 before the list is cut to `limit`.
+
+   An `IndexUnavailableError` returns `INDEX_UNAVAILABLE`, and a `ModelUnavailableError` from
+   embedding returns `MODEL_UNAVAILABLE`. An empty list returns a successful not-found response
+   without calling the model.
 7. `generate_answer(question, chunks, settings)` builds the messages with `build_messages`, which
    sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order, each
    with its RFC number, section number and section title, followed by the question. It posts one
@@ -279,7 +333,13 @@ flowchart LR
 status-aware ranking as `--status-aware` or `--no-status-aware` sets it, `STATUS_AWARE` by default, so
 that by default it prints what a query would retrieve. Every method but `keyword` embeds the search
 text through the Ollama address in `query.toml`, from the configuration directory chosen with
-`--config-dir`. `keyword` reads no configuration and calls no Ollama.
+`--config-dir`. `keyword` reads no configuration and calls no Ollama. Each match's excerpt is
+`keyword_index.excerpt`: the text with whitespace collapsed, cut to 160 characters.
+
+`vector` ranks as a query does, described above. `hybrid` takes the first `FUSION_DEPTH` (20)
+results of vector search and of keyword search, and `fuse` adds `vector_weight / (fusion_k + rank)`
+for a chunk's vector rank and `1 / (fusion_k + rank)` for its keyword rank, with
+`HYBRID_SETTINGS` (k = 10, vector weight 2), ties broken by chunk ID.
 
 `keyword_index.search` opens the index read-only through a `file:` URI with `mode=ro`, and raises
 `IndexUnavailableError` for a missing file instead of creating one. It splits the query text into
@@ -294,7 +354,8 @@ list.
 ```mermaid
 flowchart TD
     A["score_retrieval.main"] --> B["resolve_data_dir(--data-dir), index.db"]
-    B --> C["load_golden_set(--golden)"]
+    B --> K["Unless --method keyword: load_query_config for the embedding service"]
+    K --> C["load_golden_set(--golden)"]
     C --> D["check_labels: read_section_texts, missing_labels, unsupported_quotes"]
     D --> E{"Any problem?"}
     E -- yes --> X["Print each problem, exit 1, nothing scored"]
@@ -307,7 +368,9 @@ flowchart TD
 1. `main` takes `--data-dir`, `--config-dir`, `--golden` (default `eval/golden.toml` at the
    repository root), `--method`, the fusion flags, `--status-aware` or `--no-status-aware`, and `-v`,
    and finds `index.db` with `resolve_data_dir`. Fusion flags with a method other than `hybrid` exit
-   with status 2. It can be run as `python scripts/score_retrieval.py`.
+   with status 2. Unless the method is `keyword`, it reads `query.toml` from the configuration
+   directory for `QueryConfig.embedding_service`, so an Ollama that can't embed the questions stops
+   the run with status 1. It can be run as `python scripts/score_retrieval.py`.
 2. `load_golden_set` reads the TOML file and checks its structure, raising `GoldenSetError` with the
    file and question named. It rejects unknown fields, a repeated `id`, and any break of the rules
    for each kind, described under Public interfaces.
@@ -335,6 +398,7 @@ flowchart TD
 sequenceDiagram
     participant S as score_answers.main
     participant K as keyword_index.py
+    participant R as retriever.py
     participant Q as query.py
     participant O as Ollama
     participant F as Run file
@@ -344,7 +408,7 @@ sequenceDiagram
     S->>O: GET /api/tags (model_digest)
     S->>F: run line
     loop each question
-        S->>K: search(index, question, 20), score_question
+        S->>R: retrieve(index, question, 20, embedding_service), score_question
         S->>Q: query(question, config_dir, data_dir)
         Q-->>S: QueryResponse
         S->>S: score_answer
@@ -360,9 +424,11 @@ sequenceDiagram
    `<model>:latest` when no tag is given, and returns its digest. An unreachable Ollama or a missing
    model raises `ScoringError`. Every failure so far exits with status 1 before a question is asked.
 3. The run file, `--output` or `eval-runs/answers-<UTC time>.jsonl` in the data directory, gets a
-   first line with the run's metadata, including the commit and whether the working tree had changes
-   from `commit_state`.
-4. For each question, an answerable one is first searched 20 deep and ranked with
+   first line with the run's metadata, including the default retrieval's name from
+   `retriever.method_name()`, the commit and whether the working tree had changes from
+   `commit_state`.
+4. For each question, an answerable one is first retrieved 20 deep with `retriever.retrieve`, by the
+   default method and status-aware setting, as a query retrieves, and ranked with
    `score_question`. Then `query()` is called with the same data directory, and with the
    configuration directory only when it isn't the packaged defaults. A failure with
    `MODEL_UNAVAILABLE`, `INDEX_UNAVAILABLE` or `CONFIG_INVALID` (`STOPPING_ERRORS`) stops the run with
@@ -388,13 +454,16 @@ flowchart TD
     J1 --> J2["select_questions"]
     J2 --> J3["judge_question for each: judge_fact per key fact"]
     J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals"]
-    B -- "sheet RUN" --> S1["read_run, select_questions, format_sheet"]
+    B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, format_sheet"]
     S1 --> S2["Grading sheet RUN.grades.toml, never overwritten"]
     B -- "compare SHEET JUDGED" --> C1["read_sheet, read_judged, same run_sha256?"]
     C1 --> C2["compare_grades, format_comparison: passes or fails"]
+    B -- "grades SHEET RUN" --> G1["read_sheet, read_run, select_questions"]
+    G1 --> G2["grade_run: every fact graded, same answers?"]
+    G2 --> G3["Correctness table and totals, as judge prints them"]
 ```
 
-`python -m scripts.judge_answers` has three subcommands:
+`python -m scripts.judge_answers` has four subcommands:
 
 - **`judge RUN`** needs `--judge-model`, because `DEFAULT_JUDGE` is `None` until a judge passes
   calibration. It checks the golden set and labels as the other scripts do, reads the run with
@@ -414,7 +483,10 @@ flowchart TD
   questions out, the shares by kind and the fact verdict counts.
 - **`sheet RUN`** writes a TOML grading sheet, `<run stem>.grades.toml` by default, with one
   `[[grade]]` entry, `verdict = ""`, per fact that `judge` would judge. It refuses to overwrite an
-  existing file.
+  existing file. With `--from SHEET`, `read_carried_grades` reads an earlier, fully graded sheet, and
+  each fact whose question ID, key fact wording and answer text, word for word, match an entry there
+  gets that entry's verdict. The sheet then records the earlier sheet and its SHA-256 in a
+  `[carried_from]` table, and the command prints how many grades were carried over.
 - **`compare SHEET JUDGED`** refuses when the sheet's and judged file's `run_sha256` differ.
   `compare_grades` matches entries by question ID and fact position, and reports every entry that is
   ungraded, whose `key_fact` text no longer matches the golden set, or that has no verdict or a
@@ -423,6 +495,51 @@ flowchart TD
   judge passes: agreement of at least `AGREEMENT_BAR` (0.85) and contradiction recall of at least
   `RECALL_BAR` (0.80). A sheet with no contradicted facts fails. It exits 0 whether the judge passes
   or fails.
+- **`grades SHEET RUN`** reports a run's correctness from hand grades, with no Ollama, index or
+  configuration. `grade_run` requires a valid verdict, with the golden set's current wording, for
+  every key fact of every question `judge` would judge, and the same answer text, word for word, as
+  the graded one. It reports every entry that is missing, ungraded, out of date, or for a question
+  the run didn't answer, prints no report and exits 1. Otherwise it prints the same table and totals
+  as `judge`, saying whether the run is the graded one or another with the same answers, and exits
+  0.
+
+### Comparing embedding models on the golden set
+
+```mermaid
+flowchart TD
+    A["compare_embeddings.main"] --> B["resolve_data_dir, load_golden_set, check_labels"]
+    B --> C["load_query_config for Ollama, read_chunks, read_metadata, model_info per model"]
+    C --> D["Keyword search 20 deep per question: the reference ranking"]
+    D --> E["For each variant: chunk_vectors, from the cache or embedded"]
+    E --> F["embed_all the questions, rank_chunks, fuse with keyword search"]
+    F --> G["format_section for the variant and its fusion"]
+    G --> H["format_comparison: totals and keyword misses found"]
+```
+
+`python -m scripts.compare_embeddings` runs each `Variant` in `VARIANTS`, or those named with
+`--variant`, from the repository root. A variant is an Ollama embedding model, the prefixes it puts
+before chunks and questions, and whether a chunk's heading line is embedded. A name not in the table
+runs that model with no prefixes. The script needs a built index and Ollama with the models, at the
+address in `query.toml` from `RFC_QA_CONFIG_DIR` or the packaged defaults, and never changes the
+index.
+
+- `model_info` gets each model's digest, size and context length from `/api/tags` and `/api/show`,
+  and asks for at most `MAX_CONTEXT` (8192) tokens.
+- `chunk_vectors` reuses a variant's vectors from `eval-runs/embeddings/<variant>.vectors` in the
+  data directory when the model, its digest, the chunk prefix, the heading setting and the index's
+  SHA-256 all match. Otherwise `longest_chunk_tokens` embeds the `PROBED_CHUNKS` (32) chunks with the
+  most estimated tokens one at a time, `embed_all` embeds every chunk in batches of `BATCH_SIZE`
+  (32), and `write_cache` keeps the result.
+- `rank_chunks` ranks every chunk by cosine similarity to each question, 20 deep, ties broken by
+  chunk ID. `fuse` combines a variant's ranking with keyword search by reciprocal rank fusion with
+  `FUSION_K` (60), over each list's first 20.
+- Every ranking is scored with `score_question` and `summarize` from `scripts.score_retrieval`.
+  `format_comparison` adds, for each, how many of the questions keyword search misses in its first
+  20 it finds in its first 20 and its first `NEAR_TOP` (5).
+
+It exits 0 once every variant is scored, and 1 when the labels, the index, Ollama or a model stop it.
+It does not use `rfc_qa.embedding` or `retriever`: its own Ollama calls and fusion are kept as they
+were when it chose the model, so a rerun measures the same thing.
 
 ### Showing progress with `-v`
 
@@ -435,14 +552,16 @@ instead of adding another. The root logger isn't touched. `rfc_qa/__init__.py` a
 
 Each module logs to `logging.getLogger(__name__)`:
 
-- `INFO`: the manifest size, each download, the chunk totals, the index write, the retrieval count
+- `INFO`: the manifest size, the embedding model and its digest, each download, the chunk totals,
+  the number of obsolete RFCs, each batch of chunks embedded, the index write, the retrieval count
   and time, and whether the model answered and how many passages it cited.
 - `DEBUG`: the chosen configuration and data directories, the query configuration and index paths,
-  an RFC already stored, the bytes stored, each RFC's section and chunk counts, each search, the
-  context budget, the model request and the model's token counts and durations.
+  an RFC already stored, the bytes stored, each RFC's section and chunk counts, each embedding call,
+  each search, the context budget, the model request and the model's token counts and durations.
 
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
-`rfc_qa.score_answers` and `rfc_qa.judge_answers`, so the same handler shows them. With `-v`,
+`rfc_qa.score_answers`, `rfc_qa.judge_answers` and `rfc_qa.compare_embeddings`, so the same handler
+shows them. With `-v`,
 retrieval scoring shows each question's top 5 results.
 
 ### Checking a pull request
@@ -453,7 +572,7 @@ flowchart LR
     PR --> Q["ci.yml job quality"]
     PR --> S["ci.yml job secrets"]
     PR --> A["archive-check.yml job archive-check"]
-    T --> T1["Python 3.14, pip install -r requirements-dev.txt, RFC_QA_INSTALL_TESTS=1 pytest"]
+    T --> T1["Python 3.12 and 3.14, pip install -r requirements-dev.txt, RFC_QA_INSTALL_TESTS=1 pytest"]
     Q --> Q1["pre-commit run --all-files, with SKIP=gitleaks"]
     S --> S1["Read the gitleaks rev from .pre-commit-config.yaml, download, check sha256"]
     S1 --> S2["gitleaks git over the new commits"]
@@ -464,8 +583,10 @@ flowchart LR
 ```
 
 - `.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with three jobs:
-  - `test` installs `requirements-dev.txt` on Python 3.14, which includes an editable install of
-    the package, and runs `pytest` with `RFC_QA_INSTALL_TESTS=1`. Tests marked `integration` and
+  - `test` runs once on Python 3.12 and once on 3.14, the oldest and newest supported, as the
+    checks `test (3.12)` and `test (3.14)`, neither cancelling the other. Each installs
+    `requirements-dev.txt`, which includes an editable install of the package, and runs `pytest`
+    with `RFC_QA_INSTALL_TESTS=1`. Tests marked `integration` and
     `ollama` in `pytest.ini` need `RFC_DOWNLOADER_NETWORK_TESTS=1` and `OLLAMA_TESTS=1`, which CI
     doesn't set. The `install` test builds a wheel and installs it in a fresh environment. The
     tests in `tests/scripts/` import the scripts through `pytest.ini`'s `pythonpath = .`, and
@@ -520,8 +641,8 @@ and that after it a removed value is retired and not reused.
 | Member | Value | Returned when |
 |---|---|---|
 | `INVALID_QUERY` | 1 | The query has no non-whitespace character |
-| `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, or doesn't record a usable `target_chunk_tokens` |
-| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the model or returns an HTTP error |
+| `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, doesn't record a usable `target_chunk_tokens`, has no vectors or no record of obsolete RFCs, or was embedded with a model digest or dimensions that Ollama's model no longer has |
+| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error |
 | `MODEL_INVALID_RESPONSE` | 4 | Ollama's output isn't usable JSON, or the prompt reached `num_ctx` |
 | `CONFIG_INVALID` | 5 | The configuration directory is missing, `query.toml` is unreadable or invalid, or the prompt budget doesn't fit `num_ctx` |
 
@@ -539,10 +660,10 @@ the built-in `TypeError` or `ValueError` instead.
 | `RfcQaError` | The base class; not raised directly |
 | `ConfigError` | A configuration directory is missing, or a configuration file can't be read or is invalid |
 | `DownloadError` | An RFC couldn't be downloaded, verified or stored |
-| `IngestError` | A stored RFC can't be read, or produces no chunks |
-| `IndexUnavailableError` | The index is missing or can't be read |
+| `IngestError` | A stored RFC can't be read, produces no chunks, or has a chunk the embedding model can't embed whole |
+| `IndexUnavailableError` | The index is missing or can't be read, was built before vector search or status-aware ranking, no longer matches the embedding model Ollama has, or needs `sqlite-vec`, which this Python's `sqlite3` can't load |
 | `IndexBuildError` | The index couldn't be written |
-| `ModelUnavailableError` | Ollama couldn't produce a response; the message says how to fix it, such as `ollama serve` or `ollama pull <model>` |
+| `ModelUnavailableError` | Ollama couldn't produce a response or an embedding; the message says how to fix it, such as `ollama serve` or `ollama pull <model>`. `rfc_qa.embedding.EmbeddingRejectedError`, a subclass, means Ollama refused to embed a text whole |
 | `ModelResponseError` | Ollama responded, but its output can't be used |
 
 ### Command lines
@@ -552,16 +673,18 @@ show progress on standard error.
 
 | Command | Entry point | Arguments | Output and exit status |
 |---|---|---|---|
-| `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr |
+| `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr, including when Ollama or the embedding model is unavailable |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
-| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--golden` | Writes the grading sheet; exits 0, or 1 when it can't be written |
+| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written or the `--from` sheet isn't fully graded |
 | `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
+| `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
+| `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every variant; `--data-dir`; `--golden` | Prints the index, golden set and variants compared, a report per ranking and a comparison table; exits 0 once every variant is scored, or 1 otherwise |
 
-The `-m` scripts must be run from the repository root. The three evaluation scripts also take `-v`,
+The `-m` scripts must be run from the repository root. The four evaluation scripts also take `-v`,
 and `judge_answers` takes it after the subcommand. `argparse` errors exit with status 2.
 
 ### Environment variables
@@ -570,7 +693,7 @@ and `judge_answers` takes it after the subcommand. `argparse` errors exit with s
 |---|---|
 | `RFC_QA_CONFIG_DIR` | The configuration directory, when no `--config-dir` or `config_dir` is given |
 | `RFC_QA_DATA_DIR` | The data directory, when no `--data-dir` or `data_dir` is given |
-| `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml` |
+| `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
 
@@ -588,14 +711,18 @@ non-empty, with no number repeated. It holds 59 RFCs today: 24 `http`, 17 `tls` 
 | `family` | string | One of `http`, `tls`, `tcp` |
 | `title` | string | Non-empty; used as the RFC title in chunks and citations |
 
-`ingest.toml` sets the chunk size limit.
+`ingest.toml` sets the chunk size limit and how chunks are embedded.
 
 | Field | Type | Value today | Rule |
 |---|---|---|---|
 | `target_chunk_tokens` | integer | 1100 | Positive, at most `embedding_model.max_tokens` |
 | `chars_per_token` | number | 1.6 | Positive |
-| `embedding_model.name` | string | `nomic-embed-text` | Non-empty; recorded in the index only |
-| `embedding_model.max_tokens` | integer | 2048 | Positive; ceiling for `target_chunk_tokens` |
+| `embedding_model.name` | string | `nomic-embed-text` | Non-empty; the Ollama model that embeds chunks, recorded in the index, which a query then embeds questions with |
+| `embedding_model.max_tokens` | integer | 2048 | Positive; ceiling for `target_chunk_tokens`, at most the context Ollama reports for the model, and sent as `num_ctx` when embedding |
+| `embedding_model.base_url` | string | `http://localhost:11434` | Non-empty; Ollama's address for ingestion, which `OLLAMA_BASE_URL` can replace |
+| `embedding_model.timeout_seconds` | number | 120 | Positive; timeout for each embedding call |
+| `embedding_model.document_prefix` | string | `search_document: ` | May be empty; put before each chunk's heading line and text |
+| `embedding_model.query_prefix` | string | `search_query: ` | May be empty; recorded in the index and put before each question |
 
 The maximum chunk size is `int(target_chunk_tokens x chars_per_token)` characters, 1,760 today.
 
@@ -606,24 +733,34 @@ The maximum chunk size is `int(target_chunk_tokens x chars_per_token)` character
 |---|---|---|---|
 | `retrieval.limit` | integer | 5 | Positive; passages retrieved per query |
 | `llm.model` | string | `llama3.2` | Non-empty; Ollama model name |
-| `llm.base_url` | string | `http://localhost:11434` | Non-empty; Ollama address, which `OLLAMA_BASE_URL` can replace |
+| `llm.base_url` | string | `http://localhost:11434` | Non-empty; Ollama address, which also embeds each question, and which `OLLAMA_BASE_URL` can replace |
 | `llm.num_ctx` | integer | 8192 | Positive; context window requested from Ollama |
 | `llm.max_answer_tokens` | integer | 512 | Positive; sent as `num_predict` |
-| `llm.timeout_seconds` | number | 120 | Positive; request timeout |
+| `llm.timeout_seconds` | number | 120 | Positive; timeout for each request, including the question's embedding |
 
 ### Generated data
 
 The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=False)`:
 
 - `rfcs/rfc<number>.txt`: the downloaded RFC text, exactly as served.
-- `index.db`: a SQLite database with a `metadata` table (`key`, `value`, both text) holding the
-  `IngestConfig.as_metadata()` values (`embedding_model_name`, `embedding_max_tokens`,
-  `chars_per_token`, `target_chunk_tokens`, `max_chunk_chars`), a `chunks` table with one row per
-  chunk, holding an integer `id` and a column for each `Chunk` field, and an external-content FTS5
-  table `chunks_fts` over `section_title` and `text` with the `porter unicode61` tokenizer. An
-  `obsolete_rfcs` table (`rfc`, `obsoleted_by`, both integers) holds one row for each corpus RFC
-  that another corpus RFC's `Obsoletes:` header names. An index without it was built before
-  status-aware ranking.
+- `index.db`: a SQLite database with:
+  - a `metadata` table (`key`, `value`, both text) holding the `IngestConfig.as_metadata()` values
+    (`embedding_model_name`, `embedding_max_tokens`, `chars_per_token`, `target_chunk_tokens`,
+    `max_chunk_chars`, `document_prefix`, `query_prefix`), with `embedding_model_digest` and
+    `embedding_dimensions`;
+  - a `chunks` table with one row per chunk, holding an integer `id` and a column for each `Chunk`
+    field;
+  - an external-content FTS5 table `chunks_fts` over `section_title` and `text` with the
+    `porter unicode61` tokenizer;
+  - a `chunk_vectors` table (`id`, referencing `chunks`, and `embedding`, a blob of unit-length
+    32-bit floats written with `sqlite_vec.serialize_float32`). An index without it was built
+    before vector search;
+  - an `obsolete_rfcs` table (`rfc`, `obsoleted_by`, both integers) with one row for each corpus RFC
+    that another corpus RFC's `Obsoletes:` header names. An index without it was built before
+    status-aware ranking.
+- `eval-runs/`: run files from `score_answers`, and judged files and grading sheets written beside
+  them by default, and, in `eval-runs/embeddings/`, the chunk vectors `compare_embeddings` keeps for
+  each variant.
 
 Chunk IDs have the form `rfc<number>-s<section>[-<n>]-p<position>`, for example
 `rfc9110-s15.5.5-p0`. `<position>` counts from 0 within a section. When an RFC repeats a section
@@ -668,12 +805,17 @@ A **judged file** from `judge_answers judge` is JSON Lines. Its first line has `
 and `facts`, a list of `{ fact, verdict, reason }`.
 
 A **grading sheet** is TOML with `run`, `run_sha256` and `[[grade]]` entries of `id`, `fact` (the
-fact's position, from 1), `question`, `answer`, `key_fact` and `verdict`.
+fact's position, from 1), `question`, `answer`, `key_fact` and `verdict`. A sheet made with `--from`
+also has a `[carried_from]` table of `sheet` and `sha256`.
 
 Saved files record paths with `recorded_path`: relative to the repository root inside it, starting
 with `~` inside the home directory, and absolute otherwise, so committed files name no user.
-`eval/calibration/` holds the calibration run `answers-20261128T144235Z.jsonl`, its hand-graded
-sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
+
+- `eval/calibration/` holds the calibration run `answers-20261128T144235Z.jsonl`, its hand-graded
+  sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
+- `eval/baselines/v0.3.0/` holds the v0.3.0 baseline run, which `docs/baselines.md` reports.
+- `eval/experiments/` holds the saved output of the embedding comparison, the hybrid-search grid and
+  the status-aware ranking measurement, each named for its date.
 
 ## Internal interfaces
 
@@ -705,6 +847,28 @@ sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
 - `add_verbose_argument(parser) -> None`: adds `-v`/`--verbose` with `action="count"`.
 - `configure_logging(verbosity) -> None`: shows the `rfc_qa` records on stderr, as described under
   Workflows.
+
+### `rfc_qa.embedding`
+
+The only code that calls Ollama's embedding API. Ingestion embeds chunks with it, and the retriever
+embeds questions.
+
+- `EmbeddingService` (frozen dataclass): `base_url: str`, `timeout_seconds: float`, with
+  `url(endpoint) -> str`.
+- `ModelDetails` (frozen dataclass): `name: str`, `digest: str`, `context_length: int`.
+- `EmbeddingRejectedError`: a `ModelUnavailableError` for a text Ollama refused to embed whole.
+- `model_digest(service, model) -> str`: the installed model's digest from `/api/tags`, also
+  matching `<model>:latest` when no tag is given. Raises `ModelUnavailableError` when Ollama can't be
+  reached, lacks the model or reports no digest.
+- `model_details(service, model) -> ModelDetails`: the digest, and the context length from
+  `/api/show`. Raises `ModelUnavailableError`.
+- `embed(service, model, texts, num_ctx) -> list[list[float]]`: one `/api/embed` call with
+  `truncate` false, returning one vector per text from `normalize`. Raises `EmbeddingRejectedError`
+  when Ollama refuses the input, or counts as many tokens as the context for each text, and
+  `ModelUnavailableError` for an unreachable Ollama, a missing model or a malformed reply.
+- `normalize(vector) -> list[float]`: the vector at unit length, rounded to 32-bit floats.
+- `heading_line(chunk) -> str` (`RFC <n> section <s>: <title>`) and
+  `document_text(chunk, prefix) -> str`: the prefix, the heading line, a newline and the text.
 
 ### `rfc_qa.ingestion.rfc_downloader`
 
@@ -743,16 +907,17 @@ sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
 
 - `CorpusEntry` (frozen dataclass): `number: int`, `family: str`, `title: str`.
 - `IngestConfig` (frozen dataclass): `embedding_model_name: str`, `embedding_max_tokens: int`,
-  `chars_per_token: float`, `target_chunk_tokens: int`. The property `max_chunk_chars` returns the
-  limit in characters, and `as_metadata()` returns the dict that `build_index` stores.
+  `chars_per_token: float`, `target_chunk_tokens: int`, `service: EmbeddingService`,
+  `document_prefix: str`, `query_prefix: str`. The property `max_chunk_chars` returns the limit in
+  characters, and `as_metadata()` returns the dict that `build_index` stores, without the service.
 - `IngestSummary` (frozen dataclass): `rfc_count: int`, `chunk_count: int`,
   `largest_chunk_chars: int`.
 - `load_corpus(path) -> list[CorpusEntry]` and `load_config(path) -> IngestConfig`: validate a
   `ConfigFile`, raising `ConfigError`.
 - `run_ingestion(corpus_path, config_path, data_dir) -> IngestSummary`: the whole build. Raises
-  `ConfigError`, `DownloadError`, `IngestError` or `IndexBuildError`.
+  `ConfigError`, `DownloadError`, `IngestError`, `ModelUnavailableError` or `IndexBuildError`.
 - `main(argv=None) -> int`: the `rfc-ingest` command line.
-- `FAMILIES`: `("http", "tls", "tcp")`.
+- `FAMILIES` (`("http", "tls", "tcp")`), `OLLAMA_BASE_URL_ENV` and `EMBED_BATCH_SIZE` (32).
 
 ### `rfc_qa.retrieval.keyword_index`
 
@@ -776,9 +941,17 @@ All SQL in the project is in this module.
 - `list_sections(path) -> set[tuple[int, str]]`: each `(rfc_number, section_number)` with at least
   one chunk. Raises `IndexUnavailableError` like `read_metadata`. Nothing outside the tests calls it
   today.
-- `search(path, query_text, limit=DEFAULT_LIMIT) -> list[SearchResult]`: up to `limit` results,
-  best first, or an empty list when nothing matches. Raises `IndexUnavailableError` if the index is
-  missing or can't be read or searched.
+- `read_chunks(path) -> list[Chunk]`: every chunk, in index order. Raises `IndexUnavailableError`
+  like `read_metadata`. `compare_embeddings` uses it.
+- `search(path, query_text, limit=DEFAULT_LIMIT) -> list[SearchResult]`: up to `limit` results by
+  BM25, best first, or an empty list when nothing matches. Raises `IndexUnavailableError` if the
+  index is missing or can't be read or searched.
+- `vector_search(path, vector, limit) -> list[SearchResult]`: up to `limit` chunks by cosine
+  similarity to a unit-length `vector`, an exact scan with `sqlite-vec`'s `vec_distance_cosine`,
+  ties broken by chunk ID, with the similarity as `score`. Raises `IndexUnavailableError` if the
+  index is missing, unreadable, has no vectors, or `sqlite-vec` can't be loaded.
+- `no_vectors(path) -> IndexUnavailableError`: the error for an index built before vector search.
+- `excerpt(text) -> str`: the text with whitespace collapsed, cut to 160 characters with `...`.
 - `DEFAULT_LIMIT`: 5.
 
 ### `rfc_qa.retrieval.retriever`
@@ -791,7 +964,9 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   Ollama, and `keyword` never calls it. With `status_aware` on, or `STATUS_AWARE` when it's `None`,
   it reads `keyword_index.obsolete_rfcs` first, ranks `max(limit, STATUS_WINDOW)` results by the
   method, applies `demote_obsolete` with the question's `named_rfcs`, and cuts to `limit`, so a
-  deeper retrieval still extends a shallower one.
+  deeper retrieval still extends a shallower one. A method that embeds needs a `service`, or raises
+  `ValueError`. Raises `IndexUnavailableError` and `ModelUnavailableError` as described under
+  Workflows.
 - `named_rfcs(question) -> frozenset[int]`: each number after "RFC" or "RFCs", in any case, with an
   optional space or hyphen, plus the numbers joined to it by a comma, "and", "or", "/" or "&". A
   number without "RFC" names nothing.
@@ -802,11 +977,20 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   with `STATUS_SUFFIX` (`+status`) when status-aware ranking is on.
 - `fuse(vector_results, keyword_results, settings, limit) -> list[SearchResult]`: weighted
   reciprocal rank fusion, ties broken by chunk ID.
-- `index_embedding(index_path) -> IndexEmbedding`: the model, digest and dimensions the index
-  records.
+- `IndexEmbedding` (frozen dataclass): `model: str`, `digest: str`, `dimensions: int`,
+  `max_tokens: int`, `query_prefix: str`.
+- `index_embedding(index_path) -> IndexEmbedding`: how the index's chunks were embedded, from its
+  metadata. Raises `IndexUnavailableError` for an index missing those values, built before vector
+  search.
 - `METHOD` (`"vector"`), `METHODS` (`("vector", "keyword", "hybrid")`), `FUSION_DEPTH` (20),
-  `HybridSettings` and `HYBRID_SETTINGS` (k = 10, vector weight 2), `STATUS_AWARE` (`True`) and
-  `STATUS_WINDOW` (20).
+  `HybridSettings` (frozen dataclass: `fusion_k: float`, `vector_weight: float`) and
+  `HYBRID_SETTINGS` (k = 10, vector weight 2), `STATUS_AWARE` (`True`) and `STATUS_WINDOW` (20).
+
+### `rfc_qa.retrieval.search_command`
+
+- `main(argv=None) -> int`: the `rfc-search` command line, described under Workflows. It lives
+  apart from `retriever` because it reads `query.toml` through `rfc_qa.query`, which imports
+  `retriever`.
 
 ### `rfc_qa.generation.answer_generator`
 
@@ -827,7 +1011,9 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 
 Besides the public API above:
 
-- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `model: ModelSettings`.
+- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `model: ModelSettings`. The property
+  `embedding_service` returns an `EmbeddingService` with the model's `base_url` and
+  `timeout_seconds`, so questions are embedded by the Ollama that answers them.
 - `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, applies `OLLAMA_BASE_URL`, and
   raises `ConfigError`.
 - `main(argv=None) -> int`: the `rfc-query` command line.
@@ -906,18 +1092,47 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   `read_judged(path) -> tuple[dict[str, Any], dict[tuple[str, int], FactVerdict]]` and
   `read_sheet(path) -> dict[str, Any]`, each raising `JudgingError`.
 - `select_questions(answers, by_id) -> tuple[list[tuple[RunAnswer, Question]], int]`.
-- `format_sheet(run_path, run_sha256, selected) -> str`, `default_sheet_path(run_path)`,
+- `CarriedGrades` (frozen dataclass): `path`, `sha256` and `entries`, the earlier verdicts by
+  question ID and key fact wording, with `verdict(question_id, fact, answer) -> str`, empty unless
+  the answer is the same. `read_carried_grades(path) -> CarriedGrades` raises `JudgingError` for a
+  sheet that isn't fully graded.
+- `format_sheet(run_path, run_sha256, selected, carried=None) -> str`, `default_sheet_path(run_path)`,
   `default_judged_path(run_path, judge_model)`, `file_sha256(path)` and `question_record(judged)`.
+- `grade_run(sheet, selected) -> tuple[list[JudgedQuestion] | None, list[str]]`: each selected
+  question's outcome from the hand grades, or `None` and every problem.
 - `Grade` (frozen dataclass): `id`, `position`, `fact`, `hand`, `judge`, `reason`. `Comparison`
   (frozen dataclass): `grades`, with `agreed`, `contradictions`, `caught` and `passes`.
 - `compare_grades(sheet, judged, questions) -> tuple[Comparison | None, list[str]]` and
   `format_comparison(comparison) -> str`.
 - `id_width`, `format_header`, `format_row` and `format_totals`: the printed table.
-- `run_judge(args)`, `run_sheet(args)`, `run_compare(args)` and `main(argv=None) -> int`.
+- `run_judge(args)`, `run_sheet(args)`, `run_compare(args)`, `run_grades(args)` and
+  `main(argv=None) -> int`.
 - Constants: `DEFAULT_JUDGE` (`None`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
   and `JUDGE_ERROR`, the outcomes `CORRECT`, `PARTIAL`, `INCOMPLETE`, `WRONG`, `NOT_ATTEMPTED` and
   `OUTCOMES`, `JUDGED_ANSWER_OUTCOMES`, `JUDGE_SYSTEM_PROMPT`, `JUDGE_MAX_TOKENS` (200),
   `JUDGE_NUM_CTX` (4096), `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
+
+### `scripts/compare_embeddings.py`
+
+It imports the golden set's loader and scoring from `scripts.score_retrieval`, and `RUNS_FOLDER`
+from `scripts.score_answers`. Nothing imports it.
+
+- `Variant` (frozen dataclass): `name`, `model`, `chunk_prefix`, `question_prefix`, `heading`,
+  `in_table`. `VARIANTS` lists six, and `find_variant(name) -> Variant` returns one, or the model
+  `name` with no prefixes.
+- `chunk_text(variant, chunk)` and `question_text(variant, question)`: the texts embedded.
+- `rank_chunks(question, chunks, vectors, depth=SEARCH_DEPTH) -> list[SearchResult]` and
+  `fuse(first, second, depth=SEARCH_DEPTH) -> list[SearchResult]`.
+- `Recovered` (frozen dataclass) and `recovered(keyword, scores) -> Recovered`: the keyword misses a
+  ranking finds.
+- `Ollama`, `ModelInfo`, `model_info(ollama, model)`, `embed_call` and `embed_all`: its own Ollama
+  calls, raising `ComparisonError` or `OllamaError`.
+- `ChunkVectors`, `chunk_vectors(...)`, `cache_path`, `read_cache` and `write_cache`: the vector
+  cache.
+- `Ranking`, `format_header`, `format_section` and `format_comparison`: the report.
+- `main(argv=None) -> int`: the command line.
+- Constants: `CACHE_FOLDER`, `BATCH_SIZE` (32), `FUSION_K` (60), `MAX_CONTEXT` (8192), `NEAR_TOP` (5)
+  and `PROBED_CHUNKS` (32).
 
 ## Key decisions
 
@@ -926,10 +1141,10 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 | RFCs come only from rfc-editor.org plaintext, verified by `Content-Length` and the RFC number in the header | The canonical source is authoritative and already plaintext. It publishes no checksum, so these checks catch truncation and wrong documents | rfc-editor.org keeps serving `rfc<n>.txt` with a `Content-Length` header, and still publishes no checksum | Current | v0.1.0 | [add-rfc-downloader design](openspec/changes/archive/2026-11-07-add-rfc-downloader/design.md) |
 | `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Review needed: status is now read from each RFC's `Obsoletes:` header at ingestion and stored in the index | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Section headings are found by shape and by section order, with fixed lists of unnumbered titles | Order rejects numbered lists without a rule per era. Tested against all 59 RFCs, with a fixture for each layout | The corpus uses only the four layouts sampled, and no new RFC breaks the order or title rules | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Current | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Review needed: ingestion now embeds every chunk through Ollama, checks `max_tokens` against the context Ollama reports and passes `truncate: false`, so it needs Ollama | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunks split at paragraphs, then lines, with no overlap, and IDs like `rfc9110-s15.5.1-p0` derived from the document | Overlap adds near-duplicate text. Document-derived IDs are readable and stable for citations | The golden set doesn't show a need for overlap or semantic chunking, and nothing outside stores chunk IDs that a format change would break | Review needed: the golden set and retrieval scoring now exist, so the need for overlap can be measured | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Review needed: queries now rank by vector similarity with `sqlite-vec` in the same file, and FTS5 serves only the `keyword` and `hybrid` methods | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | The retrieval boundary is `build_index` and `search`, with all SQL in `keyword_index.py` | Keyword, vector and hybrid search differ in inputs and scores, so a generic database interface wouldn't fit. A formal interface waits for a second backend | Only one retrieval backend exists | Review needed: `keyword_index` now also exposes `list_sections` and `read_section_texts` for evaluation, so the boundary is wider than `build_index` and `search` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Ollama's `/api/chat` is called directly with `requests`, using a JSON schema for structured output | One request, no new dependency, and the spike showed the schema produces valid JSON reliably | Ollama's structured output stays reliable for the configured model, and its API keeps the `format` field and duration fields | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Passages are labeled `P1` to `Pn`, and code maps cited labels back to chunks | The only format where good answers cited correctly in the spike. Full IDs broke good answers | `llama3.2` remains the model. A citation proves retrieval, not support, and invented answers can cite real labels | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
@@ -948,11 +1163,15 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 | A result matches a label only by exact section, ranks count chunks rather than sections, and scoring searches 20 deep | Prefix matching would count a large parent section as correct for every subsection. Counting chunks makes hit@5 mean the section was among the passages the model sees | `retrieval.limit` stays at the number of chunks sent, and section numbers in the index stay stable enough that labels don't go stale | New | - | [add-golden-question-set design](openspec/changes/archive/2026-11-23-add-golden-question-set/design.md) |
 | `replaced_by` names the RFC with the latest publication month among those whose `Obsoletes:` header names the obsolete RFC, with a tie going to the lowest number | Anyone can apply the rule from the headers alone, and two labelers agree. Following the section's subject would make every label a judgment call | Nothing reads `replaced_by` in scoring yet, and it's checked only in review, not against the headers | New | - | [expand-golden-question-set design](openspec/changes/archive/2026-11-25-expand-golden-question-set/design.md) |
 | `GenerationResult` and `QueryResponse` gain `answer_rejected: bool`, leaving `found`, `answer` and `citations` as they were | Existing callers see no change, and a blank found answer to an out-of-corpus question isn't scored as a correct abstention. A three-way outcome in place of `found` would break callers | Callers only need to know that an answer was rejected, not its text | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
-| Answer scoring gets each question's retrieval rank from its own search, and blames retrieval for a miss when the rank is above `retrieval.limit` | Search is deterministic and `query()` sends the first `retrieval.limit` results of the same search, so `query()` needs no evaluation hooks | `query()` keeps searching exactly as `search` does with the same query text, and a second search per question stays cheap next to generation | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
+| Answer scoring gets each question's retrieval rank from its own search, and blames retrieval for a miss when the rank is above `retrieval.limit` | Search is deterministic and `query()` sends the first `retrieval.limit` results of the same search, so `query()` needs no evaluation hooks | `query()` keeps searching exactly as `search` does with the same query text, and a second search per question stays cheap next to generation | Review needed: answer scoring and `query()` now both retrieve through `retriever.retrieve`, by vector search with status-aware ranking, rather than `search` | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
 | Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
+| Queries rank chunks by vector similarity with `nomic-embed-text`, each chunk embedded with its task prefix and a line naming its RFC and section, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | It found an expected section in the first 5 for 22 of 33 questions, against keyword search's 17. No other model beat it by the 3-question margin fixed in advance, and it is the smallest of those close to the best. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | A difference of fewer than 3 questions in 33 is noise, the corpus stays small enough for an exact scan to be fast, and `nomic-embed-text` stays installed with the same digest | Current | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md) |
+| The index records how its chunks were embedded (model, digest, dimensions and prefixes), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Current | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md) |
+| `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
+| Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Current | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
 
 ---
 
-Checked against the code for release v0.3.0.
+Checked against the code for release v0.4.0.
