@@ -255,8 +255,8 @@ the index SHALL raise `IndexBuildError` naming the index path, with the underlyi
 
 The index SHALL record the configuration that built it: the embedding model's name and token limit,
 the target chunk size, the characters-per-token ratio, and the derived maximum chunk size. It SHALL
-also record the embedding model's digest, the vectors' number of dimensions, and the document and
-question prefixes.
+also record the embedding model's digest, the vectors' number of dimensions, the document and
+question prefixes, and how each chunk's heading was embedded.
 
 #### Scenario: Configuration read from the index
 
@@ -267,6 +267,11 @@ question prefixes.
 
 - **WHEN** an index built with `nomic-embed-text` is inspected
 - **THEN** it reports the model's digest, 768 dimensions, and the prefixes `search_document: ` and `search_query: `
+
+#### Scenario: Packaged configuration recorded
+
+- **WHEN** an index built with the packaged configuration is inspected
+- **THEN** it reports `embeddinggemma` with its digest, an empty document prefix, the question prefix `task: search result | query: `, and the heading setting `title`
 
 ### Requirement: Fail the whole run on an incomplete corpus
 
@@ -372,8 +377,9 @@ A problem with the corpus content during a run, such as an RFC that yields no ch
 
 Ingestion SHALL embed every chunk with the configured embedding model through Ollama, and SHALL store
 each chunk's vector in the index file, beside the chunk. The text embedded for a chunk SHALL be the
-document prefix, then a heading line naming the RFC number, section number and section title, then
-the chunk's text. Every vector SHALL have the same number of dimensions.
+document prefix, then the chunk's heading and text as the heading setting says. The heading SHALL
+name the RFC number, section number and section title. Every vector SHALL have the same number of
+dimensions.
 
 #### Scenario: Vectors stored with the chunks
 
@@ -382,8 +388,13 @@ the chunk's text. Every vector SHALL have the same number of dimensions.
 
 #### Scenario: Text embedded for a chunk
 
-- **WHEN** chunk `rfc9110-s15.5.5-p0` is embedded with the document prefix `search_document: `
+- **WHEN** chunk `rfc9110-s15.5.5-p0` is embedded with the document prefix `search_document: ` and the heading setting `line`
 - **THEN** the text sent is `search_document: `, then `RFC 9110 section 15.5.5: 404 Not Found` on its own line, then the chunk's text
+
+#### Scenario: Heading in the title field
+
+- **WHEN** chunk `rfc9110-s15.5.5-p0` is embedded with an empty document prefix and the heading setting `title`
+- **THEN** the text sent is `title: RFC 9110 section 15.5.5: 404 Not Found | text: `, then the chunk's text, with no separate heading line
 
 ### Requirement: Embed each chunk whole
 
@@ -403,10 +414,11 @@ naming the chunk, when a chunk can't be embedded whole.
 
 ### Requirement: Configure the embedding service
 
-Ingestion SHALL read the Ollama address, a timeout, and the prefixes the model expects for documents
-and for questions from its configuration. `OLLAMA_BASE_URL`, when set and not empty, SHALL replace the
-configured address, but the file SHALL still give a valid one. A prefix MAY be empty. A missing or
-invalid value SHALL raise `ConfigError` naming it.
+Ingestion SHALL read the Ollama address, a timeout, the prefixes the model expects for documents
+and for questions, and the heading setting from its configuration. `OLLAMA_BASE_URL`, when set and
+not empty, SHALL replace the configured address, but the file SHALL still give a valid one. A prefix
+MAY be empty. The heading setting SHALL be `line` or `title`. A missing or invalid value SHALL raise
+`ConfigError` naming it.
 
 #### Scenario: Address from the environment
 
@@ -417,6 +429,16 @@ invalid value SHALL raise `ConfigError` naming it.
 
 - **WHEN** ingestion runs with an `ingest.toml` that has no Ollama address
 - **THEN** it fails before downloading or embedding anything, naming the missing value
+
+#### Scenario: No heading setting
+
+- **WHEN** ingestion runs with an `ingest.toml` that has no `embedding_model.heading`
+- **THEN** it fails with `ConfigError` before downloading or embedding anything, naming `embedding_model.heading`
+
+#### Scenario: Unknown heading setting
+
+- **WHEN** `embedding_model.heading` is `above`
+- **THEN** ingestion fails with `ConfigError` naming `embedding_model.heading`, the value, and the two it accepts
 
 ### Requirement: Require the embedding model for ingestion
 
