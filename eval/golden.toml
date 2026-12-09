@@ -63,7 +63,7 @@ expected = [
 ]
 key_facts = [
     { fact = "The error is described in a standard \"problem details\" document", rfc = 9457, section = "1", quote = "problem encountered -- \"problem details\"." },
-    { fact = "The response uses the application/problem+json media type", rfc = 9457, section = "1", quote = "serialized as a JSON document, it uses the \"application/problem+json\"" },
+    { fact = "The response uses a problem details media type, such as application/problem+json or application/problem+xml", rfc = 9457, section = "1", quote = "serialized as a JSON document, it uses the \"application/problem+json\"" },
     { fact = "The problem type is identified by a URI", rfc = 9457, section = "1", quote = "This specification identifies the specific \"problem type\" (e.g., \"out" },
 ]
 
@@ -612,8 +612,8 @@ obsolete = [
     { rfc = 7231, section = "6.6", replaced_by = 9110 },
 ]
 key_facts = [
-    { fact = "An error response can carry a problem details JSON object", rfc = 9457, section = "3", quote = "The canonical model for problem details is a JSON [JSON] object." },
-    { fact = "The problem details object uses the application/problem+json media type", rfc = 9457, section = "3", quote = "the \"application/problem+json\" media type." },
+    { fact = "An error response can carry a problem details object", rfc = 9457, section = "3", quote = "The canonical model for problem details is a JSON [JSON] object." },
+    { fact = "The object uses a problem details media type, such as application/problem+json or application/problem+xml", rfc = 9457, section = "3", quote = "the \"application/problem+json\" media type." },
     { fact = "The object has members such as type, title, detail and instance", rfc = 9457, section = "3", quote = "occurrence with \"instance\", gives occurrence-specific details in" },
     { fact = "The server should send a representation that explains the error", rfc = 9110, section = "15.5", quote = "server SHOULD send a representation containing an explanation of the" },
 ]
