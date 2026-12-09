@@ -442,6 +442,40 @@ status 1. It exits with status 0 once every variant is scored.
 The first comparison, which chose `nomic-embed-text` for step 3 of the roadmap, is saved in
 [`eval/experiments/compare-embeddings-2026-12-03.txt`](../eval/experiments/compare-embeddings-2026-12-03.txt).
 
+### Measured again on 80 questions
+
+Step 4 ran the comparison again on 2026-12-09, on the 80 answerable questions of the 100-question
+golden set, with the same variants and the same model digests. The rule was fixed beforehand. The
+deciding score is still each model's hybrid hit@5, as in the first comparison. Another model replaces
+`nomic-embed-text` only if its hybrid beats `nomic-embed-text`'s under the
+[noise test](#telling-a-difference-from-noise), and its own hit@5 is no worse. The task prefixes and
+the heading line stay unless removing one passes the same test.
+
+| Variant | hit@5 | Hybrid hit@5 | Hybrid MRR | Hybrid trap rate | Hybrid gained, lost | Net, needed |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nomic-embed-text` | 50/80 | 47/80 | 0.49 | 6/16 | - | - |
+| without prefixes | 48/80 | 47/80 | 0.46 | 8/16 | 2, 2 | 0, 4 |
+| without heading line | 42/80 | 43/80 | 0.44 | 5/16 | 2, 6 | −4, 6 |
+| `embeddinggemma` | 54/80 | 52/80 | 0.49 | 6/16 | 8, 3 | +5, 7 |
+| `qwen3-embedding:0.6b` | 44/80 | 49/80 | 0.47 | 7/16 | 6, 4 | +2, 7 |
+| `bge-m3` | 44/80 | 47/80 | 0.45 | 8/16 | 4, 4 | 0, 6 |
+
+No hybrid passes, so **`nomic-embed-text` stays, with its task prefixes and heading line**. These
+scores have no status-aware ranking, as in the first comparison.
+
+- **`embeddinggemma` comes closest.** Its hybrid gains 8 questions and loses 3, a net of 5, which is
+  2 short of the 7 the test needs. On its own it has the best hit@5, 54/80, but with the status step
+  off its trap rate is 9/16, against 4/16 for `nomic-embed-text`. A fixed margin of 4 questions, which
+  was considered before the noise test, would have let it pass.
+- **The heading line matters more than the prefixes.** Without it, the hybrid loses a net of 4, and
+  without the prefixes it's level. The first comparison showed the same.
+- **`nomic-embed-text` alone, at 50/80, scores above its hybrid with keyword search, at 47/80.** The
+  rule decides on the hybrid, as the first comparison fixed it. The product's own hybrid settings are
+  measured in [Hybrid search](#hybrid-search).
+
+The full output, with the questions each hybrid gains and loses, is in
+[`eval/experiments/compare-embeddings-2026-12-09.txt`](../eval/experiments/compare-embeddings-2026-12-09.txt).
+
 ## Hybrid search
 
 Hybrid search fuses the first 20 results of vector search and of keyword search by weighted
@@ -492,6 +526,72 @@ What the grid shows:
 Step 4 measures the hybrid again on the larger golden set. The six reports, the ranks side by side, and
 the questions each setting gains and loses against vector search are in
 [`eval/experiments/compare-fusion-2026-12-05.txt`](../eval/experiments/compare-fusion-2026-12-05.txt).
+
+#### Telling a difference from noise
+
+Retrieval is deterministic, so the same index and questions give the same ranks every time. The noise
+is in which questions the golden set happens to hold. Two rankings are scored on the same questions,
+so only the questions they disagree on say which is better. For a challenger against the current
+choice, count the questions it finds in the first 5 that the current choice doesn't (gained), and the
+reverse (lost). The challenger wins only if
+
+> gained − lost ≥ ⌈2 · √(gained + lost)⌉
+
+If the two were equally good, each disagreement would be a coin flip, and the net would vary by about
+√(gained + lost). Two standard deviations is about a 95% test, and the extra margin allows for picking
+the best of several candidates first.
+
+| Questions they disagree on | Net gain needed |
+| --- | --- |
+| 3 or fewer | can't pass |
+| 4 | 4 |
+| 6 | 5 |
+| 9 | 6 |
+| 12 | 7 |
+| 16 | 8 |
+| 25 | 10 |
+
+MRR and trap rate are guardrails rather than tests. A challenger that wins with a lower MRR or a higher
+trap rate than the current choice still passes, marked for the owner's review before anything
+switches. The trap rate is measured on 16 questions, so a fixed cap would turn on one or two of them.
+
+#### The grid on 80 questions
+
+Step 4 scored the same grid again on 2026-12-09, on the 80 answerable questions of the 100-question
+golden set, with status-aware ranking on, as queries run. The best setting is still the one with the
+highest hit@5, with ties going to the higher MRR. It becomes the default only if it beats vector
+search under the noise test above.
+
+| Ranking | hit@1 | hit@5 | MRR | Trap rate | Stale exposure | Gained, lost | Net, needed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vector | 28/80 | 53/80 | 0.48 | 1/16 | 1/16 | - | - |
+| hybrid, k = 60, w = 1 | 31/80 | 48/80 | 0.50 | 1/16 | 0/16 | 3, 8 | −5, 7 |
+| hybrid, k = 60, w = 2 | 30/80 | 53/80 | 0.50 | 1/16 | 1/16 | 4, 4 | 0, 6 |
+| hybrid, k = 10, w = 1 | 31/80 | 50/80 | 0.51 | 1/16 | 0/16 | 4, 7 | −3, 7 |
+| hybrid, k = 10, w = 2 | 30/80 | 54/80 | 0.51 | 1/16 | 0/16 | 4, 3 | +1, 6 |
+
+The best setting is k = 10, w = 2 again, 1 question ahead of vector search where the test needs 6, so
+**vector search stays the default**. No guardrail applies.
+
+What the grid shows:
+
+- With the status step off, k = 60 and w = 1 matches the embedding comparison's
+  `nomic-embed-text + keyword` on every rank, and vector search matches its `nomic-embed-text`.
+- Every setting raises hit@1, from 28 to 30 or 31, and MRR, from 0.48 to 0.50 or 0.51, but none
+  raises hit@5 by more than 1. A query sends the first 5 passages, so hit@5 decides.
+- The settings agree on what fusion changes. All four bring `http3-qpack-head-of-line` (9th to 2nd),
+  `rfc-6125-common-name-check` (6th to 1st) and `tls13-observer-ech` (8th to 2nd) into the first 5.
+  All four push `websocket-message-fragmenting`, `tcp-selective-ack` and
+  `rfc9325-tls-version-support` out of it, each from 5th.
+- A smaller k and a higher w help again, as on 33 questions. With k = 60, `tcp-newreno-multiple-losses`,
+  which vector search ranks first, falls to 6th, and with k = 10 and w = 2 it's 3rd. With w = 1,
+  `rfc4346-required-ciphers` falls from 3rd to 6th, and with k = 10 and w = 2 it stays 3rd.
+- With the status step on, fusion doesn't raise the trap rate, which is 1/16 at every setting. With
+  the step off, the hybrids' trap rates are 4/16 to 6/16, against vector search's 4/16.
+
+The step-on and step-off reports, both comparison tables, the ranks side by side, and the questions
+each setting gains and loses are in
+[`eval/experiments/compare-fusion-2026-12-09.txt`](../eval/experiments/compare-fusion-2026-12-09.txt).
 
 ## Status-aware ranking
 
