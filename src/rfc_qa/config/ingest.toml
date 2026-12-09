@@ -13,8 +13,10 @@ chars_per_token     = 1.6    # the average characters per token for this corpus 
 #
 #      target_chunk_tokens  x  chars_per_token  =  1100  x  1.6  =  1760 characters
 #
-#  chars_per_token was measured on this corpus with the embedding model's tokenizer. Measure it
-#  again if the corpus or the model changes.
+#  chars_per_token was measured on this corpus with nomic-embed-text's tokenizer, the embedding
+#  model before embeddinggemma. It's kept so that the chunks stay the ones the embedding comparison
+#  measured: embeddinggemma's tokenizer counts at most 576 tokens in any of them. The chunk-size
+#  change measures it again.
 
 
 # --------------------------------------------------------------------------------------------------
@@ -22,17 +24,23 @@ chars_per_token     = 1.6    # the average characters per token for this corpus 
 # --------------------------------------------------------------------------------------------------
 [embedding_model]
 
-name       = "nomic-embed-text"   # Ollama model name, recorded in the index.
-                                  # Install it with `ollama pull nomic-embed-text`
-max_tokens = 2048                 # the most tokens it embeds: target_chunk_tokens can't exceed it,
-                                  # and it can't exceed the context Ollama reports for the model
+name       = "embeddinggemma"   # Ollama model name, recorded in the index.
+                                # Install it with `ollama pull embeddinggemma`
+max_tokens = 2048               # the most tokens it embeds: target_chunk_tokens can't exceed it,
+                                # and it can't exceed the context Ollama reports for the model
 
 base_url        = "http://localhost:11434"   # Ollama's address. OLLAMA_BASE_URL replaces it when
                                              # set, but this value is still required
 timeout_seconds = 120                        # how long to wait for each embedding call, in seconds
 
-#  The model expects a task prefix before each text. Either may be empty for a model that has none.
-#  Both are recorded in the index, and a query embeds its question with the recorded query_prefix.
-document_prefix = "search_document: "   # before each chunk, which is embedded after a line naming
-                                        # its RFC and section
-query_prefix    = "search_query: "      # before each question
+#  The model may expect a task prefix before each text. Either may be empty for a model that has
+#  none. Both are recorded in the index, and a query embeds its question with the recorded
+#  query_prefix.
+document_prefix = ""                                # before each chunk
+query_prefix    = "task: search result | query: "   # before each question
+
+#  How each chunk's heading, naming its RFC and section, is embedded after the document prefix:
+#    "line"   as a line before the chunk's text
+#    "title"  in the title field of the model's document prompt: "title: <heading> | text: <text>"
+#  Recorded in the index.
+heading = "title"   # "line" or "title"; embeddinggemma's model card gives the title field

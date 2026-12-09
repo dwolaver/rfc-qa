@@ -101,19 +101,25 @@ in this order, because each depends on the ones before it:
      candidates tested in a fixed order and the rest measured for information.
    - `embeddinggemma-2:270m`, second, failed, so the fusion of `nomic-embed-text` and
      `embeddinggemma` wasn't tested.
-   - A follow-up change switches the index to `embeddinggemma` with the title.
-     It needs ingestion to embed the heading in the title field, and a full re-ingestion.
-   - It comes before the cloud model, because one Ollama on the same node serves both models.
-4. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
+   - Change 4 switches the index to it.
+4. **Switch the index to `embeddinggemma`** (complete), with each chunk's heading in its prompt's
+   title field, as change 3 measured it. Ingestion has a new `embedding_model.heading` setting,
+   `line` or `title`, and the index was rebuilt with the same chunks.
+   [The rebuilt index reproduces the comparison](evaluation.md#switching-to-embeddinggemma) rank
+   for rank: hit@5 60/80, MRR 0.52, trap rate 2/16. In one `llama3.2` answer run, 52/80 answers cite
+   an expected section, against 44/80 in the v0.4.0 rescore, but only 9/20 out-of-corpus questions
+   are declined, against 14/20. Change 6 tunes abstention. It comes before the cloud model, because
+   one Ollama on the same node serves both models.
+5. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
    out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
-   so the choice is measured on the larger set, and on change 3, because the embedding model shares
+   so the choice is measured on the larger set, and on change 4, because the embedding model shares
    the node. A stronger model may also be the judge that
    [no local model has passed](evaluation.md#calibration-results).
-5. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+6. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 4, because whether a model abstains depends on the
+   out-of-corpus questions. It depends on change 5, because whether a model abstains depends on the
    model, so it is tuned on the one that will serve answers.
-6. **A release and its baseline.** It depends on changes 1 to 5, and it is where deep evaluation
+7. **A release and its baseline.** It depends on changes 1 to 6, and it is where deep evaluation
    starts.
 
 ## Steps 5 to 10: serving and deploying
@@ -139,7 +145,9 @@ These steps turn the measured system into something people can use, then deploy 
 Each of these is decided by the step it names, so that none is forgotten:
 
 - **By step 4: chunk size,** which has two limits to balance. Each chunk must fit the embedding
-  model's 2,048-token context, which the longest chunk now uses about half of. The answer model must
+  model's 2,048-token context, of which `embeddinggemma` counts at most 576 tokens in the longest
+  chunk. `chars_per_token` was measured with `nomic-embed-text`'s tokenizer and is measured again
+  then. The answer model must
   also fit its 5 passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would
   sharpen matching and leave room for more passages, but split more sections. This waits until the
   golden set is larger, in step 4, so that a change in chunk size can be told from noise.

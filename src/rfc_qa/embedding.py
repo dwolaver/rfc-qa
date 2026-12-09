@@ -196,11 +196,23 @@ def embed(service: EmbeddingService, model: str, texts: Sequence[str], num_ctx: 
     return [normalize([float(x) for x in vector]) for vector in embeddings]
 
 
+# How a chunk's heading is embedded: as a line before its text, or in the title field of the model's
+# document prompt, as embeddinggemma's model card gives it.
+HEADING_LINE = "line"
+HEADING_TITLE = "title"
+HEADINGS = (HEADING_LINE, HEADING_TITLE)
+
+
 def heading_line(chunk: Chunk) -> str:
-    """The line that names a chunk's RFC and section, embedded before its text."""
+    """The heading that names a chunk's RFC and section."""
     return f"RFC {chunk.rfc_number} section {chunk.section_number}: {chunk.section_title}"
 
 
-def document_text(chunk: Chunk, prefix: str) -> str:
-    """The text embedded for ``chunk``: the document prefix, its heading line, then its text."""
-    return f"{prefix}{heading_line(chunk)}\n{chunk.text}"
+def document_text(chunk: Chunk, prefix: str, heading: str) -> str:
+    """The text embedded for ``chunk``: the document prefix, then its heading and text as ``heading``
+    says, which is one of :data:`HEADINGS`."""
+    if heading == HEADING_TITLE:
+        return f"{prefix}title: {heading_line(chunk)} | text: {chunk.text}"
+    if heading == HEADING_LINE:
+        return f"{prefix}{heading_line(chunk)}\n{chunk.text}"
+    raise ValueError(f"Unknown heading setting {heading!r}: expected one of {', '.join(HEADINGS)}.")

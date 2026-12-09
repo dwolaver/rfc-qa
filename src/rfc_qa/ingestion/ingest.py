@@ -49,6 +49,7 @@ class IngestConfig:
     service: EmbeddingService
     document_prefix: str
     query_prefix: str
+    heading: str
 
     @property
     def max_chunk_chars(self) -> int:
@@ -64,6 +65,7 @@ class IngestConfig:
             "max_chunk_chars": self.max_chunk_chars,
             "document_prefix": self.document_prefix,
             "query_prefix": self.query_prefix,
+            "embedding_heading": self.heading,
         }
 
 
@@ -151,13 +153,21 @@ def load_config(path: paths.ConfigFile) -> IngestConfig:
     )
     document_prefix = _string(model.get("document_prefix"), "embedding_model.document_prefix")
     query_prefix = _string(model.get("query_prefix"), "embedding_model.query_prefix")
+    heading = model.get("heading")
+    if not isinstance(heading, str) or heading not in embedding.HEADINGS:
+        raise ConfigError(
+            f"Config embedding_model.heading must be one of {', '.join(map(repr, embedding.HEADINGS))}, "
+            f"got {heading!r}."
+        )
     chars_per_token = _positive_number(data.get("chars_per_token"), "chars_per_token")
     target = _positive_integer(data.get("target_chunk_tokens"), "target_chunk_tokens")
     if target > max_tokens:
         raise ConfigError(
             f"Config target_chunk_tokens ({target}) exceeds embedding_model.max_tokens ({max_tokens})."
         )
-    config = IngestConfig(name, max_tokens, chars_per_token, target, service, document_prefix, query_prefix)
+    config = IngestConfig(
+        name, max_tokens, chars_per_token, target, service, document_prefix, query_prefix, heading
+    )
     if config.max_chunk_chars < 1:
         raise ConfigError("Config produces an empty chunk size limit.")
     return config
@@ -194,7 +204,7 @@ def _chunk_rfc(entry: CorpusEntry, text: str, max_chunk_chars: int) -> list[Chun
 
 def _embed_batch(config: IngestConfig, batch: Sequence[Chunk]) -> list[list[float]]:
     """Embed one batch. A batch Ollama refuses is embedded one chunk at a time, to name the chunk."""
-    texts = [embedding.document_text(chunk, config.document_prefix) for chunk in batch]
+    texts = [embedding.document_text(chunk, config.document_prefix, config.heading) for chunk in batch]
     name, num_ctx = config.embedding_model_name, config.embedding_max_tokens
     try:
         return embedding.embed(config.service, name, texts, num_ctx)

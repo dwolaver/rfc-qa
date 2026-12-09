@@ -1,0 +1,190 @@
+Retrieval scores for 80 questions, from ~/.local/share/rfc-qa/index.db (vector+status retrieval, search depth 20)
+
+id                                        kind              rank  trap  exposed
+api-error-details                         direct               1  -     -
+tcp-data-in-syn                           direct               1  -     -
+tls-application-protocol                  direct               2  -     -
+tcp-blind-reset                           direct               6  -     -
+websocket-close                           direct               4  -     -
+websocket-data-framing                    direct               1  -     -
+http-header-format                        direct               1  -     -
+http2-changes                             direct               -  -     -
+http3-control-stream-frames               direct               1  -     -
+http2-hpack-sensitive-header              direct               -  -     -
+http-alt-services                         direct               4  -     -
+web-linking-resources                     direct               -  -     -
+http-status-code-429                      direct               1  -     -
+tcp-explicit-congestion                   direct               3  -     -
+tcp-lost-segment-detection                direct               -  -     -
+tcp-newreno-multiple-losses               direct               1  -     -
+cookie-scope                              multi-section        1  -     -
+websocket-open-close                      multi-section        2  -     -
+websocket-message-fragmenting             multi-section        5  -     -
+tcp-selective-ack                         multi-section        1  -     -
+cookies-management                        multi-section        3  -     -
+patch-headers                             multi-section        1  -     -
+alpn-design-security                      multi-section        1  -     -
+tcp-fast-open-attacks                     multi-section        5  -     -
+http-cache-control-no-store               multi-section        7  -     -
+tls-1-0-1-1-deprecated                    multi-section        1  -     -
+dtls-handshake-over-udp                   multi-section        3  -     -
+x509-chain-validation-checks              multi-section        5  -     -
+http3-qpack-head-of-line                  multi-section        2  -     -
+host-default-gateway-failure              multi-section        1  -     -
+tls-sni-server-name                       multi-section        1  -     -
+x509-ca-issuing-limits                    multi-section        2  -     -
+tls13-resumption                          stale-trap           3  no    no
+http2-flow-control                        stale-trap           1  no    no
+tcp-three-way-handshake                   stale-trap           1  no    no
+http-problem-details-format               stale-trap           8  no    no
+http-encryption                           stale-trap           5  no    no
+tls-certificate-formats                   stale-trap           1  no    no
+http1-status-codes                        stale-trap           5  no    no
+http-valid-methods                        stale-trap           2  no    no
+rfc5246-replaced                          stale-trap           4  no    no
+rfc9111-cached-response                   stale-trap           9  no    no
+rfc9110-avoid-overwrite                   stale-trap           -  no    no
+rfc9110-partial-download                  stale-trap           -  no    no
+rfc9110-login-required                    stale-trap           -  yes   no
+rfc5681-slow-start                        stale-trap           1  no    no
+rfc6298-retransmission-timeout            stale-trap           -  yes   no
+rfc9325-tls-version-support               stale-trap           4  no    no
+tls12-first-message                       version-specific    17  -     -
+http2-rfc7540-priority                    version-specific     2  -     -
+rfc2616-purpose                           version-specific     1  -     -
+rfc5077-client-resume                     version-specific     2  -     -
+rfc4346-required-ciphers                  version-specific     1  -     -
+rfc8446-client-first-msg                  version-specific     3  -     -
+rfc-1323-timestamp                        version-specific     4  -     -
+rfc-8312-congestion                       version-specific     1  -     -
+rfc-2246-key-derivation                   version-specific     -  -     -
+rfc-2246-cbc-block-cipher                 version-specific    10  -     -
+rfc-4346-changes-from-1-0                 version-specific    15  -     -
+rfc-5246-changes-from-1-1                 version-specific    15  -     -
+rfc-5246-pseudo-random-function           version-specific     8  -     -
+rfc-7540-client-upgrade                   version-specific    10  -     -
+rfc-6125-common-name-check                version-specific     3  -     -
+rfc-2581-initial-cwnd                     version-specific     1  -     -
+cookies-cross-site-samesite               partial              4  -     -
+http3-loss-quic-recovery                  partial              2  -     -
+websocket-compression-deflate             partial              3  -     -
+tls13-observer-ech                        partial              -  -     -
+cert-revocation-ocsp                      partial              1  -     -
+http3-discovery-https-records             partial              1  -     -
+problem-details-multiple-errors           partial              1  -     -
+dtls-voice-srtp                           partial              1  -     -
+http2-stream-grpc                         partial              4  -     -
+tcp-address-change-mptcp                  partial              1  -     -
+tcp-syn-challenge-cookies                 partial              2  -     -
+tfo-socket-api-linux                      partial              1  -     -
+cert-hostname-match-ct                    partial              1  -     -
+cubic-window-growth-bbr                   partial              2  -     -
+link-relation-types-preload               partial              5  -     -
+structured-field-definition-client-hints  partial              1  -     -
+
+hit@1  30/80 (0.38)    hit@5  60/80 (0.75)    MRR 0.52    stale exposure 0/16 (0.00)    trap rate 2/16 (0.12)
+
+kind              hit@1          hit@5
+direct            7/16 (0.44)    11/16 (0.69)
+multi-section     7/16 (0.44)    15/16 (0.94)
+stale-trap        4/16 (0.25)    10/16 (0.62)
+version-specific  4/16 (0.25)    9/16 (0.56)
+partial           8/16 (0.50)    15/16 (0.94)
+
+Skipped 20 out-of-corpus questions.
+
+
+Retrieval scores for 80 questions, from ~/.local/share/rfc-qa/index.db (hybrid+status retrieval, k = 10, w = 2, fusion depth 20, search depth 20)
+
+id                                        kind              rank  trap  exposed
+api-error-details                         direct               2  -     -
+tcp-data-in-syn                           direct               1  -     -
+tls-application-protocol                  direct               2  -     -
+tcp-blind-reset                           direct               6  -     -
+websocket-close                           direct               4  -     -
+websocket-data-framing                    direct               1  -     -
+http-header-format                        direct               1  -     -
+http2-changes                             direct               -  -     -
+http3-control-stream-frames               direct               1  -     -
+http2-hpack-sensitive-header              direct               -  -     -
+http-alt-services                         direct               6  -     -
+web-linking-resources                     direct               -  -     -
+http-status-code-429                      direct               1  -     -
+tcp-explicit-congestion                   direct               6  -     -
+tcp-lost-segment-detection                direct               -  -     -
+tcp-newreno-multiple-losses               direct               3  -     -
+cookie-scope                              multi-section        1  -     -
+websocket-open-close                      multi-section        2  -     -
+websocket-message-fragmenting             multi-section        3  -     -
+tcp-selective-ack                         multi-section        3  -     -
+cookies-management                        multi-section        3  -     -
+patch-headers                             multi-section        1  -     -
+alpn-design-security                      multi-section        1  -     -
+tcp-fast-open-attacks                     multi-section        5  -     -
+http-cache-control-no-store               multi-section        -  -     -
+tls-1-0-1-1-deprecated                    multi-section        1  -     -
+dtls-handshake-over-udp                   multi-section        2  -     -
+x509-chain-validation-checks              multi-section        5  -     -
+http3-qpack-head-of-line                  multi-section        2  -     -
+host-default-gateway-failure              multi-section        1  -     -
+tls-sni-server-name                       multi-section        1  -     -
+x509-ca-issuing-limits                    multi-section        2  -     -
+tls13-resumption                          stale-trap           4  no    no
+http2-flow-control                        stale-trap           1  no    no
+tcp-three-way-handshake                   stale-trap           1  no    no
+http-problem-details-format               stale-trap           8  no    no
+http-encryption                           stale-trap           5  no    no
+tls-certificate-formats                   stale-trap           1  no    no
+http1-status-codes                        stale-trap           1  no    no
+http-valid-methods                        stale-trap           1  no    no
+rfc5246-replaced                          stale-trap           5  no    no
+rfc9111-cached-response                   stale-trap          10  no    no
+rfc9110-avoid-overwrite                   stale-trap           -  no    no
+rfc9110-partial-download                  stale-trap           -  no    no
+rfc9110-login-required                    stale-trap           -  no    no
+rfc5681-slow-start                        stale-trap           1  no    no
+rfc6298-retransmission-timeout            stale-trap           -  yes   no
+rfc9325-tls-version-support               stale-trap           6  no    no
+tls12-first-message                       version-specific    17  -     -
+http2-rfc7540-priority                    version-specific     1  -     -
+rfc2616-purpose                           version-specific     1  -     -
+rfc5077-client-resume                     version-specific     2  -     -
+rfc4346-required-ciphers                  version-specific     1  -     -
+rfc8446-client-first-msg                  version-specific     3  -     -
+rfc-1323-timestamp                        version-specific     1  -     -
+rfc-8312-congestion                       version-specific     1  -     -
+rfc-2246-key-derivation                   version-specific     -  -     -
+rfc-2246-cbc-block-cipher                 version-specific     7  -     -
+rfc-4346-changes-from-1-0                 version-specific    14  -     -
+rfc-5246-changes-from-1-1                 version-specific    15  -     -
+rfc-5246-pseudo-random-function           version-specific     8  -     -
+rfc-7540-client-upgrade                   version-specific    12  -     -
+rfc-6125-common-name-check                version-specific     1  -     -
+rfc-2581-initial-cwnd                     version-specific     2  -     -
+cookies-cross-site-samesite               partial              3  -     -
+http3-loss-quic-recovery                  partial              1  -     -
+websocket-compression-deflate             partial              4  -     -
+tls13-observer-ech                        partial             13  -     -
+cert-revocation-ocsp                      partial              1  -     -
+http3-discovery-https-records             partial              1  -     -
+problem-details-multiple-errors           partial              1  -     -
+dtls-voice-srtp                           partial              1  -     -
+http2-stream-grpc                         partial              6  -     -
+tcp-address-change-mptcp                  partial              1  -     -
+tcp-syn-challenge-cookies                 partial              3  -     -
+tfo-socket-api-linux                      partial              1  -     -
+cert-hostname-match-ct                    partial              2  -     -
+cubic-window-growth-bbr                   partial              2  -     -
+link-relation-types-preload               partial              4  -     -
+structured-field-definition-client-hints  partial              1  -     -
+
+hit@1  31/80 (0.39)    hit@5  56/80 (0.70)    MRR 0.52    stale exposure 0/16 (0.00)    trap rate 1/16 (0.06)
+
+kind              hit@1          hit@5
+direct            5/16 (0.31)    9/16 (0.56)
+multi-section     6/16 (0.38)    15/16 (0.94)
+stale-trap        6/16 (0.38)    9/16 (0.56)
+version-specific  6/16 (0.38)    9/16 (0.56)
+partial           8/16 (0.50)    14/16 (0.88)
+
+Skipped 20 out-of-corpus questions.

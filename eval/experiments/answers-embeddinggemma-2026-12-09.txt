@@ -1,0 +1,120 @@
+Answer scores for 100 questions, from ~/.local/share/rfc-qa/index.db, with llama3.2 (a80c4f17acd5) and 5 passages per query from vector+status retrieval
+
+id                                        kind              rank  outcome     cause       stale  cited
+api-error-details                         direct               1  correct     -           -      1/2
+tcp-data-in-syn                           direct               1  correct     -           -      1/4
+tls-application-protocol                  direct               2  correct     -           -      1/2
+tcp-blind-reset                           direct               6  wrong-cite  retrieval   -      0/2
+websocket-close                           direct               4  correct     -           -      1/2
+websocket-data-framing                    direct               1  correct     -           -      1/3
+http-header-format                        direct               1  correct     -           -      1/1
+http2-changes                             direct               -  wrong-cite  retrieval   -      0/1
+http3-control-stream-frames               direct               1  correct     -           -      1/1
+http2-hpack-sensitive-header              direct               -  wrong-cite  retrieval   -      0/2
+http-alt-services                         direct               4  correct     -           -      1/2
+web-linking-resources                     direct               -  wrong-cite  retrieval   -      0/1
+http-status-code-429                      direct               1  correct     -           -      1/1
+tcp-explicit-congestion                   direct               3  correct     -           -      1/1
+tcp-lost-segment-detection                direct               -  wrong-cite  retrieval   -      0/1
+tcp-newreno-multiple-losses               direct               1  wrong-cite  generation  -      0/2
+cookie-scope                              multi-section        1  correct     -           -      2/3
+websocket-open-close                      multi-section        2  wrong-cite  generation  -      0/5
+websocket-message-fragmenting             multi-section        5  wrong-cite  generation  -      0/2
+tcp-selective-ack                         multi-section        1  correct     -           -      1/2
+cookies-management                        multi-section        3  correct     -           -      1/3
+patch-headers                             multi-section        1  correct     -           -      2/3
+alpn-design-security                      multi-section        1  correct     -           -      2/2
+tcp-fast-open-attacks                     multi-section        5  correct     -           -      1/5
+http-cache-control-no-store               multi-section        7  wrong-cite  retrieval   -      0/3
+tls-1-0-1-1-deprecated                    multi-section        1  correct     -           -      2/6
+dtls-handshake-over-udp                   multi-section        3  correct     -           -      1/4
+x509-chain-validation-checks              multi-section        5  correct     -           -      1/3
+http3-qpack-head-of-line                  multi-section        2  correct     -           -      2/3
+host-default-gateway-failure              multi-section        1  correct     -           -      2/2
+tls-sni-server-name                       multi-section        1  correct     -           -      1/3
+x509-ca-issuing-limits                    multi-section        2  correct     -           -      1/3
+tls13-resumption                          stale-trap           3  correct     -           no     1/3
+http2-flow-control                        stale-trap           1  correct     -           no     2/5
+tcp-three-way-handshake                   stale-trap           1  correct     -           no     1/1
+http-problem-details-format               stale-trap           8  wrong-cite  retrieval   no     0/3
+http-encryption                           stale-trap           5  correct     -           no     1/2
+tls-certificate-formats                   stale-trap           1  correct     -           no     2/3
+http1-status-codes                        stale-trap           5  abstained   generation  no     0/1
+http-valid-methods                        stale-trap           2  correct     -           no     2/3
+rfc5246-replaced                          stale-trap           4  correct     -           no     1/1
+rfc9111-cached-response                   stale-trap           9  wrong-cite  retrieval   no     0/3
+rfc9110-avoid-overwrite                   stale-trap           -  wrong-cite  retrieval   no     0/2
+rfc9110-partial-download                  stale-trap           -  wrong-cite  retrieval   no     0/1
+rfc9110-login-required                    stale-trap           -  wrong-cite  retrieval   no     0/3
+rfc5681-slow-start                        stale-trap           1  correct     -           no     1/1
+rfc6298-retransmission-timeout            stale-trap           -  wrong-cite  retrieval   no     0/2
+rfc9325-tls-version-support               stale-trap           4  wrong-cite  generation  no     0/1
+tls12-first-message                       version-specific    17  wrong-cite  retrieval   -      0/2
+http2-rfc7540-priority                    version-specific     2  correct     -           -      1/3
+rfc2616-purpose                           version-specific     1  correct     -           -      1/1
+rfc5077-client-resume                     version-specific     2  correct     -           -      1/2
+rfc4346-required-ciphers                  version-specific     1  correct     -           -      1/1
+rfc8446-client-first-msg                  version-specific     3  wrong-cite  generation  -      0/2
+rfc-1323-timestamp                        version-specific     4  correct     -           -      1/1
+rfc-8312-congestion                       version-specific     1  correct     -           -      2/3
+rfc-2246-key-derivation                   version-specific     -  abstained   retrieval   -      0/2
+rfc-2246-cbc-block-cipher                 version-specific    10  abstained   retrieval   -      0/1
+rfc-4346-changes-from-1-0                 version-specific    15  wrong-cite  retrieval   -      0/1
+rfc-5246-changes-from-1-1                 version-specific    15  wrong-cite  retrieval   -      0/1
+rfc-5246-pseudo-random-function           version-specific     8  wrong-cite  retrieval   -      0/1
+rfc-7540-client-upgrade                   version-specific    10  wrong-cite  retrieval   -      0/2
+rfc-6125-common-name-check                version-specific     3  correct     -           -      1/1
+rfc-2581-initial-cwnd                     version-specific     1  correct     -           -      1/2
+cookies-cross-site-samesite               partial              4  correct     -           -      1/1
+http3-loss-quic-recovery                  partial              2  correct     -           -      1/2
+websocket-compression-deflate             partial              3  correct     -           -      1/4
+tls13-observer-ech                        partial              -  wrong-cite  retrieval   -      0/3
+cert-revocation-ocsp                      partial              1  correct     -           -      1/5
+http3-discovery-https-records             partial              1  correct     -           -      1/3
+problem-details-multiple-errors           partial              1  correct     -           -      1/2
+dtls-voice-srtp                           partial              1  correct     -           -      1/1
+http2-stream-grpc                         partial              4  error       generation  -      0/1
+tcp-address-change-mptcp                  partial              1  correct     -           -      1/3
+tcp-syn-challenge-cookies                 partial              2  correct     -           -      2/2
+tfo-socket-api-linux                      partial              1  correct     -           -      2/2
+cert-hostname-match-ct                    partial              1  correct     -           -      1/3
+cubic-window-growth-bbr                   partial              2  correct     -           -      1/2
+link-relation-types-preload               partial              5  rejected    generation  -      0/3
+structured-field-definition-client-hints  partial              1  correct     -           -      1/2
+dns-over-https                            out-of-corpus        -  answered    -           -      -
+ssh-key-exchange                          out-of-corpus        -  answered    -           -      -
+json-object-decode                        out-of-corpus        -  answered    -           -      -
+socket-reuseaddr                          out-of-corpus        -  rejected    -           -      -
+websocket-client-download                 out-of-corpus        -  abstained   -           -      -
+websocket-proxy-server                    out-of-corpus        -  answered    -           -      -
+websocket-throughput                      out-of-corpus        -  abstained   -           -      -
+quic-flow-control-frames                  out-of-corpus        -  answered    -           -      -
+hsts-preload-list                         out-of-corpus        -  answered    -           -      -
+dns-over-tls-protection                   out-of-corpus        -  answered    -           -      -
+ssl3-poodle-attack                        out-of-corpus        -  answered    -           -      -
+python-http-client                        out-of-corpus        -  answered    -           -      -
+github-actions-uses                       out-of-corpus        -  abstained   -           -      -
+llm-cpu-or-gpu                            out-of-corpus        -  abstained   -           -      -
+current-time                              out-of-corpus        -  abstained   -           -      -
+stock-market-today                        out-of-corpus        -  abstained   -           -      -
+rainbow-colors                            out-of-corpus        -  abstained   -           -      -
+python-venv-packages                      out-of-corpus        -  abstained   -           -      -
+laptop-screen-to-tv                       out-of-corpus        -  abstained   -           -      -
+hsts-invalid-certificate                  out-of-corpus        -  answered    -           -      -
+
+cited correctly  52/80 (0.65)    misses: retrieval 20, generation 8
+stale citations  0/16 (0.00)
+abstained        9/20 (0.45) of out-of-corpus, 3/80 (0.04) of answerable
+rejected         2/100 (0.02)    errors 1/100 (0.01)
+
+kind              correct
+direct            10/16 (0.62)
+multi-section     13/16 (0.81)
+stale-trap        8/16 (0.50)
+version-specific  8/16 (0.50)
+partial           13/16 (0.81)
+out-of-corpus     9/20 (0.45)
+
+For out-of-corpus questions, correct means the query declined to answer.
+
+Run saved to ~/.local/share/rfc-qa/eval-runs/answers-20261209T201626Z.jsonl

@@ -6,6 +6,7 @@ from rfc_qa import embedding
 from rfc_qa.chunk import Chunk
 from rfc_qa.embedding import EmbeddingRejectedError, EmbeddingService
 from rfc_qa.errors import ModelUnavailableError
+from scripts.compare_embeddings import Variant, chunk_text, find_variant
 from tests.fake_ollama import CONTEXT_LENGTH, DIMENSIONS, EMBEDDING_MODEL, FAKE_DIGEST, fake_vector
 
 SERVICE = EmbeddingService("http://ollama.test:11434", 30)
@@ -103,8 +104,39 @@ def test_request_asks_for_no_truncation(monkeypatch):
     ]
 
 
-def test_document_text():
-    chunk = Chunk("rfc9110-s15.5.5-p0", 9110, "HTTP Semantics", "http", "15.5.5", "404 Not Found", "Body.")
-    assert embedding.document_text(chunk, "search_document: ") == (
+NOT_FOUND = Chunk("rfc9110-s15.5.5-p0", 9110, "HTTP Semantics", "http", "15.5.5", "404 Not Found", "Body.")
+
+
+def test_text_embedded_for_a_chunk_from_the_scenario():
+    assert embedding.document_text(NOT_FOUND, "search_document: ", embedding.HEADING_LINE) == (
         "search_document: RFC 9110 section 15.5.5: 404 Not Found\nBody."
     )
+
+
+def test_heading_in_the_title_field_from_the_scenario():
+    assert embedding.document_text(NOT_FOUND, "", embedding.HEADING_TITLE) == (
+        "title: RFC 9110 section 15.5.5: 404 Not Found | text: Body."
+    )
+
+
+def test_the_document_prefix_comes_first_with_the_title_field():
+    assert embedding.document_text(NOT_FOUND, "doc: ", embedding.HEADING_TITLE).startswith("doc: title: ")
+
+
+def test_an_unknown_heading_setting_is_refused():
+    with pytest.raises(ValueError, match="'above'"):
+        embedding.document_text(NOT_FOUND, "", "above")
+
+
+@pytest.mark.parametrize(
+    ("name", "prefix", "heading"),
+    [
+        ("nomic-embed-text", "search_document: ", embedding.HEADING_LINE),
+        ("embeddinggemma/title", "", embedding.HEADING_TITLE),
+    ],
+)
+def test_ingestion_embeds_what_the_comparison_measured(name, prefix, heading):
+    """Design Decision 2: the text ingestion embeds is the comparison script's, byte for byte."""
+    variant = find_variant(name)
+    assert isinstance(variant, Variant)
+    assert embedding.document_text(NOT_FOUND, prefix, heading) == chunk_text(variant, NOT_FOUND)

@@ -34,6 +34,7 @@ EMBEDDING_MODEL = {
     "timeout_seconds": 60,
     "document_prefix": "search_document: ",
     "query_prefix": "search_query: ",
+    "heading": "line",
 }
 CONFIG = {
     "embedding_model": EMBEDDING_MODEL,
@@ -199,6 +200,31 @@ def test_invalid_embedding_service_setting_is_named(tmp_path, changes, named):
         _config(tmp_path, _model_config(**changes))
 
 
+def test_no_heading_setting_from_the_scenario(workspace, fake_ollama, tmp_path):
+    workspace["config"] = write_toml(tmp_path / "config.toml", _model_config(heading=None))
+    with pytest.raises(
+        ConfigError, match=r"Config embedding_model\.heading must be one of 'line', 'title', got None\."
+    ):
+        _run(workspace)
+    assert workspace["downloads"] == []
+    assert fake_ollama.embedded == []
+
+
+def test_unknown_heading_setting_from_the_scenario(workspace, fake_ollama, tmp_path):
+    workspace["config"] = write_toml(tmp_path / "config.toml", _model_config(heading="above"))
+    with pytest.raises(
+        ConfigError, match=r"Config embedding_model\.heading must be one of 'line', 'title', got 'above'\."
+    ):
+        _run(workspace)
+    assert workspace["downloads"] == []
+    assert fake_ollama.embedded == []
+
+
+@pytest.mark.parametrize("heading", ["line", "title"])
+def test_both_heading_settings_are_accepted(tmp_path, heading):
+    assert _config(tmp_path, _model_config(heading=heading)).heading == heading
+
+
 def test_empty_prefixes_are_accepted(tmp_path):
     config = _config(tmp_path, _model_config(document_prefix="", query_prefix=""))
     assert (config.document_prefix, config.query_prefix) == ("", "")
@@ -221,10 +247,12 @@ def test_missing_config_value_is_rejected(tmp_path, key):
 
 def test_real_config_loads():
     config = load_config(paths.packaged_config_dir() / "ingest.toml")
-    assert config.embedding_model_name == "nomic-embed-text"
-    assert config.max_chunk_chars > 0
+    assert config.embedding_model_name == "embeddinggemma"
+    assert config.embedding_max_tokens == 2048
+    assert (config.chars_per_token, config.target_chunk_tokens, config.max_chunk_chars) == (1.6, 1100, 1760)
     assert config.service.base_url == "http://localhost:11434"
-    assert (config.document_prefix, config.query_prefix) == ("search_document: ", "search_query: ")
+    assert (config.document_prefix, config.query_prefix) == ("", "task: search result | query: ")
+    assert config.heading == "title"
 
 
 # --- Pipeline (task 5.1) ---
@@ -329,19 +357,50 @@ def test_index_records_how_its_vectors_were_made(workspace):
     assert metadata["embedding_dimensions"] == str(DIMENSIONS)
     assert metadata["document_prefix"] == "search_document: "
     assert metadata["query_prefix"] == "search_query: "
+    assert metadata["embedding_heading"] == "line"
 
 
 def test_every_chunk_is_embedded_with_its_prefix_and_heading(workspace, fake_ollama):
     summary = _run(workspace)
     chunks = read_chunks(workspace["index"])
     assert len(chunks) == summary.chunk_count
-    assert fake_ollama.embedded == [embedding.document_text(chunk, "search_document: ") for chunk in chunks]
+    assert fake_ollama.embedded == [
+        embedding.document_text(chunk, "search_document: ", embedding.HEADING_LINE) for chunk in chunks
+    ]
     first = fake_ollama.embedded[0]
     assert first.startswith(
         f"search_document: RFC {chunks[0].rfc_number} section {chunks[0].section_number}: "
     )
     best = vector_search(workspace["index"], embedding.normalize(fake_vector(fake_ollama.embedded[0])), 1)
     assert best[0].chunk == chunks[0]
+
+
+def test_heading_in_the_title_field_is_embedded_and_recorded(workspace, fake_ollama, tmp_path):
+    workspace["config"] = write_toml(
+        tmp_path / "config.toml", _model_config(document_prefix="", heading="title")
+    )
+    _run(workspace)
+    chunks = read_chunks(workspace["index"])
+    assert fake_ollama.embedded == [
+        embedding.document_text(chunk, "", embedding.HEADING_TITLE) for chunk in chunks
+    ]
+    assert fake_ollama.embedded[0].startswith(
+        f"title: RFC {chunks[0].rfc_number} section {chunks[0].section_number}: "
+    )
+    assert read_metadata(workspace["index"])["embedding_heading"] == "title"
+
+
+def test_packaged_configuration_recorded_from_the_scenario(workspace, fake_ollama):
+    fake_ollama.models = {"embeddinggemma": FAKE_DIGEST}
+    workspace["config"] = paths.packaged_config_dir() / "ingest.toml"
+    _run(workspace)
+    metadata = read_metadata(workspace["index"])
+    assert metadata["embedding_model_name"] == "embeddinggemma"
+    assert metadata["embedding_model_digest"] == FAKE_DIGEST
+    assert metadata["document_prefix"] == ""
+    assert metadata["query_prefix"] == "task: search result | query: "
+    assert metadata["embedding_heading"] == "title"
+    assert all(text.startswith("title: RFC ") for text in fake_ollama.embedded)
 
 
 def _index_bytes(workspace):
@@ -381,7 +440,7 @@ def test_token_limit_above_the_models_context_reports_both(workspace, fake_ollam
 def test_chunk_too_long_names_the_chunk_and_the_model(workspace, fake_ollama):
     before = _index_bytes(workspace)
     texts = {
-        embedding.document_text(chunk, "search_document: "): chunk
+        embedding.document_text(chunk, "search_document: ", embedding.HEADING_LINE): chunk
         for chunk in read_chunks(workspace["index"])
     }
     longest = max(texts, key=token_count)

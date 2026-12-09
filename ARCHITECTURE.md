@@ -182,6 +182,7 @@ flowchart TD
    `target_chunk_tokens` may not exceed `embedding_model.max_tokens`. `IngestConfig.max_chunk_chars`
    is `int(target_chunk_tokens * chars_per_token)`, and must be at least 1. `OLLAMA_BASE_URL`, when
    set and not empty, replaces `embedding_model.base_url`, which the file must still give.
+   `embedding_model.heading` must be `line` or `title`.
 4. Before any download, `embedding.model_details` asks Ollama's `/api/tags` for the embedding
    model's digest and `/api/show` for its context length. An unreachable Ollama or a missing model
    raises `ModelUnavailableError`, and an `embedding_model.max_tokens` above the context raises
@@ -199,8 +200,10 @@ flowchart TD
    `IngestError`. `parse_obsoletes` reads the RFC numbers in the same text's `Obsoletes:` header, and
    each one that is in the corpus is recorded as obsoleted by this RFC. `Updates:` is ignored.
 7. Only after every RFC has produced chunks, the chunks are embedded in batches of `EMBED_BATCH_SIZE`
-   (32). Each chunk's text is `embedding.document_text(chunk, document_prefix)`: the document prefix,
-   a line naming its RFC and section, then its text. `embedding.embed` sends a batch to `/api/embed`
+   (32). Each chunk's text is `embedding.document_text(chunk, document_prefix, heading)`: the
+   document prefix, then the heading naming its RFC and section and the chunk's text. With `line`
+   the heading is a line before the text. With `title` the text is
+   `title: <heading> | text: <text>`. `embedding.embed` sends a batch to `/api/embed`
    with `truncate` false and `num_ctx` set to `embedding_model.max_tokens`, and returns unit-length
    vectors rounded to 32-bit floats. A batch Ollama refuses is retried one chunk at a time, and a
    chunk it still refuses raises `IngestError` naming the chunk.
@@ -533,7 +536,10 @@ flowchart TD
   a chunk's heading is embedded (`heading`: a line, none, or the prompt's title field), and whether
   the heading has the RFC's title.
 - **A `Fusion`** names two variants whose rankings it fuses.
-- **The role.** Each entry has one: `current`, `tested` or `information`.
+- **The role.** Each entry has one: `current`, `tested` or `information`. The current entry is
+  `embeddinggemma/title`, which embeds as the packaged `ingest.toml` does. Every other entry is
+  `information`, and the table has no `tested` entry until a change names candidates to test on
+  new questions.
 - **Models not in the table.** A name not in the table runs that model with no prefixes, for
   information.
 
@@ -747,12 +753,13 @@ non-empty, with no number repeated. It holds 59 RFCs today: 24 `http`, 17 `tls` 
 |---|---|---|---|
 | `target_chunk_tokens` | integer | 1100 | Positive, at most `embedding_model.max_tokens` |
 | `chars_per_token` | number | 1.6 | Positive |
-| `embedding_model.name` | string | `nomic-embed-text` | Non-empty; the Ollama model that embeds chunks, recorded in the index, which a query then embeds questions with |
+| `embedding_model.name` | string | `embeddinggemma` | Non-empty; the Ollama model that embeds chunks, recorded in the index, which a query then embeds questions with |
 | `embedding_model.max_tokens` | integer | 2048 | Positive; ceiling for `target_chunk_tokens`, at most the context Ollama reports for the model, and sent as `num_ctx` when embedding |
 | `embedding_model.base_url` | string | `http://localhost:11434` | Non-empty; Ollama's address for ingestion, which `OLLAMA_BASE_URL` can replace |
 | `embedding_model.timeout_seconds` | number | 120 | Positive; timeout for each embedding call |
-| `embedding_model.document_prefix` | string | `search_document: ` | May be empty; put before each chunk's heading line and text |
-| `embedding_model.query_prefix` | string | `search_query: ` | May be empty; recorded in the index and put before each question |
+| `embedding_model.document_prefix` | string | empty | May be empty; put before each chunk's heading and text |
+| `embedding_model.query_prefix` | string | `task: search result \| query: ` | May be empty; recorded in the index and put before each question |
+| `embedding_model.heading` | string | `title` | `line` (the heading on a line before the chunk's text) or `title` (`title: <heading> \| text: <text>`); recorded in the index as `embedding_heading` |
 
 The maximum chunk size is `int(target_chunk_tokens x chars_per_token)` characters, 1,760 today.
 
@@ -776,8 +783,9 @@ The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=F
 - `index.db`: a SQLite database with:
   - a `metadata` table (`key`, `value`, both text) holding the `IngestConfig.as_metadata()` values
     (`embedding_model_name`, `embedding_max_tokens`, `chars_per_token`, `target_chunk_tokens`,
-    `max_chunk_chars`, `document_prefix`, `query_prefix`), with `embedding_model_digest` and
-    `embedding_dimensions`;
+    `max_chunk_chars`, `document_prefix`, `query_prefix`, `embedding_heading`), with
+    `embedding_model_digest` and `embedding_dimensions`. Retrieval doesn't read
+    `embedding_heading`, so an index built before it was recorded still works;
   - a `chunks` table with one row per chunk, holding an integer `id` and a column for each `Chunk`
     field;
   - an external-content FTS5 table `chunks_fts` over `section_title` and `text` with the
@@ -898,8 +906,12 @@ embeds questions.
   when Ollama refuses the input, or counts as many tokens as the context for each text, and
   `ModelUnavailableError` for an unreachable Ollama, a missing model or a malformed reply.
 - `normalize(vector) -> list[float]`: the vector at unit length, rounded to 32-bit floats.
+- `HEADING_LINE` (`line`) and `HEADING_TITLE` (`title`), in `HEADINGS`: how a chunk's heading is
+  embedded.
 - `heading_line(chunk) -> str` (`RFC <n> section <s>: <title>`) and
-  `document_text(chunk, prefix) -> str`: the prefix, the heading line, a newline and the text.
+  `document_text(chunk, prefix, heading) -> str`: the prefix, then for `line` the heading, a newline
+  and the text, or for `title` `title: <heading> | text: <text>`. Any other `heading` raises
+  `ValueError`.
 
 ### `rfc_qa.ingestion.rfc_downloader`
 
@@ -939,7 +951,7 @@ embeds questions.
 - `CorpusEntry` (frozen dataclass): `number: int`, `family: str`, `title: str`.
 - `IngestConfig` (frozen dataclass): `embedding_model_name: str`, `embedding_max_tokens: int`,
   `chars_per_token: float`, `target_chunk_tokens: int`, `service: EmbeddingService`,
-  `document_prefix: str`, `query_prefix: str`. The property `max_chunk_chars` returns the limit in
+  `document_prefix: str`, `query_prefix: str`, `heading: str`. The property `max_chunk_chars` returns the limit in
   characters, and `as_metadata()` returns the dict that `build_index` stores, without the service.
 - `IngestSummary` (frozen dataclass): `rfc_count: int`, `chunk_count: int`,
   `largest_chunk_chars: int`.
@@ -1189,7 +1201,7 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, `
 | `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Review needed: status is now read from each RFC's `Obsoletes:` header at ingestion and stored in the index | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Section headings are found by shape and by section order, with fixed lists of unnumbered titles | Order rejects numbered lists without a rule per era. Tested against all 59 RFCs, with a fixture for each layout | The corpus uses only the four layouts sampled, and no new RFC breaks the order or title rules | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Review needed: ingestion now embeds every chunk through Ollama, checks `max_tokens` against the context Ollama reports and passes `truncate: false`, so it needs Ollama | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Review needed: the embedding model is now `embeddinggemma`, whose tokenizer counts at most 576 tokens in the longest chunk. The ratio is kept so that the chunks stay the ones the embedding comparison measured, until the chunk-size change | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunks split at paragraphs, then lines, with no overlap, and IDs like `rfc9110-s15.5.1-p0` derived from the document | Overlap adds near-duplicate text. Document-derived IDs are readable and stable for citations | The golden set doesn't show a need for overlap or semantic chunking, and nothing outside stores chunk IDs that a format change would break | Review needed: the golden set and retrieval scoring now exist, so the need for overlap can be measured | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Review needed: queries now rank by vector similarity with `sqlite-vec` in the same file, and FTS5 serves only the `keyword` and `hybrid` methods | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | The retrieval boundary is `build_index` and `search`, with all SQL in `keyword_index.py` | Keyword, vector and hybrid search differ in inputs and scores, so a generic database interface wouldn't fit. A formal interface waits for a second backend | Only one retrieval backend exists | Review needed: `keyword_index` now also exposes `list_sections` and `read_section_texts` for evaluation, so the boundary is wider than `build_index` and `search` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
@@ -1214,8 +1226,8 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, `
 | Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
-| Queries rank chunks by vector similarity with `nomic-embed-text`, each chunk embedded with its task prefix and a line naming its RFC and section, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | It found an expected section in the first 5 for 22 of 33 questions, against keyword search's 17. No other model beat it by the 3-question margin fixed in advance, and it is the smallest of those close to the best. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | A difference of fewer than 3 questions in 33 is noise, the corpus stays small enough for an exact scan to be fast, and `nomic-embed-text` stays installed with the same digest | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md) |
-| The index records how its chunks were embedded (model, digest, dimensions and prefixes), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Current | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md) |
+| Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
+| The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
 

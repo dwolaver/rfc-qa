@@ -44,7 +44,7 @@ interfaces, with diagrams and the key decisions behind it. In short:
 - A curated set of 59 HTTP, TLS and TCP RFCs, deliberately including obsolete RFCs alongside the ones
   that replaced them.
 - An offline ingestion step that parses RFCs into sections and chunks, embeds each chunk
-  with `nomic-embed-text`, and builds a vector index.
+  with `embeddinggemma`, and builds a vector index.
 - A query step that retrieves passages and asks a local `llama3.2` model, served by Ollama, to answer
   only from them, with citations that code checks against what was retrieved.
 
@@ -54,13 +54,13 @@ In a virtual environment on Python 3.12 or later, with [Ollama](https://ollama.c
 
 ```
 pip install .
-ollama pull nomic-embed-text
+ollama pull embeddinggemma
 ollama pull llama3.2
 rfc-ingest
 rfc-query "What does a 404 status code mean?"
 ```
 
-`rfc-ingest` downloads the RFCs, embeds every passage with `nomic-embed-text` and builds the index.
+`rfc-ingest` downloads the RFCs, embeds every passage with `embeddinggemma` and builds the index.
 It needs network access the first time, and Ollama every time. The answer is printed with its sources:
 
 ```
