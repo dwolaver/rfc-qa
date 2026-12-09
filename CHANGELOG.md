@@ -30,6 +30,10 @@ All notable changes to this project are recorded here. The format follows
   served by the HTTP API. Cloud + CD deploys to two cloud providers and ends with a public link in
   the README. A GPU node is ruled out for the cloud model by cost, and the decisions left for later
   are listed, each with the step it is due by.
+- The golden set grows from 40 questions to 100: 16 of each answerable kind, including 16 `partial`
+  questions, and 20 `out-of-corpus`. Facts that stated more than one claim or carried a qualifier
+  are split or trimmed, and `rfc5246-replaced` now asks "Why was TLS 1.2 replaced?". Scores on the
+  new set aren't comparable with earlier baselines.
 
 ## [0.4.0] - 2026-12-05
 
