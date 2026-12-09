@@ -3,12 +3,14 @@ import os
 import re
 import textwrap
 import zlib
+from dataclasses import replace
 
 import pytest
 import requests
 
 from rfc_qa import paths
 from rfc_qa.chunk import Chunk
+from rfc_qa.ingestion.ingest import load_config
 from rfc_qa.retrieval.keyword_index import SearchResult, build_index
 from scripts import compare_embeddings
 from scripts.compare_embeddings import (
@@ -56,6 +58,25 @@ CHUNK = Chunk("rfc9110-s15.5.5-p0", 9110, "HTTP Semantics", "http", "15.5.5", "4
 QUESTION = Question("not-found", "direct", "What does a 404 mean?", (Label(9110, "15.5.5", "q"),), ())
 
 
+# The roles and order compare-more-embeddings tested in (#51), before the index switched: the current
+# variant, then three tested candidates in order. The tests of the fixed sequence run on this table.
+ROLES_IN_51 = {
+    "nomic-embed-text": CURRENT,
+    "embeddinggemma/title": TESTED,
+    "embeddinggemma-2:270m": TESTED,
+    "nomic-embed-text + embeddinggemma": TESTED,
+}
+
+
+@pytest.fixture
+def table_in_51(monkeypatch):
+    """The variant table as #51 ran it, with its current variant and its three tested candidates."""
+    first = [replace(entry, role=ROLES_IN_51[entry.name]) for entry in VARIANTS if entry.name in ROLES_IN_51]
+    first.sort(key=lambda entry: list(ROLES_IN_51).index(entry.name))
+    rest = [entry for entry in VARIANTS if entry.name not in ROLES_IN_51]
+    monkeypatch.setattr(compare_embeddings, "VARIANTS", (*first, *rest))
+
+
 def _variant(name: str) -> Variant:
     """The table's variant named ``name``, which must be a variant rather than a fusion."""
     entry = find_variant(name)
@@ -81,7 +102,7 @@ def _ids(results):
 def test_every_variant_in_the_table_has_a_unique_name():
     names = [variant.name for variant in VARIANTS]
     assert len(names) == len(set(names))
-    assert names[0] == "nomic-embed-text"
+    assert names[0] == "embeddinggemma/title"
 
 
 def test_the_nomic_variants_measure_the_prefixes_and_the_heading():
@@ -104,20 +125,37 @@ def test_the_nomic_variants_measure_the_prefixes_and_the_heading():
     assert {v.model for v in (full, no_prefix, no_heading, rfc_title)} == {"nomic-embed-text"}
 
 
-def test_the_roles_and_the_order_of_the_tested_candidates():
-    """Design Decision 1: nomic-embed-text is current, and three candidates are tested in this order."""
-    assert [entry.name for entry in VARIANTS if entry.role == CURRENT] == ["nomic-embed-text"]
-    assert [entry.name for entry in VARIANTS if entry.role == TESTED] == [
+def test_the_current_variant_is_the_one_the_index_is_built_with():
+    """switch-embedding-model design Decision 7: embeddinggemma/title is current, and nothing is tested."""
+    assert [entry.name for entry in VARIANTS if entry.role == CURRENT] == ["embeddinggemma/title"]
+    assert [entry.name for entry in VARIANTS if entry.role == TESTED] == []
+    assert all(entry.role in (CURRENT, INFORMATION) for entry in VARIANTS)
+
+
+def test_the_current_variant_embeds_as_the_packaged_configuration_does():
+    current = _variant("embeddinggemma/title")
+    config = load_config(paths.packaged_config_dir() / paths.INGEST_CONFIG_FILE)
+    assert current.model == config.embedding_model_name
+    assert (current.chunk_prefix, current.question_prefix) == (config.document_prefix, config.query_prefix)
+    assert current.heading == config.heading
+    assert not current.rfc_title
+
+
+def test_the_roles_and_the_order_of_the_tested_candidates_in_51(table_in_51):
+    """compare-more-embeddings design Decision 1: nomic-embed-text was current, and three candidates
+    were tested in this order."""
+    table = compare_embeddings.VARIANTS
+    assert [entry.name for entry in table if entry.role == CURRENT] == ["nomic-embed-text"]
+    assert [entry.name for entry in table if entry.role == TESTED] == [
         "embeddinggemma/title",
         "embeddinggemma-2:270m",
         "nomic-embed-text + embeddinggemma",
     ]
-    assert all(entry.role in (CURRENT, TESTED, INFORMATION) for entry in VARIANTS)
 
 
 def test_the_fusion_names_two_variants_in_the_table():
     fusion = find_variant("nomic-embed-text + embeddinggemma")
-    assert fusion == Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma", TESTED)
+    assert fusion == Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma")
     assert isinstance(fusion, Fusion)
     assert all(_variant(part).in_table for part in (fusion.first, fusion.second))
 
@@ -131,11 +169,12 @@ def _sequence(*names):
     return in_sequence(selected_entries(list(names)))
 
 
-def test_every_tested_candidate_enters_the_sequence_without_a_selection():
-    assert in_sequence(VARIANTS) == [entry.name for entry in VARIANTS if entry.role == TESTED]
+def test_every_tested_candidate_enters_the_sequence_without_a_selection(table_in_51):
+    table = compare_embeddings.VARIANTS
+    assert in_sequence(table) == [entry.name for entry in table if entry.role == TESTED]
 
 
-def test_a_selected_fusion_alone_doesnt_start_the_sequence():
+def test_a_selected_fusion_alone_doesnt_start_the_sequence(table_in_51):
     """The fusion is third: with the first two not run, it is for information only."""
     assert _sequence("nomic-embed-text + embeddinggemma") == []
     roles = describe_roles(selected_entries(["nomic-embed-text + embeddinggemma"]))
@@ -143,17 +182,17 @@ def test_a_selected_fusion_alone_doesnt_start_the_sequence():
     assert roles["nomic-embed-text"] == CURRENT
 
 
-def test_the_second_candidate_alone_doesnt_start_the_sequence():
+def test_the_second_candidate_alone_doesnt_start_the_sequence(table_in_51):
     assert _sequence("nomic-embed-text", "embeddinggemma-2:270m") == []
 
 
-def test_the_first_candidate_alone_is_tested_first():
+def test_the_first_candidate_alone_is_tested_first(table_in_51):
     assert _sequence("nomic-embed-text", "embeddinggemma/title") == ["embeddinggemma/title"]
     roles = describe_roles(selected_entries(["nomic-embed-text", "embeddinggemma/title"]))
     assert roles["embeddinggemma/title"] == "tested, 1st"
 
 
-def test_the_sequence_stops_at_a_candidate_that_wasnt_run():
+def test_the_sequence_stops_at_a_candidate_that_wasnt_run(table_in_51):
     entries = selected_entries(["embeddinggemma/title", "nomic-embed-text + embeddinggemma"])
     assert in_sequence(entries) == ["embeddinggemma/title"]
     roles = describe_roles(entries)
@@ -811,7 +850,7 @@ def test_the_header_records_what_was_compared(ollama, data_dir, golden, capsys, 
         in out
     )
     assert (
-        '    current; chunk prefix "search_document: ", question prefix "search_query: "; heading line\n'
+        '    information; chunk prefix "search_document: ", question prefix "search_query: "; heading line\n'
         in out
     )
     assert str(tmp_path) not in out
@@ -935,6 +974,22 @@ def test_every_variant_runs_by_default(ollama, data_dir, golden, capsys):
         assert f"== {entry.name}+status ==" in out
         if isinstance(entry, Variant):
             assert f"== {entry.name} + keyword+status ==" in out
+    test = _section(out, "Against embeddinggemma/title+status, in the first 5")
+    lines = test.strip().splitlines()
+    assert "No tested candidate was run." in lines
+    assert any(line.startswith("nomic-embed-text+status: gained ") for line in lines)
+    assert lines[-1] == "Outcome: nothing was tested, so embeddinggemma/title stays."
+    assert '    current; chunk prefix "", question prefix "task: search result | query: "' in out
+    assert "tested, " not in out.split("\n== ", 1)[0]
+    assert "; heading in the title field\n" in out
+    assert "; heading line with the RFC's title\n" in out
+    assert "; no heading\n" in out
+
+
+def test_every_variant_runs_in_51s_order(ollama, data_dir, golden, capsys, table_in_51):
+    ollama.models += ALL_MODELS
+    assert main(["--data-dir", data_dir, "--golden", golden]) == 0
+    out = capsys.readouterr().out
     test = _section(out, "Against nomic-embed-text+status, in the first 5")
     lines = test.strip().splitlines()
     assert lines[2].startswith("1. embeddinggemma/title+status: gained ")
@@ -945,9 +1000,6 @@ def test_every_variant_runs_by_default(ollama, data_dir, golden, capsys):
     assert lines[-1].startswith("Outcome: ")
     assert "    tested, 3rd\n" in out
     assert '    tested, 1st; chunk prefix "", question prefix' in out
-    assert "; heading in the title field\n" in out
-    assert "; heading line with the RFC's title\n" in out
-    assert "; no heading\n" in out
 
 
 def test_turned_off_from_the_scenario(ollama, data_dir, golden, capsys):
@@ -1029,16 +1081,17 @@ def test_a_question_too_long_is_named(ollama):
 
 def test_the_test_section_follows_the_comparison(ollama, data_dir, golden, capsys):
     ollama.models += ["embeddinggemma:latest"]
-    assert _run(data_dir, golden, "nomic-embed-text", "embeddinggemma") == 0
+    assert _run(data_dir, golden, "embeddinggemma/title", "nomic-embed-text") == 0
     out = capsys.readouterr().out
-    assert out.index("== Comparison ==") < out.index("== Against nomic-embed-text+status, in the first 5 ==")
-    test = _section(out, "Against nomic-embed-text+status, in the first 5")
+    against = "Against embeddinggemma/title+status, in the first 5"
+    assert out.index("== Comparison ==") < out.index(f"== {against} ==")
+    test = _section(out, against)
     assert "No tested candidate was run." in test
-    assert "embeddinggemma+status: gained " in test
-    assert test.strip().splitlines()[-1] == "Outcome: nothing was tested, so nomic-embed-text stays."
+    assert "nomic-embed-text+status: gained " in test
+    assert test.strip().splitlines()[-1] == "Outcome: nothing was tested, so embeddinggemma/title stays."
 
 
-def test_a_fusion_run_alone_isnt_tested_from_the_scenario(ollama, data_dir, golden, capsys):
+def test_a_fusion_run_alone_isnt_tested_from_the_scenario(ollama, data_dir, golden, capsys, table_in_51):
     """The fusion runs the current model too, but the two candidates before it weren't run."""
     ollama.models += ["embeddinggemma:latest"]
     assert _run(data_dir, golden, "nomic-embed-text + embeddinggemma") == 0

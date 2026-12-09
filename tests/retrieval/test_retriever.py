@@ -57,6 +57,12 @@ def test_question_is_embedded_with_the_prefix_the_index_records(tmp_path, fake_o
     assert fake_ollama.embedded == ["ask: body size"]
 
 
+def test_an_index_from_before_the_heading_setting_is_still_retrieved_from(tmp_path):
+    """Design Decision 3: retrieval doesn't read embedding_heading, so an older index keeps working."""
+    path = build_vector_index(CHUNKS, tmp_path / "index.db", {"embedding_heading": None})
+    assert _ids(_retrieve(path, "What does 404 mean?", 1)) == ["rfc9110-s15.5.5-p0"]
+
+
 def test_question_with_no_matching_words_still_gets_passages(index_path):
     assert len(_retrieve(index_path, "zzzzqqqq", 3)) == 3
 

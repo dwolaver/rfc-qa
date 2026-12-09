@@ -46,6 +46,7 @@ VECTOR_METADATA = {
     "embedding_max_tokens": 2048,
     "document_prefix": "search_document: ",
     "query_prefix": "search_query: ",
+    "embedding_heading": "line",
     "target_chunk_tokens": 1100,
 }
 
@@ -58,7 +59,10 @@ def build_vector_index(chunks, path, metadata=None, obsolete=None):
     """
     chunks = list(chunks)
     vectors = [
-        embedding.normalize(fake_vector(embedding.document_text(c, "search_document: "))) for c in chunks
+        embedding.normalize(
+            fake_vector(embedding.document_text(c, "search_document: ", embedding.HEADING_LINE))
+        )
+        for c in chunks
     ]
     recorded = {
         key: value for key, value in {**VECTOR_METADATA, **(metadata or {})}.items() if value is not None

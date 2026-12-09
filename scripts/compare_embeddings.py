@@ -128,13 +128,15 @@ class Fusion:
 Entry = Variant | Fusion
 
 # The prefixes each model card asks for. design.md in the compare-embedding-models change explains the
-# first six, and design.md in the compare-more-embeddings change the rest, the roles and the order in
-# which the tested candidates are taken.
+# first models, and design.md in the compare-more-embeddings change the rest. The current variant is
+# the one the index is built with (design.md in the switch-embedding-model change). Every other entry
+# is for information: none can be tested again on the golden questions that chose the current one, so
+# a candidate to test needs new questions.
 VARIANTS: tuple[Entry, ...] = (
-    Variant("nomic-embed-text", "nomic-embed-text", "search_document: ", "search_query: ", role=CURRENT),
-    Variant("embeddinggemma/title", "embeddinggemma", "", _GEMMA_QUERY, heading=HEADING_TITLE, role=TESTED),
-    Variant("embeddinggemma-2:270m", "embeddinggemma-2:270m", _GEMMA_DOCUMENT, _GEMMA_QUERY, role=TESTED),
-    Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma", role=TESTED),
+    Variant("embeddinggemma/title", "embeddinggemma", "", _GEMMA_QUERY, heading=HEADING_TITLE, role=CURRENT),
+    Variant("nomic-embed-text", "nomic-embed-text", "search_document: ", "search_query: "),
+    Variant("embeddinggemma-2:270m", "embeddinggemma-2:270m", _GEMMA_DOCUMENT, _GEMMA_QUERY),
+    Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma"),
     Variant("embeddinggemma", "embeddinggemma", _GEMMA_DOCUMENT, _GEMMA_QUERY),
     Variant("snowflake-arctic-embed2", "snowflake-arctic-embed2", "", "query: "),
     Variant("qwen3-embedding:4b", "qwen3-embedding:4b", "", _QWEN3_INSTRUCTION),

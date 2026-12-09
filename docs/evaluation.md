@@ -406,7 +406,7 @@ ranks and totals compare directly with keyword search's. It never changes the in
 From the repository root, with Ollama running and the models pulled:
 
 ```
-python -m scripts.compare_embeddings --variant nomic-embed-text
+python -m scripts.compare_embeddings --variant embeddinggemma/title
 ```
 
 Without `--variant` it runs every entry in the script's table, each with the prefixes its model card
@@ -432,11 +432,14 @@ Each entry in the table is a variant or a fusion.
 
 Each entry also has a role:
 
-- **current:** the choice the others are measured against;
+- **current:** the choice the others are measured against. It's `embeddinggemma/title`, which
+  embeds as the packaged `ingest.toml` does, so its ranks are the index's;
 - **tested:** a candidate, tested in table order. If `--variant` leaves out a tested candidate, the
   ones after it are reported for information, so that a run of some entries can't start the sequence
   over at a later candidate. The header says why;
-- **information:** reported in full, but not tested.
+- **information:** reported in full, but not tested. Every other entry is information now: none
+  can be tested again on the questions that chose the current variant, so a candidate to test needs
+  new questions.
 
 The output begins with what was compared:
 
@@ -522,7 +525,9 @@ The full output, with the questions each hybrid gains and loses, is in
 ### Testing more candidates
 
 Step 4's third change measured more candidates as queries run, with status-aware ranking on, against
-`nomic-embed-text`. The script's table holds them, with their roles:
+`nomic-embed-text`. The script's table held them, with these roles. They have moved since: the
+[switch to `embeddinggemma`](#switching-to-embeddinggemma) made `embeddinggemma/title` current and
+every other entry information.
 
 | Entry | Role | What it measures |
 | --- | --- | --- |
@@ -567,7 +572,8 @@ hybrid with keyword search matches `--method hybrid --fusion-k 60 --vector-weigh
   its expected section isn't in the first 20, and an obsolete section is, below the first 5. Its stale
   exposure is 0/16, against 1/16.
 - **The owner's review.** The owner accepted the higher trap rate.
-- **What happens next.** A follow-up change switches the index to it. Ingestion has to embed each chunk as `title: <heading> | text: <text>`.
+- **What happened next.** [The index switched to it](#switching-to-embeddinggemma), with ingestion
+  embedding each chunk as `title: <heading> | text: <text>`.
 
 The second candidate, `embeddinggemma-2:270m`, fails with 7 gained and 9 lost, which ends the
 sequence. The fusion wasn't tested. Its counts are reported for information.
@@ -589,6 +595,59 @@ Ollama, so they compare models rather than predict a CPU server's speed.
 
 The full output, with every question gained and lost, is in
 [`eval/experiments/compare-candidates-2026-12-09.txt`](../eval/experiments/compare-candidates-2026-12-09.txt).
+
+### Switching to embeddinggemma
+
+Step 4's fourth change switched the index to `embeddinggemma`, with each chunk's heading in its
+prompt's title field. The packaged `ingest.toml` sets `heading = "title"`, an empty document prefix
+and the question prefix `task: search result | query: `. Chunking didn't change, so the rebuilt
+index holds the same 5,261 chunks the comparison measured.
+
+**The rebuilt index reproduces the comparison exactly.** `score_retrieval.py`, with vector search
+and status-aware ranking as queries use them, gives every one of the 80 answerable questions the
+rank, trap and exposure that the `embeddinggemma/title+status` section of the comparison gives it.
+
+| Retrieval, status on | hit@1 | hit@5 | MRR | Trap rate | Stale exposure |
+| --- | --- | --- | --- | --- | --- |
+| `nomic-embed-text`, before | 28/80 | 53/80 | 0.48 | 1/16 | 1/16 |
+| `embeddinggemma`, title field | 30/80 | 60/80 | 0.52 | 2/16 | 0/16 |
+| Hybrid on the new index, k = 10, w = 2, for information | 31/80 | 56/80 | 0.52 | 1/16 | 0/16 |
+
+Hybrid search's settings were chosen with `nomic-embed-text` and weren't retuned. On the new index
+it finds 4 fewer questions in the first 5 than vector search, which stays the default.
+
+**One answer run, for information.** `llama3.2` answered the 100 questions from the new index. The
+table sets its counts beside [the v0.4.0 rescore](baselines.md#v040-rescored-on-100-questions),
+which used `nomic-embed-text`:
+
+| Measure | v0.4.0 rescore | `embeddinggemma` |
+| --- | --- | --- |
+| Cited an expected section | 44/80 | 52/80 |
+| Misses put down to retrieval | 27 | 20 |
+| Misses put down to generation | 9 | 8 |
+| Stale-trap answers citing an obsolete RFC | 0/16 | 0/16 |
+| Out-of-corpus questions declined | 14/20 | 9/20 |
+| Answerable questions declined | 4/80 | 3/80 |
+| Rejected answers | 0/100 | 2/100 |
+| Errors | 0/100 | 1/100 |
+
+By kind, an expected section was cited for 10/16 direct, 13/16 multi-section, 8/16 stale-trap, 8/16
+version-specific and 13/16 partial questions, against 8, 12, 6, 8 and 10 in the rescore.
+
+- **Citations improve with retrieval.** 7 fewer misses are put down to retrieval.
+- **Fewer out-of-corpus questions are declined.** The 6 the rescore answered are still answered.
+  Four more are answered now (`dns-over-https`, `json-object-decode`, `hsts-preload-list` and
+  `ssl3-poodle-attack`), and `socket-reuseaddr`'s answer is rejected. Whether the model declines
+  depends on the passages it's given, and closer passages give it more to answer from. Step 4's
+  abstention change tunes this on the model that will serve answers.
+- **One run, not a test.** Generation at temperature 0 isn't fully repeatable, and the switch was
+  decided by retrieval alone.
+
+Answer correctness wasn't graded. The step 4 release baseline grades it, once the cloud model is
+chosen. The retrieval runs are in
+[`eval/experiments/retrieval-embeddinggemma-2026-12-09.txt`](../eval/experiments/retrieval-embeddinggemma-2026-12-09.txt),
+and the answer run's report in
+[`eval/experiments/answers-embeddinggemma-2026-12-09.txt`](../eval/experiments/answers-embeddinggemma-2026-12-09.txt).
 
 ## Hybrid search
 

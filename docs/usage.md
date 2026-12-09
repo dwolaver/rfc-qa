@@ -27,7 +27,7 @@ code instead, see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Building the index
 
-Ingestion needs [Ollama](https://ollama.com) running with the `nomic-embed-text` embedding model. It
+Ingestion needs [Ollama](https://ollama.com) running with the `embeddinggemma` embedding model. It
 checks for both first, then downloads any missing RFCs into the data directory, cuts them into
 passages, embeds each passage, and builds the search index there as `index.db`. By default the data directory is your user data directory for `rfc-qa`:
 `~/.local/share/rfc-qa` on Linux (or under `$XDG_DATA_HOME` if that's set), `~/Library/Application
@@ -36,9 +36,13 @@ system. The first run needs network access to rfc-editor.org. Embedding the corp
 minute on a GPU, and longer on a CPU.
 
 ```
-ollama pull nomic-embed-text
+ollama pull embeddinggemma
 rfc-ingest
 ```
+
+An index built with `nomic-embed-text`, before this version, keeps working: a query embeds its
+question with the model its index records. Run `rfc-ingest` again to rebuild it with
+`embeddinggemma`.
 
 Ingestion also records which RFCs in the corpus are obsolete, from each RFC's `Obsoletes:` header, so
 that retrieval can rank them below the RFCs that replace them.
@@ -133,12 +137,13 @@ printed.
 ```
 $ rfc-ingest -v --data-dir /srv/rfc-qa
 INFO rfc_qa.ingestion.ingest: 59 RFCs in the manifest '.../rfc_qa/config/corpus.toml'
-INFO rfc_qa.ingestion.ingest: Embedding with nomic-embed-text, digest 0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f
+INFO rfc_qa.ingestion.ingest: Embedding with embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
 INFO rfc_qa.ingestion.rfc_downloader: Downloading RFC 9110 from https://www.rfc-editor.org/rfc/rfc9110.txt
 INFO rfc_qa.ingestion.ingest: Chunked 59 RFCs into 5261 chunks
-INFO rfc_qa.ingestion.ingest: Embedded 32 of 5261 chunks with nomic-embed-text
+INFO rfc_qa.ingestion.ingest: 24 RFCs in the corpus are obsoleted by others in it
+INFO rfc_qa.ingestion.ingest: Embedded 32 of 5261 chunks with embeddinggemma
 ...
-INFO rfc_qa.ingestion.ingest: Embedded 5261 of 5261 chunks with nomic-embed-text
+INFO rfc_qa.ingestion.ingest: Embedded 5261 of 5261 chunks with embeddinggemma
 INFO rfc_qa.retrieval.keyword_index: Writing 5261 chunks to the index at '/srv/rfc-qa/index.db'
 Indexed 59 RFCs into 5261 chunks. Largest chunk: 1760 characters.
 ```

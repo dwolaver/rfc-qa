@@ -50,6 +50,15 @@ All notable changes to this project are recorded here. The format follows
   new set aren't comparable with earlier baselines.
 - [Evaluation](docs/evaluation.md) gives the measured length of a 100-question answer run, about a
   minute, and no longer estimates how long a judge takes.
+- Ingestion embeds every passage with `embeddinggemma` instead of `nomic-embed-text`, with each
+  passage's heading in the title field of the model's prompt. Retrieval finds an expected section in
+  the first 5 passages for 60 of 80 answerable questions, against 53, as
+  [Switching to embeddinggemma](docs/evaluation.md#switching-to-embeddinggemma) shows. Run
+  `ollama pull embeddinggemma`, then `rfc-ingest` to rebuild the index. An index built before keeps
+  working until it's rebuilt.
+- **Breaking:** a custom `ingest.toml` needs the new `embedding_model.heading` setting: `line` to
+  embed each passage's heading on a line before its text, as before, or `title` to put it in the
+  model's title field.
 
 ## [0.4.0] - 2026-12-05
 
