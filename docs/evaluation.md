@@ -538,8 +538,11 @@ reverse (lost). The challenger wins only if
 > gained − lost ≥ ⌈2 · √(gained + lost)⌉
 
 If the two were equally good, each disagreement would be a coin flip, and the net would vary by about
-√(gained + lost). Two standard deviations is about a 95% test, and the extra margin allows for picking
-the best of several candidates first.
+√(gained + lost). The cutoff is a two-standard-deviation heuristic, not a calibrated 95% test. With few
+disagreements the approximation is loose: 4 gained and 0 lost passes, but under the coin-flip
+assumption that happens by chance 6.25% of the time one-sided, or 12.5% two-sided. Nor does the cutoff
+correct for picking the best of several candidates first, so a challenger chosen from many has a
+better chance of passing by luck than one tested alone.
 
 | Questions they disagree on | Net gain needed |
 | --- | --- |

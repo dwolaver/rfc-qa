@@ -63,9 +63,11 @@ beats the current choice only if gained − lost ≥ ⌈2·√(gained + lost)⌉
 | 16 | 8 |
 | 25 | 10 |
 
-Two standard deviations is about a 95% two-sided test, which is stricter than the one-sided question
-being asked. The extra strictness allows for choosing the best of several candidates before testing
-it. In the first comparison, the rankings disagreed with `nomic-embed-text + keyword` on 2 to 10 of
+The cutoff is a two-standard-deviation heuristic, not a calibrated 95% test. With few disagreements
+the normal approximation is loose: 4 gained and 0 lost passes, but under the fair-coin null that has
+probability 6.25% one-sided, or 12.5% two-sided. The cutoff also doesn't correct for choosing the best
+of several candidates before testing it, so a challenger chosen from many has a better chance of
+passing by luck than one tested alone. In the first comparison, the rankings disagreed with `nomic-embed-text + keyword` on 2 to 10 of
 33 questions, so on 80 questions the needed net gain is expected to be about 5 to 10.
 
 *Alternatives:* a fixed margin of 0.04, 4 of 80, which the owner first set as a rough guess. It's
