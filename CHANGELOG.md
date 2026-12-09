@@ -15,6 +15,9 @@ All notable changes to this project are recorded here. The format follows
 - The v0.4.0 baseline in [Baselines](docs/baselines.md): retrieval, citation and answer correctness
   scores for the v0.4.0 release, with its answer run and the owner's hand grades of all 88 key facts
   in `eval/baselines/v0.4.0/`, compared with the v0.3.0 baseline.
+- v0.4.0 rescored on the 100-question golden set in [Baselines](docs/baselines.md), the starting point
+  for the rest of roadmap step 4, with its answer run and the owner's hand grades of all 259 graded
+  facts in `eval/baselines/v0.4.0/`.
 
 ### Changed
 
@@ -34,6 +37,8 @@ All notable changes to this project are recorded here. The format follows
   questions, and 20 `out-of-corpus`. Facts that stated more than one claim or carried a qualifier
   are split or trimmed, and `rfc5246-replaced` now asks "Why was TLS 1.2 replaced?". Scores on the
   new set aren't comparable with earlier baselines.
+- [Evaluation](docs/evaluation.md) gives the measured length of a 100-question answer run, about a
+  minute, and no longer estimates how long a judge takes.
 
 ## [0.4.0] - 2026-12-05
 

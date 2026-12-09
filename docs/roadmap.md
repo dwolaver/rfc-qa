@@ -75,10 +75,14 @@ Step 4 comes before the HTTP API, so the API serves answers that have been measu
 from the model it will run, and that decline when the passages don't support them. Its changes are
 in this order, because each depends on the ones before it:
 
-1. **Grow the golden set.** The owner writes the new questions, with more out-of-corpus questions in
-   particular. With about 8 questions of each kind, a difference of one or two is noise, and 7
-   out-of-corpus questions are too few to measure abstention. This comes first because every later
-   change in the step is measured on the larger set.
+1. **Grow the golden set** (complete). The set grew from 40 questions to 100: 16 of each answerable
+   kind, including a new `partial` kind whose gap the answer should say the RFCs don't cover, and 20
+   out-of-corpus questions. With about 8 questions of each kind, a difference of one or two was
+   noise, and 7 out-of-corpus questions were too few to measure abstention. This comes first because
+   every later change in the step is measured on the larger set.
+   [v0.4.0, rescored on 100 questions](baselines.md#v040-rescored-on-100-questions) is the starting
+   point: hit@5 53/80, 44/80 answers citing an expected section, 14/20 out-of-corpus questions
+   declined, and 51 of 259 facts stated. No partial answer says what the RFCs don't cover.
 2. **Repeat the embeddings comparison** on the larger set, to confirm `nomic-embed-text` or replace
    it, and measure hybrid search again against vector search alone, with the same rule. It depends on
    change 1, because on the current set the models, and the two methods, differ by about as much as

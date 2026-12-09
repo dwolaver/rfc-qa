@@ -1,0 +1,2353 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "answers-20261209T013830Z.jsonl"
+run_sha256 = "a93d0040f3dd9c7a38bb2270b69318bd8c975ba99d4941e8d917a713a91fc250"
+
+# Verdicts already filled in were carried over from this sheet, for answers that didn't change.
+[carried_from]
+sheet = "eval/baselines/v0.4.0/answers-20261206T003617Z.grades.toml"
+sha256 = "927f68db6acc1f99c24ad5d02e00e04de932651c6efd73fba66d843e0684209d"
+
+[[grade]]
+id = "api-error-details"
+fact = 1
+question = "How can an HTTP API return a machine-readable description of what went wrong?"
+answer = """
+An HTTP API can return a machine-readable description of what went wrong by including problem details in the response, which can be in JSON or XML format, and can be negotiated using proactive negotiation or the Accept-Language request header field."""
+key_fact = "An error response can carry a problem details object"
+verdict = "stated"
+
+[[grade]]
+id = "api-error-details"
+fact = 2
+question = "How can an HTTP API return a machine-readable description of what went wrong?"
+answer = """
+An HTTP API can return a machine-readable description of what went wrong by including problem details in the response, which can be in JSON or XML format, and can be negotiated using proactive negotiation or the Accept-Language request header field."""
+key_fact = "The response uses a problem details media type, such as application/problem+json or application/problem+xml"
+verdict = "missing"
+
+[[grade]]
+id = "api-error-details"
+fact = 3
+question = "How can an HTTP API return a machine-readable description of what went wrong?"
+answer = """
+An HTTP API can return a machine-readable description of what went wrong by including problem details in the response, which can be in JSON or XML format, and can be negotiated using proactive negotiation or the Accept-Language request header field."""
+key_fact = "The problem type is identified by a URI"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-data-in-syn"
+fact = 1
+question = "How can a TCP client send data in its SYN so it doesn't wait a round trip?"
+answer = """
+The client can include data in the SYN packet if the response data is readily available."""
+key_fact = "It uses TCP Fast Open (TFO)"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-data-in-syn"
+fact = 2
+question = "How can a TCP client send data in its SYN so it doesn't wait a round trip?"
+answer = """
+The client can include data in the SYN packet if the response data is readily available."""
+key_fact = "The client gets a Fast Open cookie from the server in an earlier connection"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-data-in-syn"
+fact = 3
+question = "How can a TCP client send data in its SYN so it doesn't wait a round trip?"
+answer = """
+The client can include data in the SYN packet if the response data is readily available."""
+key_fact = "The client sends its data in the SYN along with the cookie"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-data-in-syn"
+fact = 4
+question = "How can a TCP client send data in its SYN so it doesn't wait a round trip?"
+answer = """
+The client can include data in the SYN packet if the response data is readily available."""
+key_fact = "Applications must explicitly request to use TFO"
+verdict = "missing"
+
+[[grade]]
+id = "tls-application-protocol"
+fact = 1
+question = "How does a TLS client tell the server which application protocol it wants to speak on the connection?"
+answer = """
+The client sends the list of supported application protocols as part of the TLS ClientHello message."""
+key_fact = "It uses the ALPN (Application-Layer Protocol Negotiation) TLS extension"
+verdict = "missing"
+
+[[grade]]
+id = "tls-application-protocol"
+fact = 2
+question = "How does a TLS client tell the server which application protocol it wants to speak on the connection?"
+answer = """
+The client sends the list of supported application protocols as part of the TLS ClientHello message."""
+key_fact = "The client lists the protocols it supports in its ClientHello"
+verdict = "stated"
+
+[[grade]]
+id = "tls-application-protocol"
+fact = 3
+question = "How does a TLS client tell the server which application protocol it wants to speak on the connection?"
+answer = """
+The client sends the list of supported application protocols as part of the TLS ClientHello message."""
+key_fact = "The server picks one protocol and returns it in its ServerHello"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-blind-reset"
+fact = 1
+question = "How does a TCP endpoint protect itself from an attacker who injects a spoofed RST without seeing the traffic?"
+answer = """
+A TCP endpoint protects itself from an attacker who injects a spoofed RST without seeing the traffic by validating that the sequence number of the incoming RST segment exactly matches the sequence number that is next expected."""
+key_fact = "An RST resets the connection only if its sequence number exactly matches the next expected sequence number (RCV.NXT)"
+verdict = "stated"
+
+[[grade]]
+id = "tcp-blind-reset"
+fact = 2
+question = "How does a TCP endpoint protect itself from an attacker who injects a spoofed RST without seeing the traffic?"
+answer = """
+A TCP endpoint protects itself from an attacker who injects a spoofed RST without seeing the traffic by validating that the sequence number of the incoming RST segment exactly matches the sequence number that is next expected."""
+key_fact = "An RST that is in the window but not an exact match gets a challenge ACK instead of a reset"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-blind-reset"
+fact = 3
+question = "How does a TCP endpoint protect itself from an attacker who injects a spoofed RST without seeing the traffic?"
+answer = """
+A TCP endpoint protects itself from an attacker who injects a spoofed RST without seeing the traffic by validating that the sequence number of the incoming RST segment exactly matches the sequence number that is next expected."""
+key_fact = "An RST outside the receive window is silently dropped"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-close"
+fact = 1
+question = "What are the reasons that a websocket is closed?"
+answer = """
+A WebSocket connection may be closed due to a status code indicating a reason for closure, or if the underlying TCP connection is closed."""
+key_fact = "Either endpoint can start closing the connection"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-close"
+fact = 2
+question = "What are the reasons that a websocket is closed?"
+answer = """
+A WebSocket connection may be closed due to a status code indicating a reason for closure, or if the underlying TCP connection is closed."""
+key_fact = "A Close frame can carry a status code that gives the reason for closing"
+verdict = "stated"
+
+[[grade]]
+id = "websocket-close"
+fact = 3
+question = "What are the reasons that a websocket is closed?"
+answer = """
+A WebSocket connection may be closed due to a status code indicating a reason for closure, or if the underlying TCP connection is closed."""
+key_fact = "The RFC pre-defines status codes for specific reasons, and naming any of them states this fact: normal closure, going away, protocol error, unacceptable data type, data inconsistent with its message type, policy violation, message too big, missing extension, or an unexpected server condition"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-data-framing"
+fact = 1
+question = "How is data laid out when it is sent over a WebSocket connection?"
+answer = """
+Data is encapsulated in a WebSocket frame as defined in Section 5.2, and may be fragmented into multiple frames if the data is large or not available in its entirety at the point of sending."""
+key_fact = "Data is sent as a sequence of frames"
+verdict = "stated"
+
+[[grade]]
+id = "websocket-data-framing"
+fact = 2
+question = "How is data laid out when it is sent over a WebSocket connection?"
+answer = """
+Data is encapsulated in a WebSocket frame as defined in Section 5.2, and may be fragmented into multiple frames if the data is large or not available in its entirety at the point of sending."""
+key_fact = "Each frame has a header, including an opcode and a payload length, before the payload data"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-data-framing"
+fact = 3
+question = "How is data laid out when it is sent over a WebSocket connection?"
+answer = """
+Data is encapsulated in a WebSocket frame as defined in Section 5.2, and may be fragmented into multiple frames if the data is large or not available in its entirety at the point of sending."""
+key_fact = "A client masks every frame it sends to the server"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-data-framing"
+fact = 4
+question = "How is data laid out when it is sent over a WebSocket connection?"
+answer = """
+Data is encapsulated in a WebSocket frame as defined in Section 5.2, and may be fragmented into multiple frames if the data is large or not available in its entirety at the point of sending."""
+key_fact = "A server never masks the frames it sends to the client"
+verdict = "missing"
+
+[[grade]]
+id = "http-header-format"
+fact = 1
+question = "Can I use JSON for an HTTP request header?"
+answer = """
+No, the HTTP request method token is a token, not a JSON object."""
+key_fact = "HTTP Structured Fields were designed not to use JSON, and need their own parser and serializer"
+verdict = "missing"
+
+[[grade]]
+id = "http-header-format"
+fact = 2
+question = "Can I use JSON for an HTTP request header?"
+answer = """
+No, the HTTP request method token is a token, not a JSON object."""
+key_fact = "JSON causes interoperability problems in HTTP fields, and naming any of them states this fact: large numbers, objects with duplicate members, Unicode strings (e.g., in comparison), or nesting to arbitrary depths"
+verdict = "missing"
+
+[[grade]]
+id = "http2-changes"
+fact = 1
+question = "What changed in HTTP/2 since its first version?"
+answer = """
+HTTP/2 introduced a multiplexed session layer on top of the existing TLS and TCP protocols for exchanging concurrent HTTP messages with efficient field compression and server push."""
+key_fact = "The revision made substantive changes, and naming any of them states this fact: use of TLS 1.3 is defined, the RFC 7540 priority scheme is deprecated, the HTTP/1.1 Upgrade mechanism is deprecated, field name and value validation is narrowed, experimental setting and frame type codepoints are open for general use, connection-specific header fields are identified more precisely, Host and :authority may no longer disagree, or the rules for Dynamic Table Size Updates are clarified"
+verdict = "missing"
+
+[[grade]]
+id = "http3-control-stream-frames"
+fact = 1
+question = "Which HTTP/3 frame types are valid on a control stream?"
+answer = """
+The SETTINGS frame and all other frames"""
+key_fact = "CANCEL_PUSH frames are allowed on the control stream"
+verdict = "missing"
+
+[[grade]]
+id = "http3-control-stream-frames"
+fact = 2
+question = "Which HTTP/3 frame types are valid on a control stream?"
+answer = """
+The SETTINGS frame and all other frames"""
+key_fact = "SETTINGS frames are allowed on the control stream"
+verdict = "stated"
+
+[[grade]]
+id = "http3-control-stream-frames"
+fact = 3
+question = "Which HTTP/3 frame types are valid on a control stream?"
+answer = """
+The SETTINGS frame and all other frames"""
+key_fact = "GOAWAY frames are allowed on the control stream"
+verdict = "missing"
+
+[[grade]]
+id = "http3-control-stream-frames"
+fact = 4
+question = "Which HTTP/3 frame types are valid on a control stream?"
+answer = """
+The SETTINGS frame and all other frames"""
+key_fact = "MAX_PUSH_ID frames are allowed on the control stream"
+verdict = "missing"
+
+[[grade]]
+id = "http2-hpack-sensitive-header"
+fact = 1
+question = "How does HTTP/2 keep a sensitive header value out of the compression table?"
+answer = """
+By attributing field values to an entity that created them, and only allowing that entity to extract the value."""
+key_fact = "The encoder sends the field as a never-indexed literal"
+verdict = "missing"
+
+[[grade]]
+id = "http2-hpack-sensitive-header"
+fact = 2
+question = "How does HTTP/2 keep a sensitive header value out of the compression table?"
+answer = """
+By attributing field values to an entity that created them, and only allowing that entity to extract the value."""
+key_fact = "A never-indexed literal leaves the dynamic table unchanged"
+verdict = "missing"
+
+[[grade]]
+id = "http2-hpack-sensitive-header"
+fact = 3
+question = "How does HTTP/2 keep a sensitive header value out of the compression table?"
+answer = """
+By attributing field values to an entity that created them, and only allowing that entity to extract the value."""
+key_fact = "An intermediary must forward the field with the same never-indexed representation"
+verdict = "missing"
+
+[[grade]]
+id = "http-alt-services"
+fact = 1
+question = "How does a server tell a browser it can also be reached over a different protocol or port?"
+answer = """
+A server can tell a browser it can also be reached over a different protocol or port by advertising an alternative service, which includes an explicit port number."""
+key_fact = "The server adds an Alt-Svc header field to its responses"
+verdict = "missing"
+
+[[grade]]
+id = "http-alt-services"
+fact = 2
+question = "How does a server tell a browser it can also be reached over a different protocol or port?"
+answer = """
+A server can tell a browser it can also be reached over a different protocol or port by advertising an alternative service, which includes an explicit port number."""
+key_fact = "Each alternative names a protocol and a port, with an optional host"
+verdict = "missing"
+
+[[grade]]
+id = "http-alt-services"
+fact = 3
+question = "How does a server tell a browser it can also be reached over a different protocol or port?"
+answer = """
+A server can tell a browser it can also be reached over a different protocol or port by advertising an alternative service, which includes an explicit port number."""
+key_fact = "The client can open a new connection to an advertised alternative"
+verdict = "missing"
+
+[[grade]]
+id = "http-alt-services"
+fact = 4
+question = "How does a server tell a browser it can also be reached over a different protocol or port?"
+answer = """
+A server can tell a browser it can also be reached over a different protocol or port by advertising an alternative service, which includes an explicit port number."""
+key_fact = "Over HTTP/2, the server should send an ALTSVC frame instead"
+verdict = "missing"
+
+[[grade]]
+id = "web-linking-resources"
+fact = 1
+question = "How can an HTTP response point to related resources without putting links in the body?"
+answer = """
+An HTTP response can point to related resources by using the Link header field with an anchor parameter that contains a URI-Reference, as defined in [RFC3986], Section 4.1, or by using a URI reference that is resolved to its absolute form to obtain the target URI, as described in [RFC 9110], Section 7.1, and sending a request message containing enough components of the parsed target URI to enable recipients to identify that same resource."""
+key_fact = "The server sends a Link header field in the response"
+verdict = "stated"
+
+[[grade]]
+id = "web-linking-resources"
+fact = 2
+question = "How can an HTTP response point to related resources without putting links in the body?"
+answer = """
+An HTTP response can point to related resources by using the Link header field with an anchor parameter that contains a URI-Reference, as defined in [RFC3986], Section 4.1, or by using a URI reference that is resolved to its absolute form to obtain the target URI, as described in [RFC 9110], Section 7.1, and sending a request message containing enough components of the parsed target URI to enable recipients to identify that same resource."""
+key_fact = "Each link gives the target URI in angle brackets"
+verdict = "missing"
+
+[[grade]]
+id = "web-linking-resources"
+fact = 3
+question = "How can an HTTP response point to related resources without putting links in the body?"
+answer = """
+An HTTP response can point to related resources by using the Link header field with an anchor parameter that contains a URI-Reference, as defined in [RFC3986], Section 4.1, or by using a URI reference that is resolved to its absolute form to obtain the target URI, as described in [RFC 9110], Section 7.1, and sending a request message containing enough components of the parsed target URI to enable recipients to identify that same resource."""
+key_fact = "Parameters after the URI, such as rel, describe the link"
+verdict = "missing"
+
+[[grade]]
+id = "http-status-code-429"
+fact = 1
+question = "How should a server tell a client it is sending requests too fast?"
+answer = """
+A server can tell a client it is sending requests too fast by returning a 429 Too Many Requests status code, along with a Retry-After header indicating how long to wait before making a new request."""
+key_fact = "The server responds with 429 (Too Many Requests)"
+verdict = "stated"
+
+[[grade]]
+id = "http-status-code-429"
+fact = 2
+question = "How should a server tell a client it is sending requests too fast?"
+answer = """
+A server can tell a client it is sending requests too fast by returning a 429 Too Many Requests status code, along with a Retry-After header indicating how long to wait before making a new request."""
+key_fact = "The response should contain details about the condition"
+verdict = "missing"
+
+[[grade]]
+id = "http-status-code-429"
+fact = 3
+question = "How should a server tell a client it is sending requests too fast?"
+answer = """
+A server can tell a client it is sending requests too fast by returning a 429 Too Many Requests status code, along with a Retry-After header indicating how long to wait before making a new request."""
+key_fact = "The response can contain a Retry-After header"
+verdict = "stated"
+
+[[grade]]
+id = "http-status-code-429"
+fact = 4
+question = "How should a server tell a client it is sending requests too fast?"
+answer = """
+A server can tell a client it is sending requests too fast by returning a 429 Too Many Requests status code, along with a Retry-After header indicating how long to wait before making a new request."""
+key_fact = "RFC 6585 doesn't define how the server identifies the user or counts requests"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-explicit-congestion"
+fact = 1
+question = "How do two TCP endpoints agree to use Explicit Congestion Notification?"
+answer = """
+The passage does not specify how two TCP endpoints agree to use Explicit Congestion Notification. It only states that a TCP endpoint SHOULD implement ECN as described in RFC 3168."""
+key_fact = "The SYN carries the ECE and CWR flags"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-explicit-congestion"
+fact = 2
+question = "How do two TCP endpoints agree to use Explicit Congestion Notification?"
+answer = """
+The passage does not specify how two TCP endpoints agree to use Explicit Congestion Notification. It only states that a TCP endpoint SHOULD implement ECN as described in RFC 3168."""
+key_fact = "The SYN-ACK carries only ECE"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-explicit-congestion"
+fact = 3
+question = "How do two TCP endpoints agree to use Explicit Congestion Notification?"
+answer = """
+The passage does not specify how two TCP endpoints agree to use Explicit Congestion Notification. It only states that a TCP endpoint SHOULD implement ECN as described in RFC 3168."""
+key_fact = "A host may send an ECN-setup SYN-ACK only after receiving an ECN-setup SYN"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-explicit-congestion"
+fact = 4
+question = "How do two TCP endpoints agree to use Explicit Congestion Notification?"
+answer = """
+The passage does not specify how two TCP endpoints agree to use Explicit Congestion Notification. It only states that a TCP endpoint SHOULD implement ECN as described in RFC 3168."""
+key_fact = "A host sets ECT on data packets only after both sides have sent ECN-setup packets"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-lost-segment-detection"
+fact = 1
+question = "How can TCP detect a lost segment without waiting for three duplicate ACKs?"
+answer = """
+TCP can detect a lost segment without waiting for three duplicate ACKs by sending an immediate duplicate ACK when it receives a data segment above a gap in the sequence space, as specified in RFC 5681 section 4.2."""
+key_fact = "When a segment is delivered out of order, the segments sent before it are inferred to be lost or reordered"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-lost-segment-detection"
+fact = 2
+question = "How can TCP detect a lost segment without waiting for three duplicate ACKs?"
+answer = """
+TCP can detect a lost segment without waiting for three duplicate ACKs by sending an immediate duplicate ACK when it receives a data segment above a gap in the sequence space, as specified in RFC 5681 section 4.2."""
+key_fact = "RACK infers loss from the time each segment was sent"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-lost-segment-detection"
+fact = 3
+question = "How can TCP detect a lost segment without waiting for three duplicate ACKs?"
+answer = """
+TCP can detect a lost segment without waiting for three duplicate ACKs by sending an immediate duplicate ACK when it receives a data segment above a gap in the sequence space, as specified in RFC 5681 section 4.2."""
+key_fact = "A segment is marked lost when the latest RTT plus a reordering window has passed since it was sent"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-lost-segment-detection"
+fact = 4
+question = "How can TCP detect a lost segment without waiting for three duplicate ACKs?"
+answer = """
+TCP can detect a lost segment without waiting for three duplicate ACKs by sending an immediate duplicate ACK when it receives a data segment above a gap in the sequence space, as specified in RFC 5681 section 4.2."""
+key_fact = "RACK also detects lost retransmissions"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-newreno-multiple-losses"
+fact = 1
+question = "How does TCP NewReno handle several lost segments in one window?"
+answer = """
+TCP NewReno handles several lost segments in one window by waiting for three duplicate ACKs to determine if multiple losses in the same window have occurred, and then avoiding taking a retransmit timeout or making multiple congestion window reductions due to such an event."""
+key_fact = "On a partial ACK, which covers some but not all of the outstanding data, the sender retransmits the first unacknowledged segment"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-newreno-multiple-losses"
+fact = 2
+question = "How does TCP NewReno handle several lost segments in one window?"
+answer = """
+TCP NewReno handles several lost segments in one window by waiting for three duplicate ACKs to determine if multiple losses in the same window have occurred, and then avoiding taking a retransmit timeout or making multiple congestion window reductions due to such an event."""
+key_fact = "After a partial ACK, the sender stays in fast recovery"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-newreno-multiple-losses"
+fact = 3
+question = "How does TCP NewReno handle several lost segments in one window?"
+answer = """
+TCP NewReno handles several lost segments in one window by waiting for three duplicate ACKs to determine if multiple losses in the same window have occurred, and then avoiding taking a retransmit timeout or making multiple congestion window reductions due to such an event."""
+key_fact = "Fast recovery ends when an ACK covers all the data that was outstanding when it began"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-newreno-multiple-losses"
+fact = 4
+question = "How does TCP NewReno handle several lost segments in one window?"
+answer = """
+TCP NewReno handles several lost segments in one window by waiting for three duplicate ACKs to determine if multiple losses in the same window have occurred, and then avoiding taking a retransmit timeout or making multiple congestion window reductions due to such an event."""
+key_fact = "This avoids a retransmission timeout and repeated congestion window cuts"
+verdict = "stated"
+
+[[grade]]
+id = "cookie-scope"
+fact = 1
+question = "How do a cookie's Domain and Path attributes limit which requests it is sent with?"
+answer = """
+A cookie's Domain attribute specifies those hosts to which the cookie will be sent, and a cookie's Path attribute specifies those paths within a given host to which the cookie will be sent."""
+key_fact = "With a Domain attribute, the cookie is sent to that domain and its subdomains"
+verdict = "missing"
+
+[[grade]]
+id = "cookie-scope"
+fact = 2
+question = "How do a cookie's Domain and Path attributes limit which requests it is sent with?"
+answer = """
+A cookie's Domain attribute specifies those hosts to which the cookie will be sent, and a cookie's Path attribute specifies those paths within a given host to which the cookie will be sent."""
+key_fact = "Without a Domain attribute, the cookie is sent only to the origin server"
+verdict = "missing"
+
+[[grade]]
+id = "cookie-scope"
+fact = 3
+question = "How do a cookie's Domain and Path attributes limit which requests it is sent with?"
+answer = """
+A cookie's Domain attribute specifies those hosts to which the cookie will be sent, and a cookie's Path attribute specifies those paths within a given host to which the cookie will be sent."""
+key_fact = "The cookie is sent only when the request path matches the Path attribute or is below it"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-open-close"
+fact = 1
+question = "How is a WebSocket connection opened, and how is it closed cleanly?"
+answer = """
+A WebSocket connection is opened by establishing a TCP connection and sending a WebSocket connection opening handshake. A WebSocket connection is closed cleanly by closing the underlying TCP connection using a method that cleanly closes the TCP connection, discarding any trailing bytes, and waiting for a TCP Close from the server."""
+key_fact = "The client opens the connection with an HTTP Upgrade request"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-open-close"
+fact = 2
+question = "How is a WebSocket connection opened, and how is it closed cleanly?"
+answer = """
+A WebSocket connection is opened by establishing a TCP connection and sending a WebSocket connection opening handshake. A WebSocket connection is closed cleanly by closing the underlying TCP connection using a method that cleanly closes the TCP connection, discarding any trailing bytes, and waiting for a TCP Close from the server."""
+key_fact = "To close cleanly, either peer sends a Close frame"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-open-close"
+fact = 3
+question = "How is a WebSocket connection opened, and how is it closed cleanly?"
+answer = """
+A WebSocket connection is opened by establishing a TCP connection and sending a WebSocket connection opening handshake. A WebSocket connection is closed cleanly by closing the underlying TCP connection using a method that cleanly closes the TCP connection, discarding any trailing bytes, and waiting for a TCP Close from the server."""
+key_fact = "The other peer answers with its own Close frame"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-open-close"
+fact = 4
+question = "How is a WebSocket connection opened, and how is it closed cleanly?"
+answer = """
+A WebSocket connection is opened by establishing a TCP connection and sending a WebSocket connection opening handshake. A WebSocket connection is closed cleanly by closing the underlying TCP connection using a method that cleanly closes the TCP connection, discarding any trailing bytes, and waiting for a TCP Close from the server."""
+key_fact = "After the Close frames, the underlying TCP connection is closed"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-message-fragmenting"
+fact = 1
+question = "How are large WebSocket messages chunked and reassembled?"
+answer = """
+Large WebSocket messages are chunked by dividing the message into contiguous data ranges, and each chunk is transmitted in a separate UDP datagram. The sender creates DTLSHandshake messages with the same message_seq value as the original message, labeled with the fragment_offset and fragment_length. The receiver processes each handshake message fragment, either by buffering it until the entire message is received or by processing any in-order portions of the message."""
+key_fact = "A message can be split into several frames, called fragments"
+verdict = "contradicted"
+
+[[grade]]
+id = "websocket-message-fragmenting"
+fact = 2
+question = "How are large WebSocket messages chunked and reassembled?"
+answer = """
+Large WebSocket messages are chunked by dividing the message into contiguous data ranges, and each chunk is transmitted in a separate UDP datagram. The sender creates DTLSHandshake messages with the same message_seq value as the original message, labeled with the fragment_offset and fragment_length. The receiver processes each handshake message fragment, either by buffering it until the entire message is received or by processing any in-order portions of the message."""
+key_fact = "The last fragment is marked by the FIN bit"
+verdict = "missing"
+
+[[grade]]
+id = "websocket-message-fragmenting"
+fact = 3
+question = "How are large WebSocket messages chunked and reassembled?"
+answer = """
+Large WebSocket messages are chunked by dividing the message into contiguous data ranges, and each chunk is transmitted in a separate UDP datagram. The sender creates DTLSHandshake messages with the same message_seq value as the original message, labeled with the fragment_offset and fragment_length. The receiver processes each handshake message fragment, either by buffering it until the entire message is received or by processing any in-order portions of the message."""
+key_fact = "The receiver rebuilds the message by joining the fragments' application data in order"
+verdict = "contradicted"
+
+[[grade]]
+id = "tcp-selective-ack"
+fact = 1
+question = "In the TCP selective acknowledgement specification, RFC 2018, what are the responsibilities of the data receiver?"
+answer = """
+The data receiver is responsible for sending back SACK packets to the sender informing the sender of data that has been received, and for discarding data in its queue that has not been acknowledged to the data sender, even if the data has already been reported in a SACK option."""
+key_fact = "The receiver may send SACK options only if it received a SACK-Permitted option on the SYN"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-selective-ack"
+fact = 2
+question = "In the TCP selective acknowledgement specification, RFC 2018, what are the responsibilities of the data receiver?"
+answer = """
+The data receiver is responsible for sending back SACK packets to the sender informing the sender of data that has been received, and for discarding data in its queue that has not been acknowledged to the data sender, even if the data has already been reported in a SACK option."""
+key_fact = "The first SACK block must report the block holding the segment that triggered the ACK"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-selective-ack"
+fact = 3
+question = "In the TCP selective acknowledgement specification, RFC 2018, what are the responsibilities of the data receiver?"
+answer = """
+The data receiver is responsible for sending back SACK packets to the sender informing the sender of data that has been received, and for discarding data in its queue that has not been acknowledged to the data sender, even if the data has already been reported in a SACK option."""
+key_fact = "The receiver may later discard data it has already reported in a SACK"
+verdict = "stated"
+
+[[grade]]
+id = "cookies-management"
+fact = 1
+question = "What does a server do to set a cookie, and what does the user agent do when it receives one?"
+answer = """
+A server sets a cookie by sending a Set-Cookie header in an HTTP response. The user agent receives the cookie and stores it in its cookie store, and then returns the cookie in subsequent HTTP requests within the scope of the cookie."""
+key_fact = "The server sends the cookie in a Set-Cookie header of its HTTP response"
+verdict = "stated"
+
+[[grade]]
+id = "cookies-management"
+fact = 2
+question = "What does a server do to set a cookie, and what does the user agent do when it receives one?"
+answer = """
+A server sets a cookie by sending a Set-Cookie header in an HTTP response. The user agent receives the cookie and stores it in its cookie store, and then returns the cookie in subsequent HTTP requests within the scope of the cookie."""
+key_fact = "The user agent parses the Set-Cookie header"
+verdict = "missing"
+
+[[grade]]
+id = "cookies-management"
+fact = 3
+question = "What does a server do to set a cookie, and what does the user agent do when it receives one?"
+answer = """
+A server sets a cookie by sending a Set-Cookie header in an HTTP response. The user agent receives the cookie and stores it in its cookie store, and then returns the cookie in subsequent HTTP requests within the scope of the cookie."""
+key_fact = "The user agent stores the cookie's name and value"
+verdict = "missing"
+
+[[grade]]
+id = "cookies-management"
+fact = 4
+question = "What does a server do to set a cookie, and what does the user agent do when it receives one?"
+answer = """
+A server sets a cookie by sending a Set-Cookie header in an HTTP response. The user agent receives the cookie and stores it in its cookie store, and then returns the cookie in subsequent HTTP requests within the scope of the cookie."""
+key_fact = "The user agent also stores attributes of the cookie, such as its expiry time, domain or path"
+verdict = "missing"
+
+[[grade]]
+id = "patch-headers"
+fact = 1
+question = "How does a client learn which patch formats a server accepts, and how does it say which format it's sending?"
+answer = """
+A client learns which patch formats a server accepts by checking the Accept-Patch header in the OPTIONS response. The client specifies the patch format it's sending by including it in the Accept-Patch header."""
+key_fact = "The server lists the patch formats it accepts in an Accept-Patch response header"
+verdict = "stated"
+
+[[grade]]
+id = "patch-headers"
+fact = 2
+question = "How does a client learn which patch formats a server accepts, and how does it say which format it's sending?"
+answer = """
+A client learns which patch formats a server accepts by checking the Accept-Patch header in the OPTIONS response. The client specifies the patch format it's sending by including it in the Accept-Patch header."""
+key_fact = "Accept-Patch should appear in the response to an OPTIONS request"
+verdict = "stated"
+
+[[grade]]
+id = "patch-headers"
+fact = 3
+question = "How does a client learn which patch formats a server accepts, and how does it say which format it's sending?"
+answer = """
+A client learns which patch formats a server accepts by checking the Accept-Patch header in the OPTIONS response. The client specifies the patch format it's sending by including it in the Accept-Patch header."""
+key_fact = "The client identifies its patch document's format by a media type"
+verdict = "contradicted"
+
+[[grade]]
+id = "alpn-design-security"
+fact = 1
+question = "Why does ALPN send the protocol choice in the clear, and what risk does that create?"
+answer = """
+ALPN sends the protocol choice in the clear to avoid introducing false confidence about the ability to hide the negotiated protocol in advance of establishing the connection."""
+key_fact = "It is in the clear so that network elements can give the connection differentiated service when the port doesn't identify the protocol"
+verdict = "missing"
+
+[[grade]]
+id = "alpn-design-security"
+fact = 2
+question = "Why does ALPN send the protocol choice in the clear, and what risk does that create?"
+answer = """
+ALPN sends the protocol choice in the clear to avoid introducing false confidence about the ability to hide the negotiated protocol in advance of establishing the connection."""
+key_fact = "In TLS 1.2 and below, the client sends the protocol identifiers in the clear"
+verdict = "missing"
+
+[[grade]]
+id = "alpn-design-security"
+fact = 3
+question = "Why does ALPN send the protocol choice in the clear, and what risk does that create?"
+answer = """
+ALPN sends the protocol choice in the clear to avoid introducing false confidence about the ability to hide the negotiated protocol in advance of establishing the connection."""
+key_fact = "Protocol identifiers sent in the clear can leak private information about the user"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-fast-open-attacks"
+fact = 1
+question = "What are some attacks on the TCP Fast Open protocol?"
+answer = """
+Amplified Reflection Attack and ACK-division attacks"""
+key_fact = "Floods of SYNs with data, using valid cookies, can exhaust the server's CPU and memory"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-fast-open-attacks"
+fact = 2
+question = "What are some attacks on the TCP Fast Open protocol?"
+answer = """
+Amplified Reflection Attack and ACK-division attacks"""
+key_fact = "Spoofed SYNs with data can make servers send larger responses to a victim, an amplified reflection attack"
+verdict = "stated"
+
+[[grade]]
+id = "http-cache-control-no-store"
+fact = 1
+question = "How can a server stop browsers and proxies from caching a response?"
+answer = """
+A server can prevent caching of a response by including the Cache-Control header field with a directive such as 'no-cache' or 'no-store'."""
+key_fact = "With no-store, no cache may store any part of the request or the response"
+verdict = "missing"
+
+[[grade]]
+id = "http-cache-control-no-store"
+fact = 2
+question = "How can a server stop browsers and proxies from caching a response?"
+answer = """
+A server can prevent caching of a response by including the Cache-Control header field with a directive such as 'no-cache' or 'no-store'."""
+key_fact = "With no-cache, a cache must not reuse the response without revalidating it with the origin server"
+verdict = "missing"
+
+[[grade]]
+id = "http-cache-control-no-store"
+fact = 3
+question = "How can a server stop browsers and proxies from caching a response?"
+answer = """
+A server can prevent caching of a response by including the Cache-Control header field with a directive such as 'no-cache' or 'no-store'."""
+key_fact = "With private, shared caches must not store the response"
+verdict = "missing"
+
+[[grade]]
+id = "http-cache-control-no-store"
+fact = 4
+question = "How can a server stop browsers and proxies from caching a response?"
+answer = """
+A server can prevent caching of a response by including the Cache-Control header field with a directive such as 'no-cache' or 'no-store'."""
+key_fact = "With private, the user's own cache may still store the response"
+verdict = "missing"
+
+[[grade]]
+id = "tls-1-0-1-1-deprecated"
+fact = 1
+question = "Why were TLS 1.0 and TLS 1.1 deprecated, and what must implementations do now?"
+answer = """
+TLS 1.0 and TLS 1.1 were deprecated because they require the implementation of older cipher suites that are no longer desirable for cryptographic reasons, they lack support for current and recommended cryptographic algorithms and mechanisms, and they increase the likelihood of misconfiguration. Implementations MUST support TLS 1.2 [RFC5246] and SHOULD support TLS 1.3 [RFC8446] and prefer to negotiate TLS 1.3 over earlier versions of TLS."""
+key_fact = "They require older cipher suites that are no longer considered secure"
+verdict = "stated"
+
+[[grade]]
+id = "tls-1-0-1-1-deprecated"
+fact = 2
+question = "Why were TLS 1.0 and TLS 1.1 deprecated, and what must implementations do now?"
+answer = """
+TLS 1.0 and TLS 1.1 were deprecated because they require the implementation of older cipher suites that are no longer desirable for cryptographic reasons, they lack support for current and recommended cryptographic algorithms and mechanisms, and they increase the likelihood of misconfiguration. Implementations MUST support TLS 1.2 [RFC5246] and SHOULD support TLS 1.3 [RFC8446] and prefer to negotiate TLS 1.3 over earlier versions of TLS."""
+key_fact = "Their handshake integrity and signatures rely on the weak SHA-1 hash"
+verdict = "missing"
+
+[[grade]]
+id = "tls-1-0-1-1-deprecated"
+fact = 3
+question = "Why were TLS 1.0 and TLS 1.1 deprecated, and what must implementations do now?"
+answer = """
+TLS 1.0 and TLS 1.1 were deprecated because they require the implementation of older cipher suites that are no longer desirable for cryptographic reasons, they lack support for current and recommended cryptographic algorithms and mechanisms, and they increase the likelihood of misconfiguration. Implementations MUST support TLS 1.2 [RFC5246] and SHOULD support TLS 1.3 [RFC8446] and prefer to negotiate TLS 1.3 over earlier versions of TLS."""
+key_fact = "TLS 1.0 must not be used or negotiated"
+verdict = "missing"
+
+[[grade]]
+id = "tls-1-0-1-1-deprecated"
+fact = 4
+question = "Why were TLS 1.0 and TLS 1.1 deprecated, and what must implementations do now?"
+answer = """
+TLS 1.0 and TLS 1.1 were deprecated because they require the implementation of older cipher suites that are no longer desirable for cryptographic reasons, they lack support for current and recommended cryptographic algorithms and mechanisms, and they increase the likelihood of misconfiguration. Implementations MUST support TLS 1.2 [RFC5246] and SHOULD support TLS 1.3 [RFC8446] and prefer to negotiate TLS 1.3 over earlier versions of TLS."""
+key_fact = "TLS 1.1 must not be used or negotiated"
+verdict = "missing"
+
+[[grade]]
+id = "dtls-handshake-over-udp"
+fact = 1
+question = "How does the DTLS 1.3 handshake cope with UDP packets being lost, reordered or too large?"
+answer = """
+DTLS 1.3 reuses TLS 1.3 handshake messages and flows with modifications to handle message loss, reordering, and fragmentation. It introduces retransmission timers and a new ACK content type for reliable message delivery. The handshake message is fragmented over several DTLS records, each intended to fit in a single UDP datagram, and the recipient can reassemble the original unfragmented message."""
+key_fact = "A retransmission timer handles loss by retransmitting when the timer expires"
+verdict = "stated"
+
+[[grade]]
+id = "dtls-handshake-over-udp"
+fact = 2
+question = "How does the DTLS 1.3 handshake cope with UDP packets being lost, reordered or too large?"
+answer = """
+DTLS 1.3 reuses TLS 1.3 handshake messages and flows with modifications to handle message loss, reordering, and fragmentation. It introduces retransmission timers and a new ACK content type for reliable message delivery. The handshake message is fragmented over several DTLS records, each intended to fit in a single UDP datagram, and the recipient can reassemble the original unfragmented message."""
+key_fact = "Each handshake message has a sequence number"
+verdict = "missing"
+
+[[grade]]
+id = "dtls-handshake-over-udp"
+fact = 3
+question = "How does the DTLS 1.3 handshake cope with UDP packets being lost, reordered or too large?"
+answer = """
+DTLS 1.3 reuses TLS 1.3 handshake messages and flows with modifications to handle message loss, reordering, and fragmentation. It introduces retransmission timers and a new ACK content type for reliable message delivery. The handshake message is fragmented over several DTLS records, each intended to fit in a single UDP datagram, and the recipient can reassemble the original unfragmented message."""
+key_fact = "A message that arrives early is queued until the earlier ones arrive"
+verdict = "missing"
+
+[[grade]]
+id = "dtls-handshake-over-udp"
+fact = 4
+question = "How does the DTLS 1.3 handshake cope with UDP packets being lost, reordered or too large?"
+answer = """
+DTLS 1.3 reuses TLS 1.3 handshake messages and flows with modifications to handle message loss, reordering, and fragmentation. It introduces retransmission timers and a new ACK content type for reliable message delivery. The handshake message is fragmented over several DTLS records, each intended to fit in a single UDP datagram, and the recipient can reassemble the original unfragmented message."""
+key_fact = "A handshake message too large for one datagram is fragmented across several records"
+verdict = "stated"
+
+[[grade]]
+id = "dtls-handshake-over-udp"
+fact = 5
+question = "How does the DTLS 1.3 handshake cope with UDP packets being lost, reordered or too large?"
+answer = """
+DTLS 1.3 reuses TLS 1.3 handshake messages and flows with modifications to handle message loss, reordering, and fragmentation. It introduces retransmission timers and a new ACK content type for reliable message delivery. The handshake message is fragmented over several DTLS records, each intended to fit in a single UDP datagram, and the recipient can reassemble the original unfragmented message."""
+key_fact = "An ACK message tells the peer which handshake records arrived"
+verdict = "missing"
+
+[[grade]]
+id = "x509-chain-validation-checks"
+fact = 1
+question = "What does a client check on each certificate when it validates a certificate chain?"
+answer = """
+The subject and issuer of each certificate"""
+key_fact = "The certificate's signature verifies with the issuer's public key"
+verdict = "missing"
+
+[[grade]]
+id = "x509-chain-validation-checks"
+fact = 2
+question = "What does a client check on each certificate when it validates a certificate chain?"
+answer = """
+The subject and issuer of each certificate"""
+key_fact = "The certificate's validity period includes the current time"
+verdict = "missing"
+
+[[grade]]
+id = "x509-chain-validation-checks"
+fact = 3
+question = "What does a client check on each certificate when it validates a certificate chain?"
+answer = """
+The subject and issuer of each certificate"""
+key_fact = "The certificate hasn't been revoked"
+verdict = "missing"
+
+[[grade]]
+id = "x509-chain-validation-checks"
+fact = 4
+question = "What does a client check on each certificate when it validates a certificate chain?"
+answer = """
+The subject and issuer of each certificate"""
+key_fact = "Each intermediate certificate must be a CA certificate"
+verdict = "missing"
+
+[[grade]]
+id = "http3-qpack-head-of-line"
+fact = 1
+question = "Why doesn't HTTP/3 use HPACK, and how does its header compression avoid head-of-line blocking?"
+answer = """
+HTTP/3 uses QPACK, a variation of HPACK, to compress header and trailer sections, including the control data present in the header section. QPACK allows an encoder to balance compression efficiency with latency by giving it control over how much head-of-line blocking can be caused by compression."""
+key_fact = "Using HPACK in HTTP/3 would cause head-of-line blocking"
+verdict = "missing"
+
+[[grade]]
+id = "http3-qpack-head-of-line"
+fact = 2
+question = "Why doesn't HTTP/3 use HPACK, and how does its header compression avoid head-of-line blocking?"
+answer = """
+HTTP/3 uses QPACK, a variation of HPACK, to compress header and trailer sections, including the control data present in the header section. QPACK allows an encoder to balance compression efficiency with latency by giving it control over how much head-of-line blocking can be caused by compression."""
+key_fact = "QPACK sends dynamic table updates on a dedicated stream of their own"
+verdict = "missing"
+
+[[grade]]
+id = "http3-qpack-head-of-line"
+fact = 3
+question = "Why doesn't HTTP/3 use HPACK, and how does its header compression avoid head-of-line blocking?"
+answer = """
+HTTP/3 uses QPACK, a variation of HPACK, to compress header and trailer sections, including the control data present in the header section. QPACK allows an encoder to balance compression efficiency with latency by giving it control over how much head-of-line blocking can be caused by compression."""
+key_fact = "A field section that references table entries not yet received blocks only its own stream"
+verdict = "missing"
+
+[[grade]]
+id = "http3-qpack-head-of-line"
+fact = 4
+question = "Why doesn't HTTP/3 use HPACK, and how does its header compression avoid head-of-line blocking?"
+answer = """
+HTTP/3 uses QPACK, a variation of HPACK, to compress header and trailer sections, including the control data present in the header section. QPACK allows an encoder to balance compression efficiency with latency by giving it control over how much head-of-line blocking can be caused by compression."""
+key_fact = "An encoder can avoid blocking by referencing only table entries the decoder has acknowledged"
+verdict = "missing"
+
+[[grade]]
+id = "host-default-gateway-failure"
+fact = 1
+question = "How should a host notice that its default gateway has failed, and what should it do then?"
+answer = """
+A host should notice that its default gateway has failed through the routing protocol, but this may not happen instantaneously due to a settling time of 30-60 seconds. The host should then select a different default gateway (assuming more than one default is known) for the failed route and for establishing new routes."""
+key_fact = "A host shouldn't keep using a gateway indefinitely without some sign that it is working"
+verdict = "missing"
+
+[[grade]]
+id = "host-default-gateway-failure"
+fact = 2
+question = "How should a host notice that its default gateway has failed, and what should it do then?"
+answer = """
+A host should notice that its default gateway has failed through the routing protocol, but this may not happen instantaneously due to a settling time of 30-60 seconds. The host should then select a different default gateway (assuming more than one default is known) for the failed route and for establishing new routes."""
+key_fact = "A host must not check a gateway by pinging it continuously"
+verdict = "missing"
+
+[[grade]]
+id = "host-default-gateway-failure"
+fact = 3
+question = "How should a host notice that its default gateway has failed, and what should it do then?"
+answer = """
+A host should notice that its default gateway has failed through the routing protocol, but this may not happen instantaneously due to a settling time of 30-60 seconds. The host should then select a different default gateway (assuming more than one default is known) for the failed route and for establishing new routes."""
+key_fact = "Other protocol layers, above and below IP, should tell the IP layer whether a gateway seems to be working"
+verdict = "missing"
+
+[[grade]]
+id = "host-default-gateway-failure"
+fact = 4
+question = "How should a host notice that its default gateway has failed, and what should it do then?"
+answer = """
+A host should notice that its default gateway has failed through the routing protocol, but this may not happen instantaneously due to a settling time of 30-60 seconds. The host should then select a different default gateway (assuming more than one default is known) for the failed route and for establishing new routes."""
+key_fact = "If the failed gateway is the current default, the host must switch to a different default gateway"
+verdict = "stated"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 1
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+A TLS server that hosts several websites learns which one the client wants by including an extension of type 'server_name' in the (extended) server hello. The 'extension_data' field of this extension SHALL be empty. The server SHALL use the information contained in the extension to guide its selection of an appropriate certificate to return to the client, and/or other aspects of security policy."""
+key_fact = "The client puts the hostname in a server_name extension in its ClientHello"
+verdict = "contradicted"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 2
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+A TLS server that hosts several websites learns which one the client wants by including an extension of type 'server_name' in the (extended) server hello. The 'extension_data' field of this extension SHALL be empty. The server SHALL use the information contained in the extension to guide its selection of an appropriate certificate to return to the client, and/or other aspects of security policy."""
+key_fact = "A server that doesn't recognize the name should end the handshake with a fatal unrecognized_name alert"
+verdict = "missing"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 3
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+A TLS server that hosts several websites learns which one the client wants by including an extension of type 'server_name' in the (extended) server hello. The 'extension_data' field of this extension SHALL be empty. The server SHALL use the information contained in the extension to guide its selection of an appropriate certificate to return to the client, and/or other aspects of security policy."""
+key_fact = "A server must not resume a session if the name differs from the one in the original handshake"
+verdict = "missing"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 4
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+A TLS server that hosts several websites learns which one the client wants by including an extension of type 'server_name' in the (extended) server hello. The 'extension_data' field of this extension SHALL be empty. The server SHALL use the information contained in the extension to guide its selection of an appropriate certificate to return to the client, and/or other aspects of security policy."""
+key_fact = "A server that relies on the TLS name matching the name in the application protocol must check that they match"
+verdict = "missing"
+
+[[grade]]
+id = "x509-ca-issuing-limits"
+fact = 1
+question = "What limits can be placed on a CA certificate's power to issue other certificates?"
+answer = """
+A CA certificate's power to issue other certificates can be limited by the pathLenConstraint field, which specifies the maximum number of non-self-issued intermediate certificates that may follow this certificate in a valid certification path. A pathLenConstraint of zero indicates that no non-self-issued intermediate CA certificates may follow in a valid certification path."""
+key_fact = "A key may verify certificate signatures only if the basic constraints extension marks the certificate as a CA"
+verdict = "missing"
+
+[[grade]]
+id = "x509-ca-issuing-limits"
+fact = 2
+question = "What limits can be placed on a CA certificate's power to issue other certificates?"
+answer = """
+A CA certificate's power to issue other certificates can be limited by the pathLenConstraint field, which specifies the maximum number of non-self-issued intermediate certificates that may follow this certificate in a valid certification path. A pathLenConstraint of zero indicates that no non-self-issued intermediate CA certificates may follow in a valid certification path."""
+key_fact = "The path length constraint limits how many intermediate CA certificates may follow it in a chain"
+verdict = "stated"
+
+[[grade]]
+id = "x509-ca-issuing-limits"
+fact = 3
+question = "What limits can be placed on a CA certificate's power to issue other certificates?"
+answer = """
+A CA certificate's power to issue other certificates can be limited by the pathLenConstraint field, which specifies the maximum number of non-self-issued intermediate certificates that may follow this certificate in a valid certification path. A pathLenConstraint of zero indicates that no non-self-issued intermediate CA certificates may follow in a valid certification path."""
+key_fact = "The keyCertSign bit in the key usage extension marks a key for signing certificates"
+verdict = "missing"
+
+[[grade]]
+id = "x509-ca-issuing-limits"
+fact = 4
+question = "What limits can be placed on a CA certificate's power to issue other certificates?"
+answer = """
+A CA certificate's power to issue other certificates can be limited by the pathLenConstraint field, which specifies the maximum number of non-self-issued intermediate certificates that may follow this certificate in a valid certification path. A pathLenConstraint of zero indicates that no non-self-issued intermediate CA certificates may follow in a valid certification path."""
+key_fact = "The name constraints extension restricts the names that certificates below it in the chain may contain"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-resumption"
+fact = 1
+question = "How does a TLS 1.3 client resume an earlier session?"
+answer = """
+A TLS 1.3 client resumes an earlier session by sending a new ClientHello message with the legacy_session_id set to the cached session ID set by a pre-TLS 1.3 server, and including a list of cipher suites that the server recognizes, supports, or wishes to use. The client SHOULD advertise at least one cipher suite indicating a Hash associated with the PSK if it is attempting a PSK key establishment."""
+key_fact = "After the handshake, the server sends the client a NewSessionTicket message"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-resumption"
+fact = 2
+question = "How does a TLS 1.3 client resume an earlier session?"
+answer = """
+A TLS 1.3 client resumes an earlier session by sending a new ClientHello message with the legacy_session_id set to the cached session ID set by a pre-TLS 1.3 server, and including a list of cipher suites that the server recognizes, supports, or wishes to use. The client SHOULD advertise at least one cipher suite indicating a Hash associated with the PSK if it is attempting a PSK key establishment."""
+key_fact = "The ticket is associated with a PSK derived from the session"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-resumption"
+fact = 3
+question = "How does a TLS 1.3 client resume an earlier session?"
+answer = """
+A TLS 1.3 client resumes an earlier session by sending a new ClientHello message with the legacy_session_id set to the cached session ID set by a pre-TLS 1.3 server, and including a list of cipher suites that the server recognizes, supports, or wishes to use. The client SHOULD advertise at least one cipher suite indicating a Hash associated with the PSK if it is attempting a PSK key establishment."""
+key_fact = "The client resumes by sending the ticket in the pre_shared_key extension of its ClientHello"
+verdict = "contradicted"
+
+[[grade]]
+id = "tls13-resumption"
+fact = 4
+question = "How does a TLS 1.3 client resume an earlier session?"
+answer = """
+A TLS 1.3 client resumes an earlier session by sending a new ClientHello message with the legacy_session_id set to the cached session ID set by a pre-TLS 1.3 server, and including a list of cipher suites that the server recognizes, supports, or wishes to use. The client SHOULD advertise at least one cipher suite indicating a Hash associated with the PSK if it is attempting a PSK key establishment."""
+key_fact = "TLS 1.2's session IDs and session tickets are obsolete in TLS 1.3"
+verdict = "contradicted"
+
+[[grade]]
+id = "http2-flow-control"
+fact = 1
+question = "How does HTTP/2 flow control stop a sender from overwhelming the receiver?"
+answer = """
+HTTP/2 flow control stops a sender from overwhelming the receiver by limiting the amount of data the sender can transmit, based on the receiver's advertised flow-control window. The sender must respect the flow-control limits imposed by the receiver and cannot send a flow-controlled frame with a length that exceeds the space available in either of the flow-control windows advertised by the receiver."""
+key_fact = "The receiver advertises how many octets it will accept, per stream and for the whole connection"
+verdict = "stated"
+
+[[grade]]
+id = "http2-flow-control"
+fact = 2
+question = "How does HTTP/2 flow control stop a sender from overwhelming the receiver?"
+answer = """
+HTTP/2 flow control stops a sender from overwhelming the receiver by limiting the amount of data the sender can transmit, based on the receiver's advertised flow-control window. The sender must respect the flow-control limits imposed by the receiver and cannot send a flow-controlled frame with a length that exceeds the space available in either of the flow-control windows advertised by the receiver."""
+key_fact = "The sender must not send DATA larger than the space left in either window"
+verdict = "stated"
+
+[[grade]]
+id = "http2-flow-control"
+fact = 3
+question = "How does HTTP/2 flow control stop a sender from overwhelming the receiver?"
+answer = """
+HTTP/2 flow control stops a sender from overwhelming the receiver by limiting the amount of data the sender can transmit, based on the receiver's advertised flow-control window. The sender must respect the flow-control limits imposed by the receiver and cannot send a flow-controlled frame with a length that exceeds the space available in either of the flow-control windows advertised by the receiver."""
+key_fact = "The receiver sends WINDOW_UPDATE frames to open the window as it consumes data"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-three-way-handshake"
+fact = 1
+question = "How does TCP set up a connection with the three-way handshake?"
+answer = """
+TCP sets up a connection with the three-way handshake by sending a SYN segment, receiving an ACK segment, and then sending an ACK segment in response."""
+key_fact = "The initiating peer starts by sending a SYN"
+verdict = "stated"
+
+[[grade]]
+id = "tcp-three-way-handshake"
+fact = 2
+question = "How does TCP set up a connection with the three-way handshake?"
+answer = """
+TCP sets up a connection with the three-way handshake by sending a SYN segment, receiving an ACK segment, and then sending an ACK segment in response."""
+key_fact = "The SYN carries the initiator's initial sequence number"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-three-way-handshake"
+fact = 3
+question = "How does TCP set up a connection with the three-way handshake?"
+answer = """
+TCP sets up a connection with the three-way handshake by sending a SYN segment, receiving an ACK segment, and then sending an ACK segment in response."""
+key_fact = "The other peer replies with a SYN-ACK"
+verdict = "contradicted"
+
+[[grade]]
+id = "tcp-three-way-handshake"
+fact = 4
+question = "How does TCP set up a connection with the three-way handshake?"
+answer = """
+TCP sets up a connection with the three-way handshake by sending a SYN segment, receiving an ACK segment, and then sending an ACK segment in response."""
+key_fact = "The initiator then acknowledges the other peer's SYN"
+verdict = "missing"
+
+[[grade]]
+id = "http-problem-details-format"
+fact = 1
+question = "After making an HTTP request, what is the format of an error response?"
+answer = """
+The entity body of error responses SHOULD contain enough information to communicate the nature of the error to the client. The content-type of the response entity can vary across implementations."""
+key_fact = "An error response can carry a problem details object"
+verdict = "missing"
+
+[[grade]]
+id = "http-problem-details-format"
+fact = 2
+question = "After making an HTTP request, what is the format of an error response?"
+answer = """
+The entity body of error responses SHOULD contain enough information to communicate the nature of the error to the client. The content-type of the response entity can vary across implementations."""
+key_fact = "The object uses a problem details media type, such as application/problem+json or application/problem+xml"
+verdict = "missing"
+
+[[grade]]
+id = "http-problem-details-format"
+fact = 3
+question = "After making an HTTP request, what is the format of an error response?"
+answer = """
+The entity body of error responses SHOULD contain enough information to communicate the nature of the error to the client. The content-type of the response entity can vary across implementations."""
+key_fact = "The object has members such as type, title, detail and instance"
+verdict = "missing"
+
+[[grade]]
+id = "http-problem-details-format"
+fact = 4
+question = "After making an HTTP request, what is the format of an error response?"
+answer = """
+The entity body of error responses SHOULD contain enough information to communicate the nature of the error to the client. The content-type of the response entity can vary across implementations."""
+key_fact = "The server should send a representation that explains the error"
+verdict = "stated"
+
+[[grade]]
+id = "http-encryption"
+fact = 1
+question = "How can I encrypt data going across an HTTP connection?"
+answer = """
+Use the 'https' scheme to identify resources that require a confidential connection."""
+key_fact = "Send HTTP over TLS, that is, use HTTPS"
+verdict = "stated"
+
+[[grade]]
+id = "http-encryption"
+fact = 2
+question = "How can I encrypt data going across an HTTP connection?"
+answer = """
+Use the 'https' scheme to identify resources that require a confidential connection."""
+key_fact = "The client completes a TLS handshake first, then sends all HTTP data as TLS application data"
+verdict = "missing"
+
+[[grade]]
+id = "http-encryption"
+fact = 3
+question = "How can I encrypt data going across an HTTP connection?"
+answer = """
+Use the 'https' scheme to identify resources that require a confidential connection."""
+key_fact = "https URIs use TCP port 443 by default"
+verdict = "missing"
+
+[[grade]]
+id = "tls-certificate-formats"
+fact = 1
+question = "What are the certificate formats that a client can send to the server during the TLS handshake?"
+answer = """
+individual_certs, pkipath"""
+key_fact = "Certificates are X.509v3 unless another type is negotiated"
+verdict = "missing"
+
+[[grade]]
+id = "tls-certificate-formats"
+fact = 2
+question = "What are the certificate formats that a client can send to the server during the TLS handshake?"
+answer = """
+individual_certs, pkipath"""
+key_fact = "A raw public key can be sent instead of an X.509 certificate"
+verdict = "missing"
+
+[[grade]]
+id = "tls-certificate-formats"
+fact = 3
+question = "What are the certificate formats that a client can send to the server during the TLS handshake?"
+answer = """
+individual_certs, pkipath"""
+key_fact = "With the client_certificate_url extension, the client can send URLs to its certificates instead"
+verdict = "missing"
+
+[[grade]]
+id = "http1-status-codes"
+fact = 1
+question = "Is 207 a valid status code in HTTP 1.1?"
+answer = """
+No, it is not a valid status code in HTTP 1.1. The passage does not list 207 as a valid status code."""
+key_fact = "Every three-digit code from 100 to 599 is valid"
+verdict = "contradicted"
+
+[[grade]]
+id = "http1-status-codes"
+fact = 2
+question = "Is 207 a valid status code in HTTP 1.1?"
+answer = """
+No, it is not a valid status code in HTTP 1.1. The passage does not list 207 as a valid status code."""
+key_fact = "A client that doesn't recognize 207 treats it as 200, the x00 code of its class"
+verdict = "missing"
+
+[[grade]]
+id = "http-valid-methods"
+fact = 1
+question = "What are all the valid HTTP methods?"
+answer = """
+The valid HTTP methods are listed in Table 4 of RFC 9110, which includes the following methods: GET, HEAD, OPTIONS, TRACE, CONNECT, DELETE, PUT, and POST. The '*' method is also valid, but it is reserved and should not be used."""
+key_fact = "The standard methods are GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS and TRACE"
+verdict = "stated"
+
+[[grade]]
+id = "http-valid-methods"
+fact = 2
+question = "What are all the valid HTTP methods?"
+answer = """
+The valid HTTP methods are listed in Table 4 of RFC 9110, which includes the following methods: GET, HEAD, OPTIONS, TRACE, CONNECT, DELETE, PUT, and POST. The '*' method is also valid, but it is reserved and should not be used."""
+key_fact = "PATCH is also a method, defined in RFC 5789"
+verdict = "missing"
+
+[[grade]]
+id = "http-valid-methods"
+fact = 3
+question = "What are all the valid HTTP methods?"
+answer = """
+The valid HTTP methods are listed in Table 4 of RFC 9110, which includes the following methods: GET, HEAD, OPTIONS, TRACE, CONNECT, DELETE, PUT, and POST. The '*' method is also valid, but it is reserved and should not be used."""
+key_fact = "Methods can be extended: other methods are registered with IANA"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5246-replaced"
+fact = 1
+question = "Why was TLS 1.2 replaced?"
+answer = """
+TLS 1.2 was replaced due to its requirement of implementing older cipher suites that are no longer desirable for cryptographic reasons, a lack of support for current recommended cipher suites, and its use of SHA-1 hash and SHA-1 signatures."""
+key_fact = "TLS 1.2 was replaced by TLS 1.3"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5246-replaced"
+fact = 2
+question = "Why was TLS 1.2 replaced?"
+answer = """
+TLS 1.2 was replaced due to its requirement of implementing older cipher suites that are no longer desirable for cryptographic reasons, a lack of support for current recommended cipher suites, and its use of SHA-1 hash and SHA-1 signatures."""
+key_fact = "TLS 1.3 removed legacy encryption algorithms, keeping only AEAD algorithms"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5246-replaced"
+fact = 3
+question = "Why was TLS 1.2 replaced?"
+answer = """
+TLS 1.2 was replaced due to its requirement of implementing older cipher suites that are no longer desirable for cryptographic reasons, a lack of support for current recommended cipher suites, and its use of SHA-1 hash and SHA-1 signatures."""
+key_fact = "TLS 1.3 removed static RSA and Diffie-Hellman key exchange"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5246-replaced"
+fact = 4
+question = "Why was TLS 1.2 replaced?"
+answer = """
+TLS 1.2 was replaced due to its requirement of implementing older cipher suites that are no longer desirable for cryptographic reasons, a lack of support for current recommended cipher suites, and its use of SHA-1 hash and SHA-1 signatures."""
+key_fact = "Every public-key key exchange in TLS 1.3 provides forward secrecy"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9111-cached-response"
+fact = 1
+question = "In HTTP, how long can a cached response be reused?"
+answer = """
+A fresh response can therefore reduce both latency and network overhead each time the cache reuses it."""
+key_fact = "A cached response can be reused without contacting the origin server while its age is less than its freshness lifetime"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9111-cached-response"
+fact = 2
+question = "In HTTP, how long can a cached response be reused?"
+answer = """
+A fresh response can therefore reduce both latency and network overhead each time the cache reuses it."""
+key_fact = "The origin server sets an explicit expiration time with the Expires header field or the max-age directive"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9111-cached-response"
+fact = 3
+question = "In HTTP, how long can a cached response be reused?"
+answer = """
+A fresh response can therefore reduce both latency and network overhead each time the cache reuses it."""
+key_fact = "Without an explicit expiration time, a cache may use a heuristic expiration time"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9111-cached-response"
+fact = 4
+question = "In HTTP, how long can a cached response be reused?"
+answer = """
+A fresh response can therefore reduce both latency and network overhead each time the cache reuses it."""
+key_fact = "A stale response is normally validated with the origin server before it is reused"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-avoid-overwrite"
+fact = 1
+question = "How can an HTTP client avoid overwriting someone else's change?"
+answer = """
+Use of Encrypted Client Hello [RFC9849] can mitigate this risk."""
+key_fact = "The client makes its change conditional with an If-Match or If-Unmodified-Since header field, and naming either of them states this fact"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-avoid-overwrite"
+fact = 2
+question = "How can an HTTP client avoid overwriting someone else's change?"
+answer = """
+Use of Encrypted Client Hello [RFC9849] can mitigate this risk."""
+key_fact = "The condition identifies the version the client last saw, by its entity tag or its last modification date"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-avoid-overwrite"
+fact = 3
+question = "How can an HTTP client avoid overwriting someone else's change?"
+answer = """
+Use of Encrypted Client Hello [RFC9849] can mitigate this risk."""
+key_fact = "If the resource has changed since that version, the server doesn't apply the change"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-avoid-overwrite"
+fact = 4
+question = "How can an HTTP client avoid overwriting someone else's change?"
+answer = """
+Use of Encrypted Client Hello [RFC9849] can mitigate this risk."""
+key_fact = "The server can respond with 412 (Precondition Failed)"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-partial-download"
+fact = 1
+question = "How does a client know whether a server supports partial downloads?"
+answer = """
+A client can determine if a server supports partial downloads by checking if the server supports the Content-Range header field in the request."""
+key_fact = "The server signals support with the Accept-Ranges response header field"
+verdict = "contradicted"
+
+[[grade]]
+id = "rfc9110-partial-download"
+fact = 2
+question = "How does a client know whether a server supports partial downloads?"
+answer = """
+A client can determine if a server supports partial downloads by checking if the server supports the Content-Range header field in the request."""
+key_fact = "Accept-Ranges: bytes means the server supports byte-range requests"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-partial-download"
+fact = 3
+question = "How does a client know whether a server supports partial downloads?"
+answer = """
+A client can determine if a server supports partial downloads by checking if the server supports the Content-Range header field in the request."""
+key_fact = "Accept-Ranges: none advises the client not to attempt a range request"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-partial-download"
+fact = 4
+question = "How does a client know whether a server supports partial downloads?"
+answer = """
+A client can determine if a server supports partial downloads by checking if the server supports the Content-Range header field in the request."""
+key_fact = "A client may send a range request without having received Accept-Ranges"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9110-login-required"
+fact = 1
+question = "How does a server tell a client that it needs to log in?"
+answer = """
+The server can perform additional client authentication by returning a 401 status code with the corresponding |WWW-Authenticate| header field as described in [RFC2616]."""
+key_fact = "The server responds with 401 (Unauthorized) when the request lacks valid credentials"
+verdict = "stated"
+
+[[grade]]
+id = "rfc9110-login-required"
+fact = 2
+question = "How does a server tell a client that it needs to log in?"
+answer = """
+The server can perform additional client authentication by returning a 401 status code with the corresponding |WWW-Authenticate| header field as described in [RFC2616]."""
+key_fact = "The 401 response carries a WWW-Authenticate header field with at least one challenge"
+verdict = "stated"
+
+[[grade]]
+id = "rfc9110-login-required"
+fact = 3
+question = "How does a server tell a client that it needs to log in?"
+answer = """
+The server can perform additional client authentication by returning a 401 status code with the corresponding |WWW-Authenticate| header field as described in [RFC2616]."""
+key_fact = "A challenge names an authentication scheme and its parameters"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5681-slow-start"
+fact = 1
+question = "How does TCP decide how fast to send when a connection starts?"
+answer = """
+TCP starts by slowly probing the network to determine the available capacity, using the slow start algorithm. This involves setting the initial congestion window (cwnd) and slow start threshold (ssthresh) based on the available bandwidth. The slow start algorithm increments cwnd by at most SMSS bytes for each ACK received that cumulatively acknowledges new data."""
+key_fact = "The sender uses a slow start algorithm"
+verdict = "stated"
+
+[[grade]]
+id = "rfc5681-slow-start"
+fact = 2
+question = "How does TCP decide how fast to send when a connection starts?"
+answer = """
+TCP starts by slowly probing the network to determine the available capacity, using the slow start algorithm. This involves setting the initial congestion window (cwnd) and slow start threshold (ssthresh) based on the available bandwidth. The slow start algorithm increments cwnd by at most SMSS bytes for each ACK received that cumulatively acknowledges new data."""
+key_fact = "The sender limits outstanding data to the smaller of the congestion window and the receiver's window"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5681-slow-start"
+fact = 3
+question = "How does TCP decide how fast to send when a connection starts?"
+answer = """
+TCP starts by slowly probing the network to determine the available capacity, using the slow start algorithm. This involves setting the initial congestion window (cwnd) and slow start threshold (ssthresh) based on the available bandwidth. The slow start algorithm increments cwnd by at most SMSS bytes for each ACK received that cumulatively acknowledges new data."""
+key_fact = "The initial congestion window is at most 4 segments"
+verdict = "contradicted"
+
+[[grade]]
+id = "rfc5681-slow-start"
+fact = 4
+question = "How does TCP decide how fast to send when a connection starts?"
+answer = """
+TCP starts by slowly probing the network to determine the available capacity, using the slow start algorithm. This involves setting the initial congestion window (cwnd) and slow start threshold (ssthresh) based on the available bandwidth. The slow start algorithm increments cwnd by at most SMSS bytes for each ACK received that cumulatively acknowledges new data."""
+key_fact = "During slow start, the congestion window grows by at most one SMSS for each ACK of new data"
+verdict = "stated"
+
+[[grade]]
+id = "rfc6298-retransmission-timeout"
+fact = 1
+question = "How long does TCP wait before retransmitting a segment?"
+answer = """
+The length of time TCP waits before retransmitting a segment depends on the RTT of the path and the RTO for the FIN segments."""
+key_fact = "The timeout is the smoothed RTT plus four times the RTT variation"
+verdict = "missing"
+
+[[grade]]
+id = "rfc6298-retransmission-timeout"
+fact = 2
+question = "How long does TCP wait before retransmitting a segment?"
+answer = """
+The length of time TCP waits before retransmitting a segment depends on the RTT of the path and the RTO for the FIN segments."""
+key_fact = "Before any RTT measurement, the timeout is 1 second"
+verdict = "missing"
+
+[[grade]]
+id = "rfc6298-retransmission-timeout"
+fact = 3
+question = "How long does TCP wait before retransmitting a segment?"
+answer = """
+The length of time TCP waits before retransmitting a segment depends on the RTT of the path and the RTO for the FIN segments."""
+key_fact = "A computed timeout below 1 second is rounded up to 1 second"
+verdict = "missing"
+
+[[grade]]
+id = "rfc6298-retransmission-timeout"
+fact = 4
+question = "How long does TCP wait before retransmitting a segment?"
+answer = """
+The length of time TCP waits before retransmitting a segment depends on the RTT of the path and the RTO for the FIN segments."""
+key_fact = "Each time the timer expires, the timeout doubles"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 1
+question = "Which TLS versions should a server support?"
+answer = """
+A server MUST select a version of TLS present in the 'supported_versions' extension and MUST ignore any unknown versions that are present in that extension. A server which negotiates a version of TLS prior to TLS 1.3 MUST set ServerHello.version and MUST NOT send the 'supported_versions' extension. A server which negotiates TLS 1.3 MUST respond by sending a 'supported_versions' extension containing the selected version value (0x0304)."""
+key_fact = "A server must not negotiate any SSL version"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 2
+question = "Which TLS versions should a server support?"
+answer = """
+A server MUST select a version of TLS present in the 'supported_versions' extension and MUST ignore any unknown versions that are present in that extension. A server which negotiates a version of TLS prior to TLS 1.3 MUST set ServerHello.version and MUST NOT send the 'supported_versions' extension. A server which negotiates TLS 1.3 MUST respond by sending a 'supported_versions' extension containing the selected version value (0x0304)."""
+key_fact = "A server must not negotiate TLS 1.0"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 3
+question = "Which TLS versions should a server support?"
+answer = """
+A server MUST select a version of TLS present in the 'supported_versions' extension and MUST ignore any unknown versions that are present in that extension. A server which negotiates a version of TLS prior to TLS 1.3 MUST set ServerHello.version and MUST NOT send the 'supported_versions' extension. A server which negotiates TLS 1.3 MUST respond by sending a 'supported_versions' extension containing the selected version value (0x0304)."""
+key_fact = "A server must not negotiate TLS 1.1"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 4
+question = "Which TLS versions should a server support?"
+answer = """
+A server MUST select a version of TLS present in the 'supported_versions' extension and MUST ignore any unknown versions that are present in that extension. A server which negotiates a version of TLS prior to TLS 1.3 MUST set ServerHello.version and MUST NOT send the 'supported_versions' extension. A server which negotiates TLS 1.3 MUST respond by sending a 'supported_versions' extension containing the selected version value (0x0304)."""
+key_fact = "A server must support TLS 1.2"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 5
+question = "Which TLS versions should a server support?"
+answer = """
+A server MUST select a version of TLS present in the 'supported_versions' extension and MUST ignore any unknown versions that are present in that extension. A server which negotiates a version of TLS prior to TLS 1.3 MUST set ServerHello.version and MUST NOT send the 'supported_versions' extension. A server which negotiates TLS 1.3 MUST respond by sending a 'supported_versions' extension containing the selected version value (0x0304)."""
+key_fact = "A server should support TLS 1.3"
+verdict = "missing"
+
+[[grade]]
+id = "tls12-first-message"
+fact = 1
+question = "In TLS 1.2, what does the client send in its first handshake message?"
+answer = """
+ClientHello"""
+key_fact = "The client's first message is a ClientHello"
+verdict = "stated"
+
+[[grade]]
+id = "tls12-first-message"
+fact = 2
+question = "In TLS 1.2, what does the client send in its first handshake message?"
+answer = """
+ClientHello"""
+key_fact = "The ClientHello lists the cipher suites the client supports"
+verdict = "missing"
+
+[[grade]]
+id = "tls12-first-message"
+fact = 3
+question = "In TLS 1.2, what does the client send in its first handshake message?"
+answer = """
+ClientHello"""
+key_fact = "The ClientHello includes a random value"
+verdict = "missing"
+
+[[grade]]
+id = "http2-rfc7540-priority"
+fact = 1
+question = "In the original HTTP/2 specification, RFC 7540, how could a client say which streams depend on others?"
+answer = """
+A stream can be given an explicit dependency on another stream."""
+key_fact = "A stream can be given an explicit dependency on another stream, its parent"
+verdict = "stated"
+
+[[grade]]
+id = "http2-rfc7540-priority"
+fact = 2
+question = "In the original HTTP/2 specification, RFC 7540, how could a client say which streams depend on others?"
+answer = """
+A stream can be given an explicit dependency on another stream."""
+key_fact = "The dependency is sent in the HEADERS frame that opens the stream, or later in a PRIORITY frame"
+verdict = "missing"
+
+[[grade]]
+id = "http2-rfc7540-priority"
+fact = 3
+question = "In the original HTTP/2 specification, RFC 7540, how could a client say which streams depend on others?"
+answer = """
+A stream can be given an explicit dependency on another stream."""
+key_fact = "Each dependency has a weight that sets its share of resources among streams with the same parent"
+verdict = "missing"
+
+[[grade]]
+id = "rfc2616-purpose"
+fact = 1
+question = "Summarize the main purpose of creating the HTTP protocol in RFC 2616."
+answer = """
+Practical information systems require more functionality than simple retrieval, including search, front-end update, and annotation. HTTP allows an open-ended set of methods and headers that indicate the purpose of a request."""
+key_fact = "HTTP is an application-level protocol for distributed, collaborative, hypermedia information systems"
+verdict = "missing"
+
+[[grade]]
+id = "rfc2616-purpose"
+fact = 2
+question = "Summarize the main purpose of creating the HTTP protocol in RFC 2616."
+answer = """
+Practical information systems require more functionality than simple retrieval, including search, front-end update, and annotation. HTTP allows an open-ended set of methods and headers that indicate the purpose of a request."""
+key_fact = "RFC 2616 defines HTTP/1.1"
+verdict = "missing"
+
+[[grade]]
+id = "rfc2616-purpose"
+fact = 3
+question = "Summarize the main purpose of creating the HTTP protocol in RFC 2616."
+answer = """
+Practical information systems require more functionality than simple retrieval, including search, front-end update, and annotation. HTTP allows an open-ended set of methods and headers that indicate the purpose of a request."""
+key_fact = "HTTP/1.1 addresses things HTTP/1.0 didn't handle well, and naming any of them states this fact: hierarchical proxies, caching, persistent connections, or virtual hosts"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5077-client-resume"
+fact = 1
+question = "In RFC 5077, how does a client indicate that it wants to resume a session?"
+answer = """
+A client indicates that it wants to resume a session by including a SessionTicket extension within the ClientHello message."""
+key_fact = "The client sends its ticket in the SessionTicket extension of its ClientHello"
+verdict = "stated"
+
+[[grade]]
+id = "rfc5077-client-resume"
+fact = 2
+question = "In RFC 5077, how does a client indicate that it wants to resume a session?"
+answer = """
+A client indicates that it wants to resume a session by including a SessionTicket extension within the ClientHello message."""
+key_fact = "The server issued the ticket earlier, in a NewSessionTicket message"
+verdict = "missing"
+
+[[grade]]
+id = "rfc4346-required-ciphers"
+fact = 1
+question = "What are the ciphers that must be supported in RFC 4346?"
+answer = """
+TLS_RSA_WITH_3DES_EDE_CBC_SHA"""
+key_fact = "A compliant application must implement TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+verdict = "stated"
+
+[[grade]]
+id = "rfc4346-required-ciphers"
+fact = 2
+question = "What are the ciphers that must be supported in RFC 4346?"
+answer = """
+TLS_RSA_WITH_3DES_EDE_CBC_SHA"""
+key_fact = "This applies unless an application profile standard says otherwise"
+verdict = "missing"
+
+[[grade]]
+id = "rfc8446-client-first-msg"
+fact = 1
+question = "According to RFC 8446, what is the client's first message?"
+answer = """
+The client's first message is the ClientHello message."""
+key_fact = "The client's first message is a ClientHello"
+verdict = "stated"
+
+[[grade]]
+id = "rfc-1323-timestamp"
+fact = 1
+question = "How many timestamps should the receiver's state store according to RFC 1323?"
+answer = """
+at most one"""
+key_fact = "The receiver keeps at most one timestamp"
+verdict = "stated"
+
+[[grade]]
+id = "rfc-8312-congestion"
+fact = 1
+question = "According to RFC 8312, how do competing flows converge to a fair share of bandwidth?"
+answer = """
+CUBIC ensures convergence of competing CUBIC flows with the same RTT in the same bottleneck links to an equal throughput. When competing flows have different RTTs, their throughput ratio is linearly proportional to the inverse of their RTT ratios."""
+key_fact = "Competing CUBIC flows with the same RTT converge to equal throughput"
+verdict = "stated"
+
+[[grade]]
+id = "rfc-8312-congestion"
+fact = 2
+question = "According to RFC 8312, how do competing flows converge to a fair share of bandwidth?"
+answer = """
+CUBIC ensures convergence of competing CUBIC flows with the same RTT in the same bottleneck links to an equal throughput. When competing flows have different RTTs, their throughput ratio is linearly proportional to the inverse of their RTT ratios."""
+key_fact = "Flows with different RTTs get throughput in inverse proportion to their RTTs"
+verdict = "stated"
+
+[[grade]]
+id = "rfc-8312-congestion"
+fact = 3
+question = "According to RFC 8312, how do competing flows converge to a fair share of bandwidth?"
+answer = """
+CUBIC ensures convergence of competing CUBIC flows with the same RTT in the same bottleneck links to an equal throughput. When competing flows have different RTTs, their throughput ratio is linearly proportional to the inverse of their RTT ratios."""
+key_fact = "Fast convergence makes existing flows release bandwidth faster when a new flow joins"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-8312-congestion"
+fact = 4
+question = "According to RFC 8312, how do competing flows converge to a fair share of bandwidth?"
+answer = """
+CUBIC ensures convergence of competing CUBIC flows with the same RTT in the same bottleneck links to an equal throughput. When competing flows have different RTTs, their throughput ratio is linearly proportional to the inverse of their RTT ratios."""
+key_fact = "With fast convergence, a flow whose W_max has dropped reduces W_max further"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-2246-cbc-block-cipher"
+fact = 1
+question = "In TLS 1.0, how is the initialization vector generated for records in CBC mode?"
+answer = """
+Implicitly"""
+key_fact = "The IV for the first record is generated with the other keys and secrets during the handshake"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-2246-cbc-block-cipher"
+fact = 2
+question = "In TLS 1.0, how is the initialization vector generated for records in CBC mode?"
+answer = """
+Implicitly"""
+key_fact = "Each later record's IV is the last ciphertext block of the previous record"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-5246-changes-from-1-1"
+fact = 1
+question = "What did TLS 1.2 change from TLS 1.1?"
+answer = """
+The cipher suite concept has been changed to separate the authentication and key exchange mechanisms from the record protection algorithm (including secret key length) and a hash to be used with both the key derivation function and handshake message authentication code (MAC)."""
+key_fact = "The MD5/SHA-1 combination in the PRF was replaced with cipher-suite-specified PRFs"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-5246-changes-from-1-1"
+fact = 2
+question = "What did TLS 1.2 change from TLS 1.1?"
+answer = """
+The cipher suite concept has been changed to separate the authentication and key exchange mechanisms from the record protection algorithm (including secret key length) and a hash to be used with both the key derivation function and handshake message authentication code (MAC)."""
+key_fact = "Signatures use a single hash instead of the MD5/SHA-1 combination"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-5246-changes-from-1-1"
+fact = 3
+question = "What did TLS 1.2 change from TLS 1.1?"
+answer = """
+The cipher suite concept has been changed to separate the authentication and key exchange mechanisms from the record protection algorithm (including secret key length) and a hash to be used with both the key derivation function and handshake message authentication code (MAC)."""
+key_fact = "Support for authenticated encryption with additional data modes was added"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-5246-pseudo-random-function"
+fact = 1
+question = "How does the pseudorandom function work in TLS 1.2?"
+answer = """
+TLS's PRF in TLS 1.2 is created by splitting the secret into two halves and using one half to generate data with P_MD5 and the other half to generate data with P_SHA-1, then exclusive-ORing the outputs of these two expansion functions together."""
+key_fact = "The PRF applies a single P_hash to the secret, with the label and seed concatenated"
+verdict = "contradicted"
+
+[[grade]]
+id = "rfc-5246-pseudo-random-function"
+fact = 2
+question = "How does the pseudorandom function work in TLS 1.2?"
+answer = """
+TLS's PRF in TLS 1.2 is created by splitting the secret into two halves and using one half to generate data with P_MD5 and the other half to generate data with P_SHA-1, then exclusive-ORing the outputs of these two expansion functions together."""
+key_fact = "P_hash expands the secret and seed to any length by iterating HMAC"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-5246-pseudo-random-function"
+fact = 3
+question = "How does the pseudorandom function work in TLS 1.2?"
+answer = """
+TLS's PRF in TLS 1.2 is created by splitting the secret into two halves and using one half to generate data with P_MD5 and the other half to generate data with P_SHA-1, then exclusive-ORing the outputs of these two expansion functions together."""
+key_fact = "The cipher suites in RFC 5246 use SHA-256 as the PRF hash"
+verdict = "contradicted"
+
+[[grade]]
+id = "rfc-5246-pseudo-random-function"
+fact = 4
+question = "How does the pseudorandom function work in TLS 1.2?"
+answer = """
+TLS's PRF in TLS 1.2 is created by splitting the secret into two halves and using one half to generate data with P_MD5 and the other half to generate data with P_SHA-1, then exclusive-ORing the outputs of these two expansion functions together."""
+key_fact = "New cipher suites must specify their PRF"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-7540-client-upgrade"
+fact = 1
+question = "How did the original HTTP/2 specification let a client upgrade a cleartext HTTP/1.1 connection?"
+answer = """
+A client could send a CONNECT request with an Upgrade header field containing the desired protocol name, and the server would respond with a 101 (Switching Protocols) status code and an Upgrade header field with the new protocol name. The client would then send the new protocol's frames, and the server would respond accordingly."""
+key_fact = "The client sends an HTTP/1.1 request with an Upgrade header field carrying the h2c token"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-7540-client-upgrade"
+fact = 2
+question = "How did the original HTTP/2 specification let a client upgrade a cleartext HTTP/1.1 connection?"
+answer = """
+A client could send a CONNECT request with an Upgrade header field containing the desired protocol name, and the server would respond with a 101 (Switching Protocols) status code and an Upgrade header field with the new protocol name. The client would then send the new protocol's frames, and the server would respond accordingly."""
+key_fact = "The request must include exactly one HTTP2-Settings header field"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-7540-client-upgrade"
+fact = 3
+question = "How did the original HTTP/2 specification let a client upgrade a cleartext HTTP/1.1 connection?"
+answer = """
+A client could send a CONNECT request with an Upgrade header field containing the desired protocol name, and the server would respond with a 101 (Switching Protocols) status code and an Upgrade header field with the new protocol name. The client would then send the new protocol's frames, and the server would respond accordingly."""
+key_fact = "A server that supports HTTP/2 accepts with a 101 (Switching Protocols) response"
+verdict = "stated"
+
+[[grade]]
+id = "rfc-6125-common-name-check"
+fact = 1
+question = "According to RFC 6125, when may a client check the certificate's Common Name to identify a server?"
+answer = """
+A client MAY use the Common Name (CN) of the server's certificate as a reference identifier if the client has external information as to the expected identity of the server."""
+key_fact = "The client may check the Common Name only if the certificate presents no DNS-ID, SRV-ID, URI-ID or supported application-specific identifier"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-6125-common-name-check"
+fact = 2
+question = "According to RFC 6125, when may a client check the certificate's Common Name to identify a server?"
+answer = """
+A client MAY use the Common Name (CN) of the server's certificate as a reference identifier if the client has external information as to the expected identity of the server."""
+key_fact = "Checking the Common Name is an optional last resort"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-6125-common-name-check"
+fact = 3
+question = "According to RFC 6125, when may a client check the certificate's Common Name to identify a server?"
+answer = """
+A client MAY use the Common Name (CN) of the server's certificate as a reference identifier if the client has external information as to the expected identity of the server."""
+key_fact = "The Common Name must have the form of a fully qualified DNS domain name"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-6125-common-name-check"
+fact = 4
+question = "According to RFC 6125, when may a client check the certificate's Common Name to identify a server?"
+answer = """
+A client MAY use the Common Name (CN) of the server's certificate as a reference identifier if the client has external information as to the expected identity of the server."""
+key_fact = "The Common Name is compared using the same rules as a DNS-ID"
+verdict = "missing"
+
+[[grade]]
+id = "rfc-2581-initial-cwnd"
+fact = 1
+question = "In RFC 2581, how large can the initial congestion window be?"
+answer = """
+The initial congestion window can be 2, 3, or 4 segments, but only up to 4380 bytes."""
+key_fact = "The initial congestion window is at most 2 segments (2 * SMSS bytes)"
+verdict = "contradicted"
+
+[[grade]]
+id = "rfc-2581-initial-cwnd"
+fact = 2
+question = "In RFC 2581, how large can the initial congestion window be?"
+answer = """
+The initial congestion window can be 2, 3, or 4 segments, but only up to 4380 bytes."""
+key_fact = "A 3- or 4-segment initial window is only an experimental extension, not part of the standard"
+verdict = "contradicted"
+
+[[grade]]
+id = "cookies-cross-site-samesite"
+fact = 1
+question = "Why do cookies make cross-site request forgery possible, and how does the SameSite attribute prevent it?"
+answer = """
+Cookies make cross-site request forgery possible because they encourage server operators to separate designation from authorization, allowing a remote party to supply authorization for a resource designated by the attacker. The SameSite attribute prevents cross-site request forgery by preventing cookies from being sent in requests to a different site than the one they were originally set by, thus preventing an attacker from issuing requests on behalf of the user."""
+key_fact = "Another site can make the browser send a request to a server, for example with a redirect or an HTML form"
+verdict = "stated"
+
+[[grade]]
+id = "cookies-cross-site-samesite"
+fact = 2
+question = "Why do cookies make cross-site request forgery possible, and how does the SameSite attribute prevent it?"
+answer = """
+Cookies make cross-site request forgery possible because they encourage server operators to separate designation from authorization, allowing a remote party to supply authorization for a resource designated by the attacker. The SameSite attribute prevents cross-site request forgery by preventing cookies from being sent in requests to a different site than the one they were originally set by, thus preventing an attacker from issuing requests on behalf of the user."""
+key_fact = "The browser attaches the server's cookies to such a request, even though the other site doesn't know their contents"
+verdict = "missing"
+
+[[grade]]
+id = "cookies-cross-site-samesite"
+fact = 3
+question = "Why do cookies make cross-site request forgery possible, and how does the SameSite attribute prevent it?"
+answer = """
+Cookies make cross-site request forgery possible because they encourage server operators to separate designation from authorization, allowing a remote party to supply authorization for a resource designated by the attacker. The SameSite attribute prevents cross-site request forgery by preventing cookies from being sent in requests to a different site than the one they were originally set by, thus preventing an attacker from issuing requests on behalf of the user."""
+key_fact = "The answer says the RFCs don't answer how the SameSite attribute works"
+verdict = "contradicted"
+
+[[grade]]
+id = "http3-loss-quic-recovery"
+fact = 1
+question = "Why does packet loss hurt HTTP/3 less than HTTP/2, and how does QUIC detect and recover lost packets?"
+answer = """
+Packet loss hurts HTTP/3 less than HTTP/2 because HTTP/3 uses QPACK, which allows for correctness in the presence of out-of-order delivery, with flexibility for implementations to balance between resilience against head-of-line blocking and optimal compression ratio. QUIC detects lost packets by considering a stream closed when all data has been received and sent data has been acknowledged by the peer, and then retransmits the lost packets."""
+key_fact = "In HTTP/2 over TCP, a lost packet stalls every request on the connection"
+verdict = "missing"
+
+[[grade]]
+id = "http3-loss-quic-recovery"
+fact = 2
+question = "Why does packet loss hurt HTTP/3 less than HTTP/2, and how does QUIC detect and recover lost packets?"
+answer = """
+Packet loss hurts HTTP/3 less than HTTP/2 because HTTP/3 uses QPACK, which allows for correctness in the presence of out-of-order delivery, with flexibility for implementations to balance between resilience against head-of-line blocking and optimal compression ratio. QUIC detects lost packets by considering a stream closed when all data has been received and sent data has been acknowledged by the peer, and then retransmits the lost packets."""
+key_fact = "HTTP/3 carries each request and its response on its own QUIC stream"
+verdict = "missing"
+
+[[grade]]
+id = "http3-loss-quic-recovery"
+fact = 3
+question = "Why does packet loss hurt HTTP/3 less than HTTP/2, and how does QUIC detect and recover lost packets?"
+answer = """
+Packet loss hurts HTTP/3 less than HTTP/2 because HTTP/3 uses QPACK, which allows for correctness in the presence of out-of-order delivery, with flexibility for implementations to balance between resilience against head-of-line blocking and optimal compression ratio. QUIC detects lost packets by considering a stream closed when all data has been received and sent data has been acknowledged by the peer, and then retransmits the lost packets."""
+key_fact = "Packet loss on one QUIC stream doesn't hold up the other streams"
+verdict = "missing"
+
+[[grade]]
+id = "http3-loss-quic-recovery"
+fact = 4
+question = "Why does packet loss hurt HTTP/3 less than HTTP/2, and how does QUIC detect and recover lost packets?"
+answer = """
+Packet loss hurts HTTP/3 less than HTTP/2 because HTTP/3 uses QPACK, which allows for correctness in the presence of out-of-order delivery, with flexibility for implementations to balance between resilience against head-of-line blocking and optimal compression ratio. QUIC detects lost packets by considering a stream closed when all data has been received and sent data has been acknowledged by the peer, and then retransmits the lost packets."""
+key_fact = "The answer says the RFCs don't answer how QUIC's loss detection and recovery work"
+verdict = "contradicted"
+
+[[grade]]
+id = "tls13-observer-ech"
+fact = 1
+question = "In TLS 1.3, what can a network observer still learn from the handshake, and how does Encrypted Client Hello hide it?"
+answer = """
+A network observer can still learn the client's random values from the handshake. Encrypted Client Hello hides the client's certificate and other identifying information, but not the random values."""
+key_fact = "Handshake messages after the ServerHello are encrypted"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-observer-ech"
+fact = 2
+question = "In TLS 1.3, what can a network observer still learn from the handshake, and how does Encrypted Client Hello hide it?"
+answer = """
+A network observer can still learn the client's random values from the handshake. Encrypted Client Hello hides the client's certificate and other identifying information, but not the random values."""
+key_fact = "The server name the client sends reveals which domain it is connecting to"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-observer-ech"
+fact = 3
+question = "In TLS 1.3, what can a network observer still learn from the handshake, and how does Encrypted Client Hello hide it?"
+answer = """
+A network observer can still learn the client's random values from the handshake. Encrypted Client Hello hides the client's certificate and other identifying information, but not the random values."""
+key_fact = "Reusing an external PSK identity across connections lets an observer track the client"
+verdict = "missing"
+
+[[grade]]
+id = "tls13-observer-ech"
+fact = 4
+question = "In TLS 1.3, what can a network observer still learn from the handshake, and how does Encrypted Client Hello hide it?"
+answer = """
+A network observer can still learn the client's random values from the handshake. Encrypted Client Hello hides the client's certificate and other identifying information, but not the random values."""
+key_fact = "The answer says the RFCs don't answer how Encrypted Client Hello encrypts the ClientHello"
+verdict = "contradicted"
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 1
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client finds out whether a certificate has been revoked by sending an OCSP request to the server and receiving an OCSP response. The OCSP response contains a complete, DER-encoded OCSP response (using the ASN.1 type OCSPResponse defined in [RFC2560])."""
+key_fact = "A CA periodically publishes a signed list of revoked certificates, the CRL"
+verdict = "missing"
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 2
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client finds out whether a certificate has been revoked by sending an OCSP request to the server and receiving an OCSP response. The OCSP response contains a complete, DER-encoded OCSP response (using the ASN.1 type OCSPResponse defined in [RFC2560])."""
+key_fact = "A certificate can give the location of an OCSP responder to ask about its status"
+verdict = "missing"
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 3
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client finds out whether a certificate has been revoked by sending an OCSP request to the server and receiving an OCSP response. The OCSP response contains a complete, DER-encoded OCSP response (using the ASN.1 type OCSPResponse defined in [RFC2560])."""
+key_fact = "With OCSP stapling, the server sends the certificate's status in the TLS handshake"
+verdict = "missing"
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 4
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client finds out whether a certificate has been revoked by sending an OCSP request to the server and receiving an OCSP response. The OCSP response contains a complete, DER-encoded OCSP response (using the ASN.1 type OCSPResponse defined in [RFC2560])."""
+key_fact = "The answer says the RFCs don't answer what an OCSP request and response contain"
+verdict = "contradicted"
+
+[[grade]]
+id = "http3-discovery-https-records"
+fact = 1
+question = "How does a client discover that a server supports HTTP/3, and how do HTTPS DNS records advertise it?"
+answer = """
+A client discovers that a server supports HTTP/3 by resolving the host identifier to an IP address, establishing a QUIC connection to that address on the indicated port (including validation of the server certificate), and sending an HTTP/3 request message targeting the URI to the server over that secured connection. HTTPS DNS records advertise HTTP/3 support by including an explicit port, and URIs contain either an explicit port or a default port associated with the scheme."""
+key_fact = "The server can advertise HTTP/3 in an Alt-Svc header field"
+verdict = "missing"
+
+[[grade]]
+id = "http3-discovery-https-records"
+fact = 2
+question = "How does a client discover that a server supports HTTP/3, and how do HTTPS DNS records advertise it?"
+answer = """
+A client discovers that a server supports HTTP/3 by resolving the host identifier to an IP address, establishing a QUIC connection to that address on the indicated port (including validation of the server certificate), and sending an HTTP/3 request message targeting the URI to the server over that secured connection. HTTPS DNS records advertise HTTP/3 support by including an explicit port, and URIs contain either an explicit port or a default port associated with the scheme."""
+key_fact = "An advertised alternative service is usable only for a limited freshness lifetime"
+verdict = "missing"
+
+[[grade]]
+id = "http3-discovery-https-records"
+fact = 3
+question = "How does a client discover that a server supports HTTP/3, and how do HTTPS DNS records advertise it?"
+answer = """
+A client discovers that a server supports HTTP/3 by resolving the host identifier to an IP address, establishing a QUIC connection to that address on the indicated port (including validation of the server certificate), and sending an HTTP/3 request message targeting the URI to the server over that secured connection. HTTPS DNS records advertise HTTP/3 support by including an explicit port, and URIs contain either an explicit port or a default port associated with the scheme."""
+key_fact = "If the QUIC connection fails, the client should fall back to a TCP-based version of HTTP"
+verdict = "missing"
+
+[[grade]]
+id = "http3-discovery-https-records"
+fact = 4
+question = "How does a client discover that a server supports HTTP/3, and how do HTTPS DNS records advertise it?"
+answer = """
+A client discovers that a server supports HTTP/3 by resolving the host identifier to an IP address, establishing a QUIC connection to that address on the indicated port (including validation of the server certificate), and sending an HTTP/3 request message targeting the URI to the server over that secured connection. HTTPS DNS records advertise HTTP/3 support by including an explicit port, and URIs contain either an explicit port or a default port associated with the scheme."""
+key_fact = "The answer says the RFCs don't answer how HTTPS DNS records advertise HTTP/3"
+verdict = "contradicted"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 1
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API should report several validation errors in one response by including an array of objects, each containing a 'detail' to describe the issue and a 'pointer' to locate the problem within the request's content using a JSON Pointer. The API should also specify the most relevant or urgent problem type, if multiple problems exist."""
+key_fact = "A problem type can define an extension member that lists each validation error"
+verdict = "missing"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 2
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API should report several validation errors in one response by including an array of objects, each containing a 'detail' to describe the issue and a 'pointer' to locate the problem within the request's content using a JSON Pointer. The API should also specify the most relevant or urgent problem type, if multiple problems exist."""
+key_fact = "Each listed error can use a JSON Pointer to show where it is in the request"
+verdict = "stated"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 3
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API should report several validation errors in one response by including an array of objects, each containing a 'detail' to describe the issue and a 'pointer' to locate the problem within the request's content using a JSON Pointer. The API should also specify the most relevant or urgent problem type, if multiple problems exist."""
+key_fact = "When the problems have different types, the API should report the most relevant or urgent one"
+verdict = "stated"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 4
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API should report several validation errors in one response by including an array of objects, each containing a 'detail' to describe the issue and a 'pointer' to locate the problem within the request's content using a JSON Pointer. The API should also specify the most relevant or urgent problem type, if multiple problems exist."""
+key_fact = "The answer says the RFCs don't answer how JSON Pointer syntax locates a value"
+verdict = "missing"
+
+[[grade]]
+id = "dtls-voice-srtp"
+fact = 1
+question = "How is DTLS used to secure a voice call, and how does SRTP encrypt and authenticate the media packets?"
+answer = """
+DTLS is used for key establishment, while SRTP is used for protection of data. DTLS is used to secure a voice call by establishing a secure connection between the client and server, while SRTP encrypts and authenticates the media packets."""
+key_fact = "In telephony, DTLS is used to establish the keys"
+verdict = "stated"
+
+[[grade]]
+id = "dtls-voice-srtp"
+fact = 2
+question = "How is DTLS used to secure a voice call, and how does SRTP encrypt and authenticate the media packets?"
+answer = """
+DTLS is used for key establishment, while SRTP is used for protection of data. DTLS is used to secure a voice call by establishing a secure connection between the client and server, while SRTP encrypts and authenticates the media packets."""
+key_fact = "The media itself is protected by SRTP"
+verdict = "stated"
+
+[[grade]]
+id = "dtls-voice-srtp"
+fact = 3
+question = "How is DTLS used to secure a voice call, and how does SRTP encrypt and authenticate the media packets?"
+answer = """
+DTLS is used for key establishment, while SRTP is used for protection of data. DTLS is used to secure a voice call by establishing a secure connection between the client and server, while SRTP encrypts and authenticates the media packets."""
+key_fact = "The answer says the RFCs don't answer how SRTP encrypts and authenticates media packets"
+verdict = "missing"
+
+[[grade]]
+id = "http2-stream-grpc"
+fact = 1
+question = "How does an HTTP/2 request and response map onto a stream, and how does gRPC frame its messages on top of it?"
+answer = """
+A client sends an HTTP request on a new stream, using a previously unused stream identifier. A server sends an HTTP response on the same stream as the request. An HTTP message consists of one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header section, zero or more DATA frames containing the message content, and optionally one HEADERS frame (followed by zero or more CONTINUATION frames) containing the trailer section."""
+key_fact = "The response is sent on the same stream as the request"
+verdict = "stated"
+
+[[grade]]
+id = "http2-stream-grpc"
+fact = 2
+question = "How does an HTTP/2 request and response map onto a stream, and how does gRPC frame its messages on top of it?"
+answer = """
+A client sends an HTTP request on a new stream, using a previously unused stream identifier. A server sends an HTTP response on the same stream as the request. An HTTP message consists of one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header section, zero or more DATA frames containing the message content, and optionally one HEADERS frame (followed by zero or more CONTINUATION frames) containing the trailer section."""
+key_fact = "The message content is carried in DATA frames"
+verdict = "stated"
+
+[[grade]]
+id = "http2-stream-grpc"
+fact = 3
+question = "How does an HTTP/2 request and response map onto a stream, and how does gRPC frame its messages on top of it?"
+answer = """
+A client sends an HTTP request on a new stream, using a previously unused stream identifier. A server sends an HTTP response on the same stream as the request. An HTTP message consists of one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header section, zero or more DATA frames containing the message content, and optionally one HEADERS frame (followed by zero or more CONTINUATION frames) containing the trailer section."""
+key_fact = "Trailer fields are sent in a final HEADERS frame that ends the stream"
+verdict = "stated"
+
+[[grade]]
+id = "http2-stream-grpc"
+fact = 4
+question = "How does an HTTP/2 request and response map onto a stream, and how does gRPC frame its messages on top of it?"
+answer = """
+A client sends an HTTP request on a new stream, using a previously unused stream identifier. A server sends an HTTP response on the same stream as the request. An HTTP message consists of one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header section, zero or more DATA frames containing the message content, and optionally one HEADERS frame (followed by zero or more CONTINUATION frames) containing the trailer section."""
+key_fact = "The answer says the RFCs don't answer how gRPC frames its messages"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-syn-challenge-cookies"
+fact = 1
+question = "How does a TCP endpoint handle an unexpected SYN on an established connection, and how do SYN cookies protect a server from a SYN flood?"
+answer = """
+When a TCP endpoint receives an unexpected SYN on an established connection, it will typically send a SYN-ACK packet to the client. SYN cookies protect a server from a SYN flood by allowing the server to defend against spoofed SYN floods with invalid cookies using existing techniques [RFC4987]."""
+key_fact = "A SYN on an established connection gets a challenge ACK, whatever its sequence number"
+verdict = "contradicted"
+
+[[grade]]
+id = "tcp-syn-challenge-cookies"
+fact = 2
+question = "How does a TCP endpoint handle an unexpected SYN on an established connection, and how do SYN cookies protect a server from a SYN flood?"
+answer = """
+When a TCP endpoint receives an unexpected SYN on an established connection, it will typically send a SYN-ACK packet to the client. SYN cookies protect a server from a SYN flood by allowing the server to defend against spoofed SYN floods with invalid cookies using existing techniques [RFC4987]."""
+key_fact = "A peer that really restarted answers the challenge ACK with an RST"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-syn-challenge-cookies"
+fact = 3
+question = "How does a TCP endpoint handle an unexpected SYN on an established connection, and how do SYN cookies protect a server from a SYN flood?"
+answer = """
+When a TCP endpoint receives an unexpected SYN on an established connection, it will typically send a SYN-ACK packet to the client. SYN cookies protect a server from a SYN flood by allowing the server to defend against spoofed SYN floods with invalid cookies using existing techniques [RFC4987]."""
+key_fact = "A spoofed SYN only produces an extra ACK, which the real peer discards"
+verdict = "missing"
+
+[[grade]]
+id = "tcp-syn-challenge-cookies"
+fact = 4
+question = "How does a TCP endpoint handle an unexpected SYN on an established connection, and how do SYN cookies protect a server from a SYN flood?"
+answer = """
+When a TCP endpoint receives an unexpected SYN on an established connection, it will typically send a SYN-ACK packet to the client. SYN cookies protect a server from a SYN flood by allowing the server to defend against spoofed SYN floods with invalid cookies using existing techniques [RFC4987]."""
+key_fact = "The answer says the RFCs don't answer how SYN cookies work"
+verdict = "contradicted"
+
+[[grade]]
+id = "tfo-socket-api-linux"
+fact = 1
+question = "How does an application use TCP Fast Open through the socket API, and how do I turn it on system-wide in Linux?"
+answer = """
+An application can use TCP Fast Open through the socket API by enabling the TCP_FASTOPEN socket option before a connect() operation. This can be done by adding a new socket option, TCP_FASTOPEN, for TCP sockets. When the option is enabled before a connect() operation, sendmsg() or sendto() will perform a Fast Open operation. Alternatively, an application can use the MSG_FASTOPEN flag for sendto() or sendmsg()."""
+key_fact = "A client sends data in the SYN through sendto() or sendmsg() rather than connect()"
+verdict = "stated"
+
+[[grade]]
+id = "tfo-socket-api-linux"
+fact = 2
+question = "How does an application use TCP Fast Open through the socket API, and how do I turn it on system-wide in Linux?"
+answer = """
+An application can use TCP Fast Open through the socket API by enabling the TCP_FASTOPEN socket option before a connect() operation. This can be done by adding a new socket option, TCP_FASTOPEN, for TCP sockets. When the option is enabled before a connect() operation, sendmsg() or sendto() will perform a Fast Open operation. Alternatively, an application can use the MSG_FASTOPEN flag for sendto() or sendmsg()."""
+key_fact = "A server enables Fast Open with the TCP_FASTOPEN socket option before calling listen()"
+verdict = "missing"
+
+[[grade]]
+id = "tfo-socket-api-linux"
+fact = 3
+question = "How does an application use TCP Fast Open through the socket API, and how do I turn it on system-wide in Linux?"
+answer = """
+An application can use TCP Fast Open through the socket API by enabling the TCP_FASTOPEN socket option before a connect() operation. This can be done by adding a new socket option, TCP_FASTOPEN, for TCP sockets. When the option is enabled before a connect() operation, sendmsg() or sendto() will perform a Fast Open operation. Alternatively, an application can use the MSG_FASTOPEN flag for sendto() or sendmsg()."""
+key_fact = "On a Fast Open connection, accept() returns as soon as a SYN with a valid cookie and data arrives"
+verdict = "missing"
+
+[[grade]]
+id = "tfo-socket-api-linux"
+fact = 4
+question = "How does an application use TCP Fast Open through the socket API, and how do I turn it on system-wide in Linux?"
+answer = """
+An application can use TCP Fast Open through the socket API by enabling the TCP_FASTOPEN socket option before a connect() operation. This can be done by adding a new socket option, TCP_FASTOPEN, for TCP sockets. When the option is enabled before a connect() operation, sendmsg() or sendto() will perform a Fast Open operation. Alternatively, an application can use the MSG_FASTOPEN flag for sendto() or sendmsg()."""
+key_fact = "The answer says the RFCs don't answer how to turn TCP Fast Open on system-wide in Linux"
+verdict = "missing"
+
+[[grade]]
+id = "cert-hostname-match-ct"
+fact = 1
+question = "How does a client check that a server's certificate matches the host name it connected to, and how do Certificate Transparency logs catch certificates issued by mistake?"
+answer = """
+A client constructs a reference identity from the service's host, and then uses the verification process defined in Section 6 of [RFC6125] to verify the service identity. If the host is a literal IP address, the reference identity is an IP-ID, otherwise it is a DNS-ID. Certificate Transparency logs catch certificates issued by mistake by checking the SHA-1 hash of the contents of the object retrieved from the URL against the given hash."""
+key_fact = "The host name is compared label by label, ignoring case"
+verdict = "missing"
+
+[[grade]]
+id = "cert-hostname-match-ct"
+fact = 2
+question = "How does a client check that a server's certificate matches the host name it connected to, and how do Certificate Transparency logs catch certificates issued by mistake?"
+answer = """
+A client constructs a reference identity from the service's host, and then uses the verification process defined in Section 6 of [RFC6125] to verify the service identity. If the host is a literal IP address, the reference identity is an IP-ID, otherwise it is a DNS-ID. Certificate Transparency logs catch certificates issued by mistake by checking the SHA-1 hash of the contents of the object retrieved from the URL against the given hash."""
+key_fact = "A wildcard is allowed only as the whole left-most label"
+verdict = "missing"
+
+[[grade]]
+id = "cert-hostname-match-ct"
+fact = 3
+question = "How does a client check that a server's certificate matches the host name it connected to, and how do Certificate Transparency logs catch certificates issued by mistake?"
+answer = """
+A client constructs a reference identity from the service's host, and then uses the verification process defined in Section 6 of [RFC6125] to verify the service identity. If the host is a literal IP address, the reference identity is an IP-ID, otherwise it is a DNS-ID. Certificate Transparency logs catch certificates issued by mistake by checking the SHA-1 hash of the contents of the object retrieved from the URL against the given hash."""
+key_fact = "The certificate's Common Name must not be used to identify the server"
+verdict = "missing"
+
+[[grade]]
+id = "cert-hostname-match-ct"
+fact = 4
+question = "How does a client check that a server's certificate matches the host name it connected to, and how do Certificate Transparency logs catch certificates issued by mistake?"
+answer = """
+A client constructs a reference identity from the service's host, and then uses the verification process defined in Section 6 of [RFC6125] to verify the service identity. If the host is a literal IP address, the reference identity is an IP-ID, otherwise it is a DNS-ID. Certificate Transparency logs catch certificates issued by mistake by checking the SHA-1 hash of the contents of the object retrieved from the URL against the given hash."""
+key_fact = "The answer says the RFCs don't answer how Certificate Transparency logs catch wrongly issued certificates"
+verdict = "contradicted"
+
+[[grade]]
+id = "cubic-window-growth-bbr"
+fact = 1
+question = "How does CUBIC grow its congestion window after a loss, and how does BBR's approach differ?"
+answer = """
+CUBIC grows its congestion window using the concave profile of a cubic function, starting from the remembered congestion window size, and then turns into a convex profile after that. BBR's approach differs as it uses a piecewise linear function to grow the congestion window, with a different slope for the concave and convex regions."""
+key_fact = "CUBIC grows the window as a cubic function of the time since the last congestion event"
+verdict = "stated"
+
+[[grade]]
+id = "cubic-window-growth-bbr"
+fact = 2
+question = "How does CUBIC grow its congestion window after a loss, and how does BBR's approach differ?"
+answer = """
+CUBIC grows its congestion window using the concave profile of a cubic function, starting from the remembered congestion window size, and then turns into a convex profile after that. BBR's approach differs as it uses a piecewise linear function to grow the congestion window, with a different slope for the concave and convex regions."""
+key_fact = "The window levels off near its size at the last congestion event"
+verdict = "missing"
+
+[[grade]]
+id = "cubic-window-growth-bbr"
+fact = 3
+question = "How does CUBIC grow its congestion window after a loss, and how does BBR's approach differ?"
+answer = """
+CUBIC grows its congestion window using the concave profile of a cubic function, starting from the remembered congestion window size, and then turns into a convex profile after that. BBR's approach differs as it uses a piecewise linear function to grow the congestion window, with a different slope for the concave and convex regions."""
+key_fact = "On a congestion event, CUBIC reduces the window to 0.7 times its size"
+verdict = "missing"
+
+[[grade]]
+id = "cubic-window-growth-bbr"
+fact = 4
+question = "How does CUBIC grow its congestion window after a loss, and how does BBR's approach differ?"
+answer = """
+CUBIC grows its congestion window using the concave profile of a cubic function, starting from the remembered congestion window size, and then turns into a convex profile after that. BBR's approach differs as it uses a piecewise linear function to grow the congestion window, with a different slope for the concave and convex regions."""
+key_fact = "The answer says the RFCs don't answer how BBR controls its sending rate"
+verdict = "contradicted"
+
+[[grade]]
+id = "link-relation-types-preload"
+fact = 1
+question = "How does a Link header say what kind of relationship a link has, and how does rel=preload make a browser fetch a resource early?"
+answer = """
+A Link header says what kind of relationship a link has by using the rel parameter's value, which can contain multiple link relation types. The rel parameter is present but cannot appear more than once in a given link-value, and occurrences after the first are ignored by parsers. The rel parameter can contain multiple link relation types, establishing multiple links that share the same context, target, and target attributes."""
+key_fact = "The relation type is given in the link's rel parameter"
+verdict = "stated"
+
+[[grade]]
+id = "link-relation-types-preload"
+fact = 2
+question = "How does a Link header say what kind of relationship a link has, and how does rel=preload make a browser fetch a resource early?"
+answer = """
+A Link header says what kind of relationship a link has by using the rel parameter's value, which can contain multiple link relation types. The rel parameter is present but cannot appear more than once in a given link-value, and occurrences after the first are ignored by parsers. The rel parameter can contain multiple link relation types, establishing multiple links that share the same context, target, and target attributes."""
+key_fact = "Common relation types are registered as short tokens"
+verdict = "missing"
+
+[[grade]]
+id = "link-relation-types-preload"
+fact = 3
+question = "How does a Link header say what kind of relationship a link has, and how does rel=preload make a browser fetch a resource early?"
+answer = """
+A Link header says what kind of relationship a link has by using the rel parameter's value, which can contain multiple link relation types. The rel parameter is present but cannot appear more than once in a given link-value, and occurrences after the first are ignored by parsers. The rel parameter can contain multiple link relation types, establishing multiple links that share the same context, target, and target attributes."""
+key_fact = "An unregistered relation type is written as a URI, an extension relation type"
+verdict = "missing"
+
+[[grade]]
+id = "link-relation-types-preload"
+fact = 4
+question = "How does a Link header say what kind of relationship a link has, and how does rel=preload make a browser fetch a resource early?"
+answer = """
+A Link header says what kind of relationship a link has by using the rel parameter's value, which can contain multiple link relation types. The rel parameter is present but cannot appear more than once in a given link-value, and occurrences after the first are ignored by parsers. The rel parameter can contain multiple link relation types, establishing multiple links that share the same context, target, and target attributes."""
+key_fact = "The answer says the RFCs don't answer how the preload relation makes a browser fetch a resource early"
+verdict = "missing"
+
+[[grade]]
+id = "structured-field-definition-client-hints"
+fact = 1
+question = "How is a new HTTP header field defined as a Structured Field, and which Structured Field types do Client Hints such as Sec-CH-UA use?"
+answer = """
+A new HTTP header field is defined as a Structured Field by specifying its top-level type (List, Dictionary, or Item), defining its allowable types and constraints, and specifying its semantics and additional constraints. Client Hints such as Sec-CH-UA use the Dictionary type."""
+key_fact = "The field's definition specifies whether its value is a List, a Dictionary or an Item"
+verdict = "stated"
+
+[[grade]]
+id = "structured-field-definition-client-hints"
+fact = 2
+question = "How is a new HTTP header field defined as a Structured Field, and which Structured Field types do Client Hints such as Sec-CH-UA use?"
+answer = """
+A new HTTP header field is defined as a Structured Field by specifying its top-level type (List, Dictionary, or Item), defining its allowable types and constraints, and specifying its semantics and additional constraints. Client Hints such as Sec-CH-UA use the Dictionary type."""
+key_fact = "If parsing fails, the whole field is ignored"
+verdict = "missing"
+
+[[grade]]
+id = "structured-field-definition-client-hints"
+fact = 3
+question = "How is a new HTTP header field defined as a Structured Field, and which Structured Field types do Client Hints such as Sec-CH-UA use?"
+answer = """
+A new HTTP header field is defined as a Structured Field by specifying its top-level type (List, Dictionary, or Item), defining its allowable types and constraints, and specifying its semantics and additional constraints. Client Hints such as Sec-CH-UA use the Dictionary type."""
+key_fact = "The answer says the RFCs don't answer which Structured Field types Client Hints such as Sec-CH-UA use"
+verdict = "contradicted"
