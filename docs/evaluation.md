@@ -409,30 +409,70 @@ From the repository root, with Ollama running and the models pulled:
 python -m scripts.compare_embeddings --variant nomic-embed-text
 ```
 
-Without `--variant` it runs every variant in the script's table: `nomic-embed-text` with and without
-its task prefixes and section heading line, `embeddinggemma`, `qwen3-embedding:0.6b` and `bge-m3`,
-each with the prefixes its model card asks for. `--variant` can be repeated. A name that isn't in the
-table runs that Ollama model with no prefixes, and the output says so. `--data-dir`, `--golden` and
-`-v` work as they do for `score_retrieval.py`, and Ollama's address comes from `query.toml`, or
-`OLLAMA_BASE_URL` when it's set.
+Without `--variant` it runs every entry in the script's table, each with the prefixes its model card
+asks for. [Testing more candidates](#testing-more-candidates) lists them.
 
-The output begins with what was compared: each variant's model, digest, size, context and prefixes,
-the index's chunk count and settings, and the golden set's SHA-256. Then come keyword search's ranks
-and totals, each variant's, and each hybrid's, in the form described in
-[Reading the output](#reading-the-output). A side-by-side table of the totals ends it, with a column
-for how many of the questions keyword search doesn't find in its first 20 each ranking finds in its
-first 20, and in its first 5.
+- **`--variant`** can be repeated. A fusion runs its two variants too. A name that isn't in the
+  table runs that Ollama model with no prefixes, for information, and the output says so.
+- **`--status-aware` and `--no-status-aware`** turn status-aware ranking on or off for every ranking,
+  as they do for `score_retrieval.py`. It's on by default, as queries retrieve, and each ranking's
+  name then ends in `+status`.
+- **`--data-dir`, `--golden` and `-v`** work as they do for `score_retrieval.py`. Ollama's address
+  comes from `query.toml`, or `OLLAMA_BASE_URL` when it's set.
+
+Each entry in the table is a variant or a fusion.
+
+- **A variant** is an Ollama model and the text it's given:
+  - a prefix for chunks and one for questions;
+  - how the chunk's heading is embedded: as a line before its text, not at all, or in the title field
+    of the model's document prompt, as `title: <heading> | text: <text>`;
+  - optionally, the RFC's title in the heading, as in `RFC 9113 (HTTP/2) section 5.1: Stream States`.
+- **A fusion** fuses two variants' rankings by reciprocal rank fusion, with k = 60 and equal weights,
+  before status-aware ranking.
+
+Each entry also has a role:
+
+- **current:** the choice the others are measured against;
+- **tested:** a candidate, tested in table order;
+- **information:** reported in full, but not tested.
+
+The output begins with what was compared:
+
+- each entry's role, and each variant's model, digest, size, context, prefixes and heading setting;
+- whether status-aware ranking is on;
+- the index's chunk count and settings;
+- the golden set's SHA-256.
+
+Then come keyword search's ranks and totals, each variant's, each variant's hybrid with keyword
+search, and each fusion's, in the form described in [Reading the output](#reading-the-output). Each
+variant's report also gives the mean time to embed one question.
+
+Next is a side-by-side table of the totals. Its columns give each model's milliseconds per question
+(a fusion's is the sum of its two models'), and how many of the questions keyword search doesn't find
+in its first 20 each ranking finds in its first 20, and in its first 5.
+
+The output ends with the test against the current variant, described in
+[Telling a difference from noise](#telling-a-difference-from-noise):
+
+- one line per tested candidate, in order, with the questions it gains and loses in the first 5, the
+  p-value, and whether it passes;
+- after a failure, the later candidates' lines, marked as not tested, for information;
+- the same counts for each information variant;
+- the outcome.
 
 - **The hybrid:** each model's first 20 results fused with keyword search's first 20 by reciprocal
   rank fusion, so that a chunk at rank r in a list adds 1 / (60 + r) to its score. It shows how well a
   model complements keyword search. It isn't the product's hybrid search, which chooses its own
   settings.
+- **Question times:** each question is embedded alone, as a query is, after one call that loads the
+  model and isn't timed. They're measured on whatever machine runs the script, so they compare models
+  with each other rather than predict a server's speed.
 - **Texts too long:** the script asks Ollama not to truncate, so a text longer than the model's
   context fails loudly. Ollama counts tokens for a whole request, so the script also embeds the chunks
   likeliest to be longest one at a time, and reports the longest it finds against the context.
 - **The cache:** each variant's chunk vectors are kept in `eval-runs/embeddings/` in the data
   directory, so a rerun embeds only the questions. They're embedded again when the index file, the
-  model's digest, the chunk prefix or the heading rule changes. Delete the folder to start fresh.
+  model's digest, the chunk prefix or the heading setting changes. Delete the folder to start fresh.
 
 It exits with status 1 before embedding anything when a model isn't installed, naming the
 `ollama pull` to run, and before calling Ollama for a missing index or a label problem. When a text is
@@ -475,6 +515,77 @@ scores have no status-aware ranking, as in the first comparison.
 
 The full output, with the questions each hybrid gains and loses, is in
 [`eval/experiments/compare-embeddings-2026-12-09.txt`](../eval/experiments/compare-embeddings-2026-12-09.txt).
+
+### Testing more candidates
+
+Step 4's third change measured more candidates as queries run, with status-aware ranking on, against
+`nomic-embed-text`. The script's table holds them, with their roles:
+
+| Entry | Role | What it measures |
+| --- | --- | --- |
+| `nomic-embed-text` | current | The model queries use, with its task prefixes and heading line |
+| `embeddinggemma/title` | tested, 1st | `embeddinggemma` with the heading in its prompt's title field, as its model card recommends |
+| `embeddinggemma-2:270m` | tested, 2nd | `embeddinggemma`'s successor. Every size shares this 270M text model |
+| `nomic-embed-text + embeddinggemma` | tested, 3rd | The two models fused |
+| `embeddinggemma` | information | As in the first comparison, now with the status step |
+| `snowflake-arctic-embed2` | information | A retrieval model with `query: ` before questions |
+| `qwen3-embedding:4b` | information | A larger Qwen3 model, with the same instruction as the 0.6b |
+| `nomic-embed-text/rfc-title` | information | The RFC's title added to the heading line |
+| `qwen3-embedding:8b` | information | A ceiling: how much a far larger model gains |
+| `nomic-embed-text/no-prefix`, `/no-heading`, `qwen3-embedding:0.6b`, `bge-m3` | information | The first comparison's other variants |
+
+It ran on 2026-12-09 on the 80 answerable questions. The index and golden set were unchanged. The
+rule was fixed beforehand: the three tested candidates, in that order, each under the
+[exact sign test](#telling-a-difference-from-noise) at p ≤ 0.05, stopping at the first failure. As a
+check, `nomic-embed-text+status` matches `score_retrieval.py`'s default report rank for rank, and its
+hybrid with keyword search matches `--method hybrid --fusion-k 60 --vector-weight 1`.
+
+| Ranking, status on | hit@1 | hit@5 | MRR | Trap rate | ms/question | Gained, lost | p | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nomic-embed-text` | 28/80 | 53/80 | 0.48 | 1/16 | 11.1 | - | - | current |
+| `embeddinggemma/title` | 30/80 | 60/80 | 0.52 | 2/16 | 17.0 | 8, 1 | 0.020 | passes, review needed |
+| `embeddinggemma-2:270m` | 20/80 | 51/80 | 0.42 | 3/16 | 19.6 | 7, 9 | 0.77 | fails |
+| `nomic-embed-text + embeddinggemma` | 32/80 | 57/80 | 0.54 | 1/16 | 28.3 | 6, 2 | 0.14 | not tested |
+| `embeddinggemma` | 33/80 | 58/80 | 0.54 | 0/16 | 17.2 | 8, 3 | 0.11 | information |
+| `snowflake-arctic-embed2` | 28/80 | 55/80 | 0.50 | 1/16 | 21.7 | 5, 3 | 0.36 | information |
+| `qwen3-embedding:4b` | 31/80 | 57/80 | 0.54 | 1/16 | 22.7 | 13, 9 | 0.26 | information |
+| `nomic-embed-text/rfc-title` | 29/80 | 54/80 | 0.52 | 1/16 | 11.9 | 6, 5 | 0.50 | information |
+| `qwen3-embedding:8b` | 26/80 | 61/80 | 0.51 | 1/16 | 26.0 | 14, 6 | 0.058 | information |
+| `nomic-embed-text/no-prefix` | 26/80 | 53/80 | 0.47 | 1/16 | 10.3 | 3, 3 | 0.66 | information |
+| `nomic-embed-text/no-heading` | 25/80 | 45/80 | 0.43 | 0/16 | 10.3 | 2, 10 | 0.997 | information |
+| `qwen3-embedding:0.6b` | 21/80 | 49/80 | 0.41 | 1/16 | 15.1 | 6, 10 | 0.89 | information |
+| `bge-m3` | 28/80 | 45/80 | 0.46 | 4/16 | 18.0 | 2, 10 | 0.997 | information |
+
+**`embeddinggemma` with the heading in its title field passes, marked review needed.**
+
+- **The win.** It finds 8 questions in the first 5 that `nomic-embed-text` doesn't, and loses 1
+  (`rfc9111-cached-response`). Its hit@5 is 60/80 against 53/80, and its MRR 0.52 against 0.48.
+- **The guardrail.** Its trap rate is 2/16 against 1/16. The extra trap is `rfc9110-login-required`:
+  its expected section isn't in the first 20, and an obsolete section is, below the first 5. Its stale
+  exposure is 0/16, against 1/16.
+- **The owner's review.** The owner accepted the higher trap rate.
+- **What happens next.** A follow-up change switches the index to it. Ingestion has to embed each chunk as `title: <heading> | text: <text>`.
+
+The second candidate, `embeddinggemma-2:270m`, fails with 7 gained and 9 lost, which ends the
+sequence. The fusion wasn't tested. Its counts are reported for information.
+
+What the other rankings show, for information only:
+
+- **The two Qwen3 models.** `qwen3-embedding:8b` has the highest hit@5, 61/80, but at p = 0.058 it
+  wouldn't have passed even as a tested candidate, and it's the largest model by far. Both Qwen3
+  models gain many questions and lose many: 13 and 9 for the 4b, 14 and 6 for the 8b.
+- **`embeddinggemma` without a title.** It has the best MRR, 0.54, and no traps, but its gain over
+  `nomic-embed-text` (8, 3) isn't significant. The title moves it from 58/80 to 60/80 in hit@5, but
+  lowers its hit@1 from 33 to 30.
+- **The heading line still matters most for `nomic-embed-text`.** Without it, hit@5 falls to 45/80.
+  The RFC's title in the heading line changes little.
+
+Because these results are for information, none can be tested again on the same 80 questions.
+Confirming one would need new questions. Question times were measured on the local RTX 4090 through
+Ollama, so they compare models rather than predict a CPU server's speed.
+
+The full output, with every question gained and lost, is in
+[`eval/experiments/compare-candidates-2026-12-09.txt`](../eval/experiments/compare-candidates-2026-12-09.txt).
 
 ## Hybrid search
 
@@ -533,16 +644,63 @@ Retrieval is deterministic, so the same index and questions give the same ranks 
 is in which questions the golden set happens to hold. Two rankings are scored on the same questions,
 so only the questions they disagree on say which is better. For a challenger against the current
 choice, count the questions it finds in the first 5 that the current choice doesn't (gained), and the
-reverse (lost). The challenger wins only if
+reverse (lost).
+
+**The exact sign test.** If the two were equally good, each disagreement would be a fair coin flip.
+The challenger's p-value is the chance of at least `gained` heads in `gained + lost` flips, which is
+one-sided because the question is whether the challenger is better. With no disagreements it is 1.
+The challenger wins if p ≤ 0.05.
+
+**Several challengers: a fixed sequence.** Testing several challengers at 0.05 each would let one pass
+by luck far more often than 5% of the time. So a comparison of several fixes, before it runs, a short
+list of candidates to test, in order, and measures the rest for information only.
+
+1. The first candidate is tested at p ≤ 0.05.
+2. If it passes, the next is tested at p ≤ 0.05, and so on.
+3. The first failure ends the sequence. That candidate fails, and those after it aren't tested.
+
+Each test spends the full 5% only because every test before it passed, so the chance that any
+candidate passes by luck stays at most 5%. The order should put first the candidates most likely to
+win.
+
+After a failure, the later candidates' counts and p-values are still reported, marked for information,
+and so are those of every information-only ranking. They can't justify a switch, and they can't be
+tested again on the same questions later, because those questions are what singled them out.
+Confirming such a result needs new questions.
+
+| Questions they disagree on | Gained–lost needed |
+| --- | --- |
+| 4 | can't pass |
+| 5 to 7 | every one gained, none lost |
+| 8 | 7–1 |
+| 10 | 9–1 |
+| 12 | 10–2 |
+| 16 | 12–4 |
+| 20 | 15–5 |
+
+With 80 questions, the test can only see large differences. The table gives how often a candidate
+that really is better passes, with 16 disagreements. It compares the first in the sequence with Holm's
+correction over 7 candidates, which was first planned for step 4's third change:
+
+| Real gain in hit@5 | First in the sequence | Holm's correction over 7 |
+| --- | --- | --- |
+| +5 of 80 | 29% | 5% |
+| +8 of 80 | 63% | 20% |
+| +11 of 80 | 92% | 56% |
+
+A candidate later in the sequence passes only if every one before it did, so its chance is lower.
+
+**The heuristic it replaced.** The rules set on 2026-12-09, for the second comparison and the grid,
+used a cutoff instead:
 
 > gained − lost ≥ ⌈2 · √(gained + lost)⌉
 
-If the two were equally good, each disagreement would be a coin flip, and the net would vary by about
-√(gained + lost). The cutoff is a two-standard-deviation heuristic, not a calibrated 95% test. With few
-disagreements the approximation is loose: 4 gained and 0 lost passes, but under the coin-flip
-assumption that happens by chance 6.25% of the time one-sided, or 12.5% two-sided. Nor does the cutoff
-correct for picking the best of several candidates first, so a challenger chosen from many has a
-better chance of passing by luck than one tested alone.
+The net would vary by about √(gained + lost) if the two were equally good. The cutoff is a
+two-standard-deviation heuristic, not a calibrated 95% test. With few disagreements the approximation
+is loose: 4 gained and 0 lost passes, but under the coin-flip assumption that happens by chance 6.25%
+of the time one-sided, or 12.5% two-sided. Nor does the cutoff correct for picking the best of several
+candidates first, so a challenger chosen from many has a better chance of passing by luck than one
+tested alone. Its results above and below are kept as they were measured.
 
 | Questions they disagree on | Net gain needed |
 | --- | --- |

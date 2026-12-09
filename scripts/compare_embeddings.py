@@ -1,14 +1,18 @@
 """Compare embedding models, and their hybrid with keyword search, on the golden question set.
 
-Usage: python -m scripts.compare_embeddings [--variant NAME ...] [--data-dir DIR] [--golden FILE] [-v]
+Usage: python -m scripts.compare_embeddings [--variant NAME ...] [--data-dir DIR] [--golden FILE]
+       [--status-aware | --no-status-aware] [-v]
 
 Run it from the repository root. For each variant (an Ollama embedding model with the task prefixes it
-expects), it embeds every chunk in the index and every answerable golden question, ranks the chunks by
-cosine similarity, and scores the first 20 as scripts/score_retrieval.py does. It also scores each
-model fused with keyword search by reciprocal rank fusion, and counts the questions keyword search
-misses that each one finds. It needs a built index and Ollama with the models pulled, and never
-changes the index. Chunk vectors are kept in eval-runs/embeddings/ in the data directory, so a rerun
-doesn't embed the corpus again. docs/evaluation.md describes how to read the output.
+expects and a way of embedding the chunk's heading), it embeds every chunk in the index and every
+answerable golden question, ranks the chunks by cosine similarity, and scores the first 20 as
+scripts/score_retrieval.py does, with status-aware ranking on by default. It also scores each model
+fused with keyword search, and each fusion of two models, by reciprocal rank fusion, and counts the
+questions keyword search misses that each one finds. It times each question's embedding, and ends by
+testing the candidates against the current model in a fixed order. It needs a built index and Ollama
+with the models pulled, and never changes the index. Chunk vectors are kept in eval-runs/embeddings/ in
+the data directory, so a rerun doesn't embed the corpus again. docs/evaluation.md describes how to read
+the output.
 """
 
 import argparse
@@ -22,7 +26,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
 import requests
@@ -32,7 +36,8 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.query import load_query_config
-from rfc_qa.retrieval.keyword_index import SearchResult, read_chunks, read_metadata, search
+from rfc_qa.retrieval.keyword_index import SearchResult, obsolete_rfcs, read_chunks, read_metadata, search
+from rfc_qa.retrieval.retriever import STATUS_AWARE, STATUS_SUFFIX, demote_obsolete, named_rfcs
 from scripts.score_answers import RUNS_FOLDER
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
@@ -68,51 +73,127 @@ NEAR_TOP = 5
 # isn't always the longest, but it's been among the first few.
 PROBED_CHUNKS = 32
 
+# The significance level of each test in the fixed sequence.
+ALPHA = 0.05
+
 _QWEN3_INSTRUCTION = "Instruct: Given a question, retrieve RFC passages that answer it\nQuery: "
+_GEMMA_DOCUMENT = "title: none | text: "
+_GEMMA_QUERY = "task: search result | query: "
+
+# How a variant embeds a chunk's heading: as a line before its text, not at all, or in the title field
+# of the model's document prompt, as `title: <heading> | text: <text>`.
+HEADING_LINE = "line"
+HEADING_NONE = "none"
+HEADING_TITLE = "title"
+HEADINGS = (HEADING_LINE, HEADING_NONE, HEADING_TITLE)
+
+# A variant's role: the current choice, a candidate tested against it in table order, or a ranking
+# reported for information only.
+CURRENT = "current"
+TESTED = "tested"
+INFORMATION = "information"
 
 
 @dataclass(frozen=True)
 class Variant:
-    """A model and the text it's given: a prefix for chunks, one for questions, and the heading line.
+    """A model and the text it's given: a prefix for chunks, one for questions, and the chunk's heading.
 
+    ``heading`` is one of :data:`HEADINGS`. With :data:`HEADING_TITLE` the title field takes the place
+    of ``chunk_prefix``, which should then be empty. ``rfc_title`` adds the RFC's title to the heading.
     ``in_table`` is false for a model named on the command line that isn't in :data:`VARIANTS`, which
-    runs with no prefixes.
+    runs with no prefixes, for information.
     """
 
     name: str
     model: str
     chunk_prefix: str = ""
     question_prefix: str = ""
-    heading: bool = True
+    heading: str = HEADING_LINE
+    rfc_title: bool = False
+    role: str = INFORMATION
     in_table: bool = True
 
 
-# The prefixes each model card asks for. design.md in the compare-embedding-models change explains them.
-VARIANTS = (
-    Variant("nomic-embed-text", "nomic-embed-text", "search_document: ", "search_query: "),
+@dataclass(frozen=True)
+class Fusion:
+    """Two variants' rankings fused by reciprocal rank fusion with k = :data:`FUSION_K` and equal
+    weights, before status-aware ranking. ``first`` and ``second`` name variants in :data:`VARIANTS`."""
+
+    name: str
+    first: str
+    second: str
+    role: str = INFORMATION
+
+
+Entry = Variant | Fusion
+
+# The prefixes each model card asks for. design.md in the compare-embedding-models change explains the
+# first six, and design.md in the compare-more-embeddings change the rest, the roles and the order in
+# which the tested candidates are taken.
+VARIANTS: tuple[Entry, ...] = (
+    Variant("nomic-embed-text", "nomic-embed-text", "search_document: ", "search_query: ", role=CURRENT),
+    Variant("embeddinggemma/title", "embeddinggemma", "", _GEMMA_QUERY, heading=HEADING_TITLE, role=TESTED),
+    Variant("embeddinggemma-2:270m", "embeddinggemma-2:270m", _GEMMA_DOCUMENT, _GEMMA_QUERY, role=TESTED),
+    Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma", role=TESTED),
+    Variant("embeddinggemma", "embeddinggemma", _GEMMA_DOCUMENT, _GEMMA_QUERY),
+    Variant("snowflake-arctic-embed2", "snowflake-arctic-embed2", "", "query: "),
+    Variant("qwen3-embedding:4b", "qwen3-embedding:4b", "", _QWEN3_INSTRUCTION),
+    Variant(
+        "nomic-embed-text/rfc-title",
+        "nomic-embed-text",
+        "search_document: ",
+        "search_query: ",
+        rfc_title=True,
+    ),
+    Variant("qwen3-embedding:8b", "qwen3-embedding:8b", "", _QWEN3_INSTRUCTION),
     Variant("nomic-embed-text/no-prefix", "nomic-embed-text"),
-    Variant("nomic-embed-text/no-heading", "nomic-embed-text", "search_document: ", "search_query: ", False),
-    Variant("embeddinggemma", "embeddinggemma", "title: none | text: ", "task: search result | query: "),
+    Variant(
+        "nomic-embed-text/no-heading",
+        "nomic-embed-text",
+        "search_document: ",
+        "search_query: ",
+        heading=HEADING_NONE,
+    ),
     Variant("qwen3-embedding:0.6b", "qwen3-embedding:0.6b", "", _QWEN3_INSTRUCTION),
     Variant("bge-m3", "bge-m3"),
 )
 
 
-def find_variant(name: str) -> Variant:
-    """Return the variant named ``name``, or the model ``name`` with no prefixes if no variant has it."""
-    for variant in VARIANTS:
-        if variant.name == name:
-            return variant
+def find_variant(name: str) -> Entry:
+    """Return the entry named ``name``, or the model ``name`` with no prefixes if no entry has it."""
+    for entry in VARIANTS:
+        if entry.name == name:
+            return entry
     return Variant(name, name, in_table=False)
 
 
-def heading_line(chunk: Chunk) -> str:
-    return f"RFC {chunk.rfc_number} section {chunk.section_number}: {chunk.section_title}"
+def selected_entries(names: Sequence[str] | None) -> list[Entry]:
+    """The entries to run, in table order, with each fusion's two variants added, then any model not in
+    the table, in the order named. ``None`` means every entry in the table."""
+    if names is None:
+        return list(VARIANTS)
+    wanted = {find_variant(name).name: find_variant(name) for name in names}
+    for entry in list(wanted.values()):
+        if isinstance(entry, Fusion):
+            for part in (entry.first, entry.second):
+                wanted.setdefault(part, find_variant(part))
+    in_table = [entry for entry in VARIANTS if entry.name in wanted]
+    return in_table + [
+        entry for entry in wanted.values() if isinstance(entry, Variant) and not entry.in_table
+    ]
+
+
+def heading_line(chunk: Chunk, rfc_title: bool = False) -> str:
+    rfc = f"RFC {chunk.rfc_number} ({chunk.rfc_title})" if rfc_title else f"RFC {chunk.rfc_number}"
+    return f"{rfc} section {chunk.section_number}: {chunk.section_title}"
 
 
 def chunk_text(variant: Variant, chunk: Chunk) -> str:
-    """The text embedded for ``chunk``: its prefix, its heading line if the variant has one, then its text."""
-    body = f"{heading_line(chunk)}\n{chunk.text}" if variant.heading else chunk.text
+    """The text embedded for ``chunk``: its prefix and heading as the variant says, then its text."""
+    heading = heading_line(chunk, variant.rfc_title)
+    if variant.heading == HEADING_TITLE:
+        return f"title: {heading} | text: {chunk.text}"
+    body = f"{heading}\n{chunk.text}" if variant.heading == HEADING_LINE else chunk.text
     return variant.chunk_prefix + body
 
 
@@ -178,6 +259,73 @@ def recovered(keyword: Sequence[Score], scores: Sequence[Score]) -> Recovered:
     missed = {score.question.id for score in keyword if score.rank is None}
     found = [score for score in scores if score.question.id in missed and score.rank is not None]
     return Recovered(len(missed), len(found), sum(score.hit(NEAR_TOP) for score in found))
+
+
+def demote(
+    results: Sequence[SearchResult], question: Question, obsolete: Collection[int] | None
+) -> list[SearchResult]:
+    """Status-aware ranking, as passage retrieval applies it: with ``obsolete``, the RFCs the index
+    records as obsolete, their passages move below the rest of the first 20, unless the question names
+    them. With ``None``, status-aware ranking is off and ``results`` are returned as they are."""
+    if obsolete is None:
+        return list(results)
+    return demote_obsolete(results, obsolete, named_rfcs(question.question))
+
+
+# --- The test ---
+
+PASS = "passes"
+FAIL = "fails"
+NOT_TESTED = "not tested"
+
+
+def sign_test_p(gained: int, lost: int) -> float:
+    """The one-sided exact sign test: the chance of at least ``gained`` heads in gained + lost tosses of
+    a fair coin. With no disagreements it is 1."""
+    n = gained + lost
+    return sum(math.comb(n, k) for k in range(gained, n + 1)) / (1 << n)
+
+
+@dataclass(frozen=True)
+class GainsAndLosses:
+    """The questions a candidate finds in the first :data:`NEAR_TOP` and the current variant doesn't
+    (gained), and the reverse (lost), in golden-set order."""
+
+    gained: list[str]
+    lost: list[str]
+
+    @property
+    def p_value(self) -> float:
+        return sign_test_p(len(self.gained), len(self.lost))
+
+
+def gains_and_losses(current: Sequence[Score], candidate: Sequence[Score]) -> GainsAndLosses:
+    """Compare two rankings' scores on the same questions, in the first :data:`NEAR_TOP`."""
+    if [s.question.id for s in current] != [s.question.id for s in candidate]:
+        raise ValueError("the two rankings weren't scored on the same questions")
+    gained, lost = [], []
+    for ours, theirs in zip(current, candidate, strict=True):
+        if theirs.hit(NEAR_TOP) and not ours.hit(NEAR_TOP):
+            gained.append(ours.question.id)
+        elif ours.hit(NEAR_TOP) and not theirs.hit(NEAR_TOP):
+            lost.append(ours.question.id)
+    return GainsAndLosses(gained, lost)
+
+
+def fixed_sequence(p_values: Sequence[float], alpha: float = ALPHA) -> list[str]:
+    """Test each p-value in order at ``alpha``, stopping at the first failure.
+
+    Each is :data:`PASS` or :data:`FAIL` until the first failure, and :data:`NOT_TESTED` after it. A
+    test spends the full ``alpha`` only because every test before it passed, so the chance that any
+    passes by luck is at most ``alpha``.
+    """
+    outcomes: list[str] = []
+    for p_value in p_values:
+        if outcomes and outcomes[-1] != PASS:
+            outcomes.append(NOT_TESTED)
+        else:
+            outcomes.append(PASS if p_value <= alpha else FAIL)
+    return outcomes
 
 
 # --- Ollama ---
@@ -350,6 +498,41 @@ def embed_all(
     return [_as_float32(normalize(vector)) for vector in vectors]
 
 
+def embed_questions(
+    ollama: Ollama,
+    model: ModelInfo,
+    labeled: Sequence[tuple[str, str]],
+    clock: Callable[[], float] = time.perf_counter,
+) -> tuple[list[list[float]], float]:
+    """Embed each ``(label, text)`` alone, as a query does, and return unit-length vectors and the mean
+    time of one call in milliseconds.
+
+    The first text is embedded once before timing starts, so that loading the model isn't counted.
+    Raises :class:`ComparisonError` as :func:`embed_all` does.
+    """
+    vectors: list[list[float]] = []
+    elapsed = 0.0
+    label = labeled[0][0] if labeled else ""
+    try:
+        if labeled:
+            embed_call(ollama, model, [labeled[0][1]])
+        for item_label, text in labeled:
+            label = item_label
+            start = clock()
+            vectors += embed_call(ollama, model, [text])[0]
+            elapsed += clock() - start
+    except OllamaError as exc:
+        raise ComparisonError(f"{model.name} can't embed {label} whole: {exc}.") from exc
+    except requests.RequestException as exc:
+        raise ollama.unreachable() from exc
+    logger.info("Embedded %d questions one at a time with %s", len(vectors), model.name)
+    dimensions = {len(vector) for vector in vectors}
+    if len(dimensions) > 1:
+        raise ComparisonError(f"{model.name} returned vectors of different lengths: {sorted(dimensions)}.")
+    mean_ms = 1000 * elapsed / len(labeled) if labeled else 0.0
+    return [_as_float32(normalize(vector)) for vector in vectors], mean_ms
+
+
 def _as_float32(vector: Vector) -> list[float]:
     """Round ``vector`` to 32-bit floats, as the cache keeps it, so a cached run ranks as a fresh one."""
     return array.array("f", vector).tolist()
@@ -414,6 +597,7 @@ def _cache_key(variant: Variant, model: ModelInfo, index_sha256: str) -> dict[st
         "digest": model.digest,
         "chunk_prefix": variant.chunk_prefix,
         "heading": variant.heading,
+        "rfc_title": variant.rfc_title,
         "index_sha256": index_sha256,
     }
 
@@ -508,11 +692,16 @@ def chunk_vectors(
 
 @dataclass(frozen=True)
 class Ranking:
-    """One ranking's scores: keyword search, a variant, or a variant's hybrid."""
+    """One ranking's scores: keyword search, a variant, a fusion, or a hybrid with keyword search.
+
+    ``ms_per_question`` is the mean time to embed one question: a model's own, or the sum of a
+    fusion's two models'. Keyword search and hybrids have none.
+    """
 
     name: str
     scores: list[Score]
     summary: Summary
+    ms_per_question: float | None = None
 
 
 def _ratio(count: int, total: int) -> str:
@@ -523,8 +712,43 @@ def _size(size: int | None) -> str:
     return "unknown size" if size is None else f"{size / 1_000_000:,.0f} MB"
 
 
+def _ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def describe_heading(variant: Variant) -> str:
+    """How the header names a variant's heading setting."""
+    described = {
+        HEADING_LINE: "heading line",
+        HEADING_NONE: "no heading",
+        HEADING_TITLE: "heading in the title field",
+    }[variant.heading]
+    if variant.rfc_title and variant.heading != HEADING_NONE:
+        described += " with the RFC's title"
+    return described
+
+
+def describe_roles(entries: Sequence[Entry]) -> dict[str, str]:
+    """Each entry's role as the header names it, with each tested candidate's place in the sequence."""
+    roles: dict[str, str] = {}
+    place = 0
+    for entry in entries:
+        if entry.role == TESTED:
+            place += 1
+            roles[entry.name] = f"tested, {_ordinal(place)}"
+        else:
+            roles[entry.name] = entry.role
+    return roles
+
+
+def ranking_name(name: str, status_aware: bool) -> str:
+    """A ranking's name in the reports, with :data:`STATUS_SUFFIX` when status-aware ranking is on."""
+    return name + STATUS_SUFFIX if status_aware else name
+
+
 def format_header(
-    variants: Sequence[Variant],
+    entries: Sequence[Entry],
     models: dict[str, ModelInfo],
     index_path: str,
     chunk_count: int,
@@ -532,29 +756,38 @@ def format_header(
     golden: str,
     golden_sha256: str,
     questions: int,
+    status_aware: bool,
 ) -> str:
     settings = ", ".join(f"{key} = {value}" for key, value in sorted(metadata.items()))
     lines = [
         f"Embedding comparison on {questions} questions (search depth {SEARCH_DEPTH}, "
-        f"fusion k = {FUSION_K} over each list's first {SEARCH_DEPTH})",
+        f"fusion k = {FUSION_K} over each list's first {SEARCH_DEPTH}, "
+        f"status-aware ranking {'on' if status_aware else 'off'})",
         "",
         f"Index   {recorded_path(index_path)}: {chunk_count} chunks; {settings}",
         f"Golden  {recorded_path(golden)}: SHA-256 {golden_sha256}",
         "",
         "Variants",
     ]
-    for variant in variants:
-        model = models[variant.model]
+    roles = describe_roles(entries)
+    for entry in entries:
+        if isinstance(entry, Fusion):
+            lines += [
+                f"  {entry.name}: fusion of {entry.first} and {entry.second}, k = {FUSION_K}, equal weights",
+                f"    {roles[entry.name]}",
+            ]
+            continue
+        model = models[entry.model]
         prefixes = (
-            f"chunk prefix {json.dumps(variant.chunk_prefix)}, question prefix "
-            f"{json.dumps(variant.question_prefix)}"
+            f"chunk prefix {json.dumps(entry.chunk_prefix)}, question prefix "
+            f"{json.dumps(entry.question_prefix)}"
         )
-        if not variant.in_table:
+        if not entry.in_table:
             prefixes = "no prefixes (not in the variant table)"
         lines += [
-            f"  {variant.name}: {model.name}, digest {model.digest}, {_size(model.size)}, "
+            f"  {entry.name}: {model.name}, digest {model.digest}, {_size(model.size)}, "
             f"context {model.context}",
-            f"    {prefixes}; heading line {'yes' if variant.heading else 'no'}",
+            f"    {roles[entry.name]}; {prefixes}; {describe_heading(entry)}",
         ]
     return "\n".join(lines)
 
@@ -569,25 +802,109 @@ def format_section(ranking: Ranking, note: str | None = None) -> str:
 
 
 def format_comparison(rankings: Sequence[Ranking], keyword: Ranking) -> str:
-    """The side-by-side totals, with the keyword misses each ranking finds."""
+    """The side-by-side totals, with the time to embed a question and the keyword misses each finds."""
     width = max(len(ranking.name) for ranking in rankings)
     columns = [f"{f'hit@{k}':<14}" for k in HIT_KS]
     lines = [
         "== Comparison ==",
         "",
-        f"{'ranking':<{width}}  {''.join(columns)}MRR   trap rate     keyword misses found (top 20, top 5)",
+        f"{'ranking':<{width}}  {''.join(columns)}MRR   trap rate     ms/question  "
+        "keyword misses found (top 20, top 5)",
     ]
     for ranking in rankings:
         summary = ranking.summary
         hits = "".join(f"{_ratio(summary.hits[k], summary.scored):<14}" for k in HIT_KS)
         traps = _ratio(summary.traps_caught, summary.traps) if summary.traps else "-"
+        timing = "-" if ranking.ms_per_question is None else f"{ranking.ms_per_question:.1f}"
         if ranking is keyword:
             found = "-"
         else:
             counts = recovered(keyword.scores, ranking.scores)
             found = f"{counts.found}/{counts.misses}, {counts.near_top}/{counts.misses}"
         mrr = f"{summary.mean_reciprocal_rank:.2f}"
-        lines.append(f"{ranking.name:<{width}}  {hits}{mrr}  {traps:<12}  {found}".rstrip())
+        lines.append(f"{ranking.name:<{width}}  {hits}{mrr}  {traps:<12}  {timing:<11}  {found}".rstrip())
+    return "\n".join(lines)
+
+
+def guardrails(current: Summary, candidate: Summary) -> list[str]:
+    """The measures on which a passing candidate is worse than the current variant, with both values:
+    a lower mean reciprocal rank or a higher trap rate."""
+    notes = []
+    if candidate.mean_reciprocal_rank < current.mean_reciprocal_rank:
+        notes.append(f"MRR {candidate.mean_reciprocal_rank:.2f} against {current.mean_reciprocal_rank:.2f}")
+    if candidate.traps and candidate.traps_caught * current.traps > current.traps_caught * candidate.traps:
+        notes.append(
+            f"trap rate {candidate.traps_caught}/{candidate.traps} against "
+            f"{current.traps_caught}/{current.traps}"
+        )
+    return notes
+
+
+def _counts(name: str, result: GainsAndLosses) -> str:
+    def listed(ids: Sequence[str]) -> str:
+        return f"{len(ids)} ({', '.join(ids)})" if ids else "0"
+
+    n = len(result.gained) + len(result.lost)
+    return (
+        f"{name}: gained {listed(result.gained)}; lost {listed(result.lost)}; "
+        f"n = {n}, p = {result.p_value:.4f}"
+    )
+
+
+def format_test(
+    current: tuple[str, Ranking],
+    tested: Sequence[tuple[str, Ranking]],
+    information: Sequence[tuple[str, Ranking]],
+) -> str:
+    """The test against the current variant: each tested candidate in order, then each information
+    variant, then the outcome. Each pair is an entry's name and its ranking."""
+    current_name, current_ranking = current
+    lines = [
+        f"== Against {current_ranking.name}, in the first {NEAR_TOP} ==",
+        "",
+        f"Tested in order, each with a one-sided exact sign test at p ≤ {ALPHA:g}. The first failure ends "
+        "the sequence.",
+        "",
+    ]
+    results = [gains_and_losses(current_ranking.scores, ranking.scores) for _, ranking in tested]
+    outcomes = fixed_sequence([result.p_value for result in results])
+    passed = []
+    for place, ((name, ranking), result, outcome) in enumerate(
+        zip(tested, results, outcomes, strict=True), start=1
+    ):
+        line = f"{place}. {_counts(ranking.name, result)}: "
+        if outcome == PASS:
+            notes = guardrails(current_ranking.summary, ranking.summary)
+            line += PASS + (f", review needed: {'; '.join(notes)}" if notes else "")
+            passed.append((name, bool(notes)))
+        elif outcome == FAIL:
+            line += FAIL
+        else:
+            line += "not tested, the sequence stopped (for information)"
+        lines.append(line)
+    if not tested:
+        lines.append("No tested candidate was run.")
+    if information:
+        lines += ["", "For information, not tested:", ""]
+        for _, ranking in information:
+            lines.append(_counts(ranking.name, gains_and_losses(current_ranking.scores, ranking.scores)))
+    lines.append("")
+    if not tested:
+        lines.append(f"Outcome: nothing was tested, so {current_name} stays.")
+    elif not passed:
+        lines.append(f"Outcome: no tested candidate passes, so {current_name} stays.")
+    elif len(passed) == 1:
+        name, review = passed[0]
+        lines.append(
+            f"Outcome: {name} passes{', review needed' if review else ''}. A follow-up change switches to "
+            "it after the owner's review."
+        )
+    else:
+        names = ", ".join(f"{name}{' (review needed)' if review else ''}" for name, review in passed)
+        lines.append(
+            f"Outcome: {names} pass. Prefer the cheapest per query, unless a costlier one beats it "
+            f"directly at p ≤ {ALPHA:g}."
+        )
     return "\n".join(lines)
 
 
@@ -595,7 +912,7 @@ def format_comparison(rankings: Sequence[Ranking], keyword: Ranking) -> str:
 
 
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    names = ", ".join(variant.name for variant in VARIANTS)
+    names = ", ".join(entry.name for entry in VARIANTS)
     parser = argparse.ArgumentParser(
         prog="python -m scripts.compare_embeddings",
         description="Compare embedding models, and their hybrid with keyword search, on the golden set. "
@@ -604,8 +921,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--variant",
         action="append",
-        help=f"A variant to run; repeat for more. Defaults to every variant: {names}. Another name runs "
-        "that Ollama model with no prefixes.",
+        help=f"A variant to run; repeat for more. Defaults to every variant: {names}. A fusion runs its "
+        "two variants too. Another name runs that Ollama model with no prefixes.",
     )
     parser.add_argument(
         "--data-dir",
@@ -615,22 +932,40 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--golden", default=DEFAULT_GOLDEN, help="The golden set. Defaults to eval/golden.toml."
     )
+    parser.add_argument(
+        "--status-aware",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Move passages from obsolete RFCs below current ones in every ranking, unless the question "
+        f"names them, or not. Defaults to {'on' if STATUS_AWARE else 'off'}, as queries retrieve.",
+    )
     add_verbose_argument(parser)
     return parser.parse_args(argv)
 
 
 def _score_all(
-    name: str, questions: Sequence[Question], results: Sequence[Sequence[SearchResult]], skipped: int
+    name: str,
+    questions: Sequence[Question],
+    results: Sequence[Sequence[SearchResult]],
+    skipped: int,
+    obsolete: Collection[int] | None,
+    ms_per_question: float | None = None,
 ) -> Ranking:
-    scores = [score_question(question, ranked) for question, ranked in zip(questions, results, strict=True)]
-    return Ranking(name, scores, summarize(scores, skipped))
+    """Score each question's results after status-aware ranking, when ``obsolete`` turns it on."""
+    scores = [
+        score_question(question, demote(ranked, question, obsolete), obsolete)
+        for question, ranked in zip(questions, results, strict=True)
+    ]
+    return Ranking(name, scores, summarize(scores, skipped), ms_per_question)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Compare the variants: 0 once every one is scored, 1 when the comparison can't finish."""
     args = _parse_args(argv)
     configure_logging(args.verbose)
-    variants = [find_variant(name) for name in dict.fromkeys(args.variant or [v.name for v in VARIANTS])]
+    entries = selected_entries(args.variant)
+    variants = [entry for entry in entries if isinstance(entry, Variant)]
+    status_aware = STATUS_AWARE if args.status_aware is None else args.status_aware
 
     try:
         data_dir = paths.resolve_data_dir(args.data_dir)
@@ -641,6 +976,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for message in problems:
                 report_error(message)
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
+        obsolete = frozenset(obsolete_rfcs(index_path)) if status_aware else None
         config = load_query_config(paths.resolve_config_dir().file(paths.QUERY_CONFIG_FILE))
         ollama = Ollama(config.model.base_url, config.model.timeout_seconds)
         index_sha256 = file_sha256(index_path)
@@ -650,13 +986,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         questions = [question for question in all_questions if question.kind != OUT_OF_CORPUS]
         skipped = len(all_questions) - len(questions)
         keyword_results = [search(index_path, question.question, SEARCH_DEPTH) for question in questions]
-        keyword = _score_all("keyword", questions, keyword_results, skipped)
+        keyword = _score_all(
+            ranking_name("keyword", status_aware), questions, keyword_results, skipped, obsolete
+        )
     except (GoldenSetError, RfcQaError, ComparisonError, OSError) as exc:
         return report_error(exc)
 
     print(
         format_header(
-            variants,
+            entries,
             models,
             index_path,
             len(chunks),
@@ -664,42 +1002,74 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.golden,
             file_sha256(args.golden),
             len(questions),
+            status_aware,
         )
     )
     print()
     print(format_section(keyword), flush=True)
 
-    rankings: list[Ranking] = []
-    hybrids: list[Ranking] = []
+    # Each variant's ranking before status-aware ranking, for its hybrid and any fusion.
+    ranked_by: dict[str, list[list[SearchResult]]] = {}
+    timing_by: dict[str, float] = {}
+    rankings: dict[str, Ranking] = {}
+    hybrids: dict[str, Ranking] = {}
     for variant in variants:
         model = models[variant.model]
         try:
             vectors = chunk_vectors(ollama, model, variant, chunks, index_sha256, data_dir.path)
             labeled = [(f"question {q.id!r}", question_text(variant, q)) for q in questions]
-            question_vectors = embed_all(ollama, model, labeled, "questions")
+            question_vectors, ms = embed_questions(ollama, model, labeled)
         except ComparisonError as exc:
             report_error(exc)
             return report_error(f"Nothing was scored for {variant.name}.")
         ranked = [rank_chunks(vector, chunks, vectors.vectors) for vector in question_vectors]
-        ranking = _score_all(variant.name, questions, ranked, skipped)
+        ranked_by[variant.name], timing_by[variant.name] = ranked, ms
+        name = ranking_name(variant.name, status_aware)
+        ranking = _score_all(name, questions, ranked, skipped, obsolete, ms)
         fused = [fuse(results, other) for results, other in zip(ranked, keyword_results, strict=True)]
-        hybrid = _score_all(f"{variant.name} + keyword", questions, fused, skipped)
-        rankings.append(ranking)
-        hybrids.append(hybrid)
+        hybrid = _score_all(
+            ranking_name(f"{variant.name} + keyword", status_aware), questions, fused, skipped, obsolete
+        )
+        rankings[variant.name], hybrids[variant.name] = ranking, hybrid
         timing = f"embedded in {vectors.seconds:.0f} s" + (
             ", reused from the cache" if vectors.cached else ""
         )
         note = (
             f"{len(chunks)} chunks {timing}. Longest chunk {vectors.longest_chunk}: "
-            f"{vectors.longest_tokens} tokens of {model.context}."
+            f"{vectors.longest_tokens} tokens of {model.context}. {ms:.1f} ms to embed a question."
         )
         print()
         print(format_section(ranking, note))
         print()
         print(format_section(hybrid), flush=True)
 
+    for entry in entries:
+        if isinstance(entry, Fusion):
+            pairs = zip(ranked_by[entry.first], ranked_by[entry.second], strict=True)
+            fused = [fuse(first, second) for first, second in pairs]
+            ms = timing_by[entry.first] + timing_by[entry.second]
+            ranking = _score_all(
+                ranking_name(entry.name, status_aware), questions, fused, skipped, obsolete, ms
+            )
+            rankings[entry.name] = ranking
+            print()
+            print(format_section(ranking, f"{ms:.1f} ms to embed a question with both models."), flush=True)
+
+    ordered = [rankings[entry.name] for entry in entries]
     print()
-    print(format_comparison([keyword, *rankings, *hybrids], keyword))
+    print(format_comparison([keyword, *ordered, *hybrids.values()], keyword))
+
+    current = [entry for entry in entries if entry.role == CURRENT]
+    if current:
+        others = [entry for entry in entries if entry.role != CURRENT]
+        print()
+        print(
+            format_test(
+                (current[0].name, rankings[current[0].name]),
+                [(entry.name, rankings[entry.name]) for entry in others if entry.role == TESTED],
+                [(entry.name, rankings[entry.name]) for entry in others if entry.role != TESTED],
+            )
+        )
     return 0
 
 

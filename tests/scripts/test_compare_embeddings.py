@@ -13,27 +13,52 @@ from rfc_qa.retrieval.keyword_index import SearchResult, build_index
 from scripts import compare_embeddings
 from scripts.compare_embeddings import (
     BATCH_SIZE,
+    CURRENT,
+    FAIL,
+    HEADING_LINE,
+    HEADING_NONE,
+    HEADING_TITLE,
+    INFORMATION,
+    NOT_TESTED,
+    PASS,
+    TESTED,
     VARIANTS,
+    Fusion,
     ModelInfo,
     Ollama,
     Variant,
     cache_path,
     chunk_text,
     chunk_vectors,
+    demote,
+    embed_questions,
     file_sha256,
     find_variant,
+    fixed_sequence,
+    format_test,
     fuse,
+    gains_and_losses,
+    guardrails,
     main,
     normalize,
     question_text,
     rank_chunks,
     recovered,
+    selected_entries,
+    sign_test_p,
 )
-from scripts.score_retrieval import Label, Question, Score
+from scripts.score_retrieval import Label, Question, Score, summarize
 from tests.conftest import write_toml
 
 CHUNK = Chunk("rfc9110-s15.5.5-p0", 9110, "HTTP Semantics", "http", "15.5.5", "404 Not Found", "No page.")
 QUESTION = Question("not-found", "direct", "What does a 404 mean?", (Label(9110, "15.5.5", "q"),), ())
+
+
+def _variant(name: str) -> Variant:
+    """The table's variant named ``name``, which must be a variant rather than a fusion."""
+    entry = find_variant(name)
+    assert isinstance(entry, Variant)
+    return entry
 
 
 def _chunk(chunk_id, rfc=9110, section="1"):
@@ -58,35 +83,117 @@ def test_every_variant_in_the_table_has_a_unique_name():
 
 
 def test_the_nomic_variants_measure_the_prefixes_and_the_heading():
-    full, no_prefix, no_heading = (
-        find_variant(f"nomic-embed-text{suffix}") for suffix in ("", "/no-prefix", "/no-heading")
+    full, no_prefix, no_heading, rfc_title = (
+        _variant(f"nomic-embed-text{suffix}") for suffix in ("", "/no-prefix", "/no-heading", "/rfc-title")
     )
-    assert (full.chunk_prefix, full.question_prefix, full.heading) == (
+    assert (full.chunk_prefix, full.question_prefix, full.heading, full.rfc_title) == (
         "search_document: ",
         "search_query: ",
+        HEADING_LINE,
+        False,
+    )
+    assert (no_prefix.chunk_prefix, no_prefix.question_prefix, no_prefix.heading) == ("", "", HEADING_LINE)
+    assert (no_heading.chunk_prefix, no_heading.heading) == ("search_document: ", HEADING_NONE)
+    assert (rfc_title.chunk_prefix, rfc_title.heading, rfc_title.rfc_title) == (
+        "search_document: ",
+        HEADING_LINE,
         True,
     )
-    assert (no_prefix.chunk_prefix, no_prefix.question_prefix, no_prefix.heading) == ("", "", True)
-    assert (no_heading.chunk_prefix, no_heading.heading) == ("search_document: ", False)
-    assert {full.model, no_prefix.model, no_heading.model} == {"nomic-embed-text"}
+    assert {v.model for v in (full, no_prefix, no_heading, rfc_title)} == {"nomic-embed-text"}
+
+
+def test_the_roles_and_the_order_of_the_tested_candidates():
+    """Design Decision 1: nomic-embed-text is current, and three candidates are tested in this order."""
+    assert [entry.name for entry in VARIANTS if entry.role == CURRENT] == ["nomic-embed-text"]
+    assert [entry.name for entry in VARIANTS if entry.role == TESTED] == [
+        "embeddinggemma/title",
+        "embeddinggemma-2:270m",
+        "nomic-embed-text + embeddinggemma",
+    ]
+    assert all(entry.role in (CURRENT, TESTED, INFORMATION) for entry in VARIANTS)
+
+
+def test_the_fusion_names_two_variants_in_the_table():
+    fusion = find_variant("nomic-embed-text + embeddinggemma")
+    assert fusion == Fusion("nomic-embed-text + embeddinggemma", "nomic-embed-text", "embeddinggemma", TESTED)
+    assert isinstance(fusion, Fusion)
+    assert all(_variant(part).in_table for part in (fusion.first, fusion.second))
+
+
+def test_a_selected_fusion_runs_its_two_variants_in_table_order():
+    names = [entry.name for entry in selected_entries(["nomic-embed-text + embeddinggemma", "bge-m3"])]
+    assert names == ["nomic-embed-text", "nomic-embed-text + embeddinggemma", "embeddinggemma", "bge-m3"]
+
+
+def test_every_entry_runs_without_a_selection():
+    assert selected_entries(None) == list(VARIANTS)
 
 
 def test_a_model_not_in_the_table_runs_with_no_prefixes():
-    assert find_variant("all-minilm") == Variant("all-minilm", "all-minilm", "", "", True, in_table=False)
+    assert find_variant("all-minilm") == Variant("all-minilm", "all-minilm", "", "", in_table=False)
+    assert find_variant("all-minilm").role == INFORMATION
+
+
+def test_the_new_models_have_their_cards_prompts():
+    gemma, gemma2, title = (
+        _variant(n) for n in ("embeddinggemma", "embeddinggemma-2:270m", "embeddinggemma/title")
+    )
+    assert (gemma2.chunk_prefix, gemma2.question_prefix) == (gemma.chunk_prefix, gemma.question_prefix)
+    assert (title.model, title.heading, title.question_prefix) == (
+        "embeddinggemma",
+        HEADING_TITLE,
+        gemma.question_prefix,
+    )
+    assert _variant("snowflake-arctic-embed2").question_prefix == "query: "
+    assert _variant("snowflake-arctic-embed2").chunk_prefix == ""
+    assert _variant("qwen3-embedding:4b").question_prefix == _variant("qwen3-embedding:0.6b").question_prefix
+    assert _variant("qwen3-embedding:8b").question_prefix == _variant("qwen3-embedding:0.6b").question_prefix
 
 
 def test_a_chunk_is_embedded_with_its_prefix_and_heading_line():
-    variant = find_variant("nomic-embed-text")
+    variant = _variant("nomic-embed-text")
     assert chunk_text(variant, CHUNK) == "search_document: RFC 9110 section 15.5.5: 404 Not Found\nNo page."
 
 
 def test_a_chunk_without_the_heading_is_its_text():
-    assert chunk_text(find_variant("nomic-embed-text/no-heading"), CHUNK) == "search_document: No page."
+    assert chunk_text(_variant("nomic-embed-text/no-heading"), CHUNK) == "search_document: No page."
+
+
+STREAM_STATES = Chunk(
+    "rfc9113-s5.1-p0", 9113, "HTTP/2", "http", "5.1", "Stream States", "A stream has states."
+)
+
+
+def test_heading_in_the_title_field_from_the_scenario():
+    assert chunk_text(_variant("embeddinggemma/title"), STREAM_STATES) == (
+        "title: RFC 9113 section 5.1: Stream States | text: A stream has states."
+    )
+
+
+def test_rfc_title_added_from_the_scenario():
+    assert chunk_text(_variant("nomic-embed-text/rfc-title"), STREAM_STATES) == (
+        "search_document: RFC 9113 (HTTP/2) section 5.1: Stream States\nA stream has states."
+    )
+
+
+def test_the_title_field_can_carry_the_rfc_title():
+    variant = Variant("t", "m", heading=HEADING_TITLE, rfc_title=True)
+    assert chunk_text(variant, STREAM_STATES).startswith(
+        "title: RFC 9113 (HTTP/2) section 5.1: Stream States | text: "
+    )
+
+
+def test_headings_dont_change_the_question_text():
+    for name in ("embeddinggemma", "embeddinggemma/title"):
+        assert question_text(_variant(name), QUESTION) == "task: search result | query: What does a 404 mean?"
+    assert question_text(_variant("nomic-embed-text/rfc-title"), QUESTION) == (
+        "search_query: What does a 404 mean?"
+    )
 
 
 def test_a_question_is_embedded_with_its_prefix():
-    assert question_text(find_variant("nomic-embed-text"), QUESTION) == "search_query: What does a 404 mean?"
-    assert question_text(find_variant("bge-m3"), QUESTION) == "What does a 404 mean?"
+    assert question_text(_variant("nomic-embed-text"), QUESTION) == "search_query: What does a 404 mean?"
+    assert question_text(_variant("bge-m3"), QUESTION) == "What does a 404 mean?"
 
 
 # --- Ranking (task 2.1) ---
@@ -151,6 +258,150 @@ def test_recovered_question_from_the_scenario():
 def test_questions_keyword_search_finds_are_not_counted():
     counts = recovered([Score(QUESTION, 4)], [Score(QUESTION, 1)])
     assert (counts.misses, counts.found, counts.near_top) == (0, 0, 0)
+
+
+# --- Status-aware ranking (task 2.1) ---
+
+
+def _rfc_results(*rfcs):
+    return [SearchResult(_chunk(f"rfc{rfc}-{i}", rfc=rfc), 0.0) for i, rfc in enumerate(rfcs)]
+
+
+def test_status_aware_ranking_moves_obsolete_rfcs_down():
+    question = Question("q", "direct", "How is a session resumed?", (Label(9846, "1", "q"),), ())
+    results = demote(_rfc_results(8446, 9846, 8446, 9110), question, {8446})
+    assert [r.chunk.rfc_number for r in results] == [9846, 9110, 8446, 8446]
+
+
+def test_an_obsolete_rfc_named_in_the_question_keeps_its_place():
+    """The spec's "Obsolete RFC named in the question" scenario."""
+    question = Question(
+        "q", "version-specific", "How does RFC 8446 resume a session?", (Label(8446, "1", "q"),), ()
+    )
+    results = demote(_rfc_results(8446, 9846), question, {8446})
+    assert [r.chunk.rfc_number for r in results] == [8446, 9846]
+
+
+def test_status_aware_ranking_off_leaves_the_ranking():
+    question = Question("q", "direct", "How is a session resumed?", (Label(9846, "1", "q"),), ())
+    results = _rfc_results(8446, 9846)
+    assert demote(results, question, None) == results
+
+
+# --- The test (task 2.4) ---
+
+
+def _scores(ranks):
+    return [
+        Score(Question(f"q{i}", "direct", "?", (Label(1, "1", "q"),), ()), rank)
+        for i, rank in enumerate(ranks)
+    ]
+
+
+def test_the_sign_test_against_a_hand_count():
+    assert sign_test_p(4, 0) == 0.0625
+    assert sign_test_p(10, 6) == pytest.approx(0.2272, abs=1e-4)
+    assert sign_test_p(12, 4) == pytest.approx(0.0384, abs=1e-4)
+    assert sign_test_p(0, 3) == 1.0
+
+
+def test_no_disagreements_from_the_scenario():
+    result = gains_and_losses(_scores([1, None, 7]), _scores([2, None, 9]))
+    assert (result.gained, result.lost, result.p_value) == ([], [], 1.0)
+    assert fixed_sequence([result.p_value]) == [FAIL]
+
+
+def test_gains_and_losses_count_the_first_5():
+    current = _scores([1, 6, None, 3, 5])
+    candidate = _scores([2, 5, 4, 7, None])
+    result = gains_and_losses(current, candidate)
+    assert (result.gained, result.lost) == (["q1", "q2"], ["q3", "q4"])
+
+
+def test_gains_and_losses_need_the_same_questions():
+    with pytest.raises(ValueError, match="same questions"):
+        gains_and_losses(_scores([1]), _scores([1, 2]))
+
+
+def test_four_gained_none_lost_from_the_scenario():
+    """It fails, and every tested candidate after it isn't tested."""
+    assert fixed_sequence([sign_test_p(4, 0), 0.001, 0.001]) == [FAIL, NOT_TESTED, NOT_TESTED]
+
+
+def test_sequence_passes_then_stops_from_the_scenario():
+    assert fixed_sequence([0.01, 0.07, 0.001]) == [PASS, FAIL, NOT_TESTED]
+
+
+def test_every_candidate_in_the_sequence_can_pass():
+    assert fixed_sequence([0.05, 0.01, 0.049]) == [PASS, PASS, PASS]
+    assert fixed_sequence([]) == []
+
+
+def _ranking(name, ranks, traps_caught=0):
+    """A ranking of len(ranks) direct questions, plus stale-trap questions with ``traps_caught`` caught."""
+    scores = _scores(ranks)
+    trap = Question("trap", "stale-trap", "?", (Label(1, "1", "q"),), (Label(2, "1", "q", 1),))
+    scores += [Score(trap, None, 1 if i < traps_caught else None) for i in range(4)]
+    return compare_embeddings.Ranking(name, scores, summarize(scores))
+
+
+def test_pass_with_a_higher_trap_rate_from_the_scenario():
+    current = _ranking("current", [1] * 4, traps_caught=1)
+    candidate = _ranking("candidate", [1] * 4, traps_caught=3)
+    assert guardrails(current.summary, candidate.summary) == ["trap rate 3/4 against 1/4"]
+
+
+def test_a_lower_mrr_is_named_with_both_values():
+    current = _ranking("current", [1, 1, 1, 1])
+    candidate = _ranking("candidate", [2, 2, 2, 2])
+    assert guardrails(current.summary, candidate.summary) == ["MRR 0.25 against 0.50"]
+
+
+def test_no_guardrail_when_neither_is_worse():
+    current = _ranking("current", [2, 2], traps_caught=2)
+    candidate = _ranking("candidate", [1, 1], traps_caught=1)
+    assert guardrails(current.summary, candidate.summary) == []
+
+
+def _section_lines(text):
+    return text.strip().splitlines()
+
+
+def test_the_test_section_reports_the_sequence_and_information_variants():
+    current = _ranking("nomic+status", [1, 1, None, None, None, None, None, None])
+    first = _ranking("first+status", [1, 1, 1, 1, 1, 1, None, None])  # gained 4, lost 0: p = 0.0625
+    second = _ranking("second+status", [1, 1, 1, 1, 1, 1, 1, 1])  # gained 6: p = 0.0156
+    info = _ranking("info+status", [None, 1, 1, None, None, None, None, None])
+    out = format_test(("nomic", current), [("first", first), ("second", second)], [("info", info)])
+    lines = _section_lines(out)
+    assert lines[0] == "== Against nomic+status, in the first 5 =="
+    assert "1. first+status: gained 4 (q2, q3, q4, q5); lost 0; n = 4, p = 0.0625: fails" in lines
+    assert (
+        "2. second+status: gained 6 (q2, q3, q4, q5, q6, q7); lost 0; n = 6, p = 0.0156: "
+        "not tested, the sequence stopped (for information)"
+    ) in lines
+    assert "For information, not tested:" in lines
+    assert "info+status: gained 1 (q2); lost 1 (q0); n = 2, p = 0.7500" in lines
+    assert lines[-1] == "Outcome: no tested candidate passes, so nomic stays."
+
+
+def test_a_passing_candidate_with_a_guardrail_is_review_needed():
+    current = _ranking("nomic+status", [1] * 2 + [None] * 8, traps_caught=0)
+    candidate = _ranking("cand+status", [2] * 10, traps_caught=2)  # gained 8, lost 0: p = 0.0039
+    out = format_test(("nomic", current), [("cand", candidate)], [])
+    assert "1. cand+status: gained 8" in out
+    assert ": passes, review needed: trap rate 2/4 against 0/4" in out
+    assert out.strip().splitlines()[-1] == (
+        "Outcome: cand passes, review needed. A follow-up change switches to it after the owner's review."
+    )
+
+
+def test_several_passing_candidates_go_to_the_cost_rule():
+    current = _ranking("nomic+status", [None] * 10)
+    first = _ranking("a+status", [1] * 10)
+    second = _ranking("b+status", [1] * 10)
+    out = format_test(("nomic", current), [("a", first), ("b", second)], [])
+    assert out.strip().splitlines()[-1].startswith("Outcome: a, b pass. Prefer the cheapest per query")
 
 
 # --- A fake Ollama ---
@@ -318,7 +569,7 @@ CHUNKS = [
         "rfc9846-s2.2-p0", 9846, "TLS 1.3", "tls", "2.2", "Pre-Shared Key", "A ticket can resume a session."
     ),
 ]
-NOMIC = find_variant("nomic-embed-text")
+NOMIC = _variant("nomic-embed-text")
 
 
 def _vectors(tmp_path, model=MODEL, variant=NOMIC, sha="sha"):
@@ -351,9 +602,26 @@ def test_changed_prefixes_or_heading_embed_again(ollama, tmp_path):
     _vectors(tmp_path)
     for changed in (
         Variant(NOMIC.name, NOMIC.model, "other: ", NOMIC.question_prefix),
-        Variant(NOMIC.name, NOMIC.model, NOMIC.chunk_prefix, NOMIC.question_prefix, heading=False),
+        Variant(NOMIC.name, NOMIC.model, NOMIC.chunk_prefix, NOMIC.question_prefix, heading=HEADING_NONE),
+        Variant(NOMIC.name, NOMIC.model, NOMIC.chunk_prefix, NOMIC.question_prefix, rfc_title=True),
     ):
         assert not _vectors(tmp_path, variant=changed).cached
+
+
+def test_a_cache_file_from_before_the_heading_settings_embeds_again(ollama, tmp_path):
+    """Before this change the key held ``heading: true`` and no ``rfc_title``."""
+    fresh = _vectors(tmp_path)
+    path = cache_path(str(tmp_path), NOMIC)
+    with open(path, "rb") as file:
+        header = json.loads(file.readline())
+        data = file.read()
+    header["key"]["heading"] = True
+    del header["key"]["rfc_title"]
+    with open(path, "wb") as file:
+        file.write(json.dumps(header).encode() + b"\n" + data)
+    again = _vectors(tmp_path)
+    assert not again.cached
+    assert again.vectors == fresh.vectors
 
 
 def test_an_unreadable_cache_embeds_again(ollama, tmp_path):
@@ -364,8 +632,10 @@ def test_an_unreadable_cache_embeds_again(ollama, tmp_path):
 
 
 def test_each_variant_has_its_own_cache_file(tmp_path):
-    names = {os.path.basename(cache_path(str(tmp_path), variant)) for variant in VARIANTS}
-    assert len(names) == len(VARIANTS)
+    variants = [entry for entry in VARIANTS if isinstance(entry, Variant)]
+    names = {os.path.basename(cache_path(str(tmp_path), variant)) for variant in variants}
+    assert len(names) == len(variants)
+    assert "embeddinggemma_title.vectors" in names
     assert "qwen3-embedding_0.6b.vectors" in names
     assert os.path.dirname(cache_path(str(tmp_path), NOMIC)) == str(tmp_path / "eval-runs" / "embeddings")
 
@@ -419,7 +689,9 @@ question = "How does QUIC multiplex streams?"
 def data_dir(tmp_path):
     directory = tmp_path / "data"
     directory.mkdir()
-    build_index(CHUNKS, {"embedding_model_name": "test"}, str(directory / paths.INDEX_FILE))
+    build_index(
+        CHUNKS, {"embedding_model_name": "test"}, str(directory / paths.INDEX_FILE), obsolete={8446: [9846]}
+    )
     return str(directory)
 
 
@@ -445,50 +717,60 @@ def test_two_variants_are_reported_separately(ollama, data_dir, golden, capsys):
     assert _run(data_dir, golden, "nomic-embed-text", "nomic-embed-text/no-prefix") == 0
     out, err = capsys.readouterr()
     assert err == ""
-    for name in ("keyword", "nomic-embed-text", "nomic-embed-text/no-prefix"):
+    for name in ("keyword+status", "nomic-embed-text+status", "nomic-embed-text/no-prefix+status"):
         section = _section(out, name)
         for question_id in ("not-found", "body-size", "resumption"):
             assert re.search(rf"^{question_id} ", section, re.MULTILINE)
         assert "quic" not in section
         assert re.search(r"^hit@1  \d/3 \(.*MRR .* trap rate \d/1", section, re.MULTILINE)
         assert re.search(r"^direct +\d/2", section, re.MULTILINE)
-    for name in ("nomic-embed-text + keyword", "nomic-embed-text/no-prefix + keyword"):
+    for name in ("nomic-embed-text + keyword+status", "nomic-embed-text/no-prefix + keyword+status"):
         assert "hit@5" in _section(out, name)
 
 
 def test_the_comparison_table_lists_keyword_then_models_then_hybrids(ollama, data_dir, golden, capsys):
     assert _run(data_dir, golden, "nomic-embed-text", "nomic-embed-text/no-prefix") == 0
-    rows = _section(capsys.readouterr().out, "Comparison").strip().splitlines()[1:]
+    header, *rows = _section(capsys.readouterr().out, "Comparison").strip().splitlines()
+    assert "ms/question" in header
     assert [row.split("  ")[0] for row in rows] == [
-        "keyword",
-        "nomic-embed-text",
-        "nomic-embed-text/no-prefix",
-        "nomic-embed-text + keyword",
-        "nomic-embed-text/no-prefix + keyword",
+        "keyword+status",
+        "nomic-embed-text+status",
+        "nomic-embed-text/no-prefix+status",
+        "nomic-embed-text + keyword+status",
+        "nomic-embed-text/no-prefix + keyword+status",
     ]
     assert rows[0].endswith("-")
-    assert re.search(r"\d/\d, \d/\d$", rows[1])
+    assert re.search(r"  \d+\.\d +\d/\d, \d/\d$", rows[1])
+    assert re.search(r"  - +\d/\d, \d/\d$", rows[3])
 
 
 def test_the_header_records_what_was_compared(ollama, data_dir, golden, capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     assert _run(data_dir, golden, "nomic-embed-text") == 0
     out = capsys.readouterr().out
-    assert out.startswith("Embedding comparison on 3 questions (search depth 20, fusion k = 60")
+    assert out.startswith(
+        "Embedding comparison on 3 questions (search depth 20, fusion k = 60 over each list's first 20, "
+        "status-aware ranking on)\n"
+    )
     assert "Index   ~/data/index.db: 4 chunks; embedding_model_name = test\n" in out
     assert f"Golden  ~/golden.toml: SHA-256 {file_sha256(golden)}\n" in out
     assert (
         "  nomic-embed-text: nomic-embed-text, digest digest-nomic-embed-text:latest, 274 MB, context 2048\n"
         in out
     )
-    assert '    chunk prefix "search_document: ", question prefix "search_query: "; heading line yes\n' in out
+    assert (
+        '    current; chunk prefix "search_document: ", question prefix "search_query: "; heading line\n'
+        in out
+    )
     assert str(tmp_path) not in out
 
 
 def test_a_model_not_in_the_table_is_reported_without_prefixes(ollama, data_dir, golden, capsys):
     ollama.models.append("all-minilm:latest")
     assert _run(data_dir, golden, "all-minilm") == 0
-    assert "    no prefixes (not in the variant table); heading line yes\n" in capsys.readouterr().out
+    assert (
+        "    information; no prefixes (not in the variant table); heading line\n" in capsys.readouterr().out
+    )
 
 
 def test_the_index_is_unchanged(ollama, data_dir, golden):
@@ -582,13 +864,131 @@ def test_the_address_comes_from_the_query_configuration(ollama, data_dir, golden
     assert all(url.startswith("http://configured:4321/api/") for url in ollama.urls)
 
 
+ALL_MODELS = [
+    "embeddinggemma:latest",
+    "embeddinggemma-2:270m",
+    "snowflake-arctic-embed2:latest",
+    "qwen3-embedding:4b",
+    "qwen3-embedding:8b",
+    "qwen3-embedding:0.6b",
+    "bge-m3:latest",
+]
+
+
 def test_every_variant_runs_by_default(ollama, data_dir, golden, capsys):
-    ollama.models += ["embeddinggemma:latest", "qwen3-embedding:0.6b", "bge-m3:latest"]
+    ollama.models += ALL_MODELS
     assert main(["--data-dir", data_dir, "--golden", golden]) == 0
     out = capsys.readouterr().out
-    for variant in VARIANTS:
-        assert f"== {variant.name} ==" in out
-        assert f"== {variant.name} + keyword ==" in out
+    for entry in VARIANTS:
+        assert f"== {entry.name}+status ==" in out
+        if isinstance(entry, Variant):
+            assert f"== {entry.name} + keyword+status ==" in out
+    test = _section(out, "Against nomic-embed-text+status, in the first 5")
+    lines = test.strip().splitlines()
+    assert lines[2].startswith("1. embeddinggemma/title+status: gained ")
+    assert lines[3].startswith("2. embeddinggemma-2:270m+status: gained ")
+    assert lines[4].startswith("3. nomic-embed-text + embeddinggemma+status: gained ")
+    assert "For information, not tested:" in lines
+    assert any(line.startswith("bge-m3+status: gained ") for line in lines)
+    assert lines[-1].startswith("Outcome: ")
+    assert "    tested, 3rd\n" in out
+    assert '    tested, 1st; chunk prefix "", question prefix' in out
+    assert "; heading in the title field\n" in out
+    assert "; heading line with the RFC's title\n" in out
+    assert "; no heading\n" in out
+
+
+def test_turned_off_from_the_scenario(ollama, data_dir, golden, capsys):
+    """With --no-status-aware, no ranking's name has +status, and stale exposure isn't scored."""
+    ollama.models += ["embeddinggemma:latest"]
+    args = ["--data-dir", data_dir, "--golden", golden, "--no-status-aware"]
+    assert main([*args, "--variant", "nomic-embed-text", "--variant", "embeddinggemma"]) == 0
+    out = capsys.readouterr().out
+    assert "status-aware ranking off)" in out.splitlines()[0]
+    assert "+status" not in out
+    assert "exposed" not in _section(out, "nomic-embed-text")
+
+
+def test_status_aware_ranking_is_applied_to_keyword_search_as_retrieval_scoring_applies_it(
+    ollama, data_dir, golden, capsys
+):
+    """The default matches retrieval scoring's ranks, shown here with keyword search, which needs no model."""
+    from scripts import score_retrieval
+
+    assert _run(data_dir, golden, "nomic-embed-text") == 0
+    ours = _section(capsys.readouterr().out, "keyword+status")
+    assert score_retrieval.main(["--data-dir", data_dir, "--golden", golden, "--method", "keyword"]) == 0
+    theirs = capsys.readouterr().out
+
+    def rows(text):
+        return [
+            line.split()[:4]
+            for line in text.splitlines()
+            if re.match(r"(not-found|body-size|resumption) ", line)
+        ]
+
+    assert rows(ours) == rows(theirs)
+    assert "exposed" in ours
+
+
+def test_a_fusion_is_reported_with_the_time_of_both_models(ollama, data_dir, golden, capsys):
+    ollama.models += ["embeddinggemma:latest"]
+    assert _run(data_dir, golden, "nomic-embed-text + embeddinggemma") == 0
+    out = capsys.readouterr().out
+    section = _section(out, "nomic-embed-text + embeddinggemma+status")
+    assert re.search(r"^\d+\.\d ms to embed a question with both models\.$", section, re.MULTILINE)
+    assert re.search(r"^hit@1  \d/3", section, re.MULTILINE)
+    assert "== nomic-embed-text + embeddinggemma + keyword" not in out
+    assert "== embeddinggemma+status ==" in out
+
+
+def test_fusion_of_a_model_that_failed_from_the_scenario(ollama, data_dir, golden, capsys):
+    """embeddinggemma isn't installed, so neither it nor the fusion is scored, and the run exits 1."""
+    assert _run(data_dir, golden, "nomic-embed-text + embeddinggemma") == 1
+    out, err = capsys.readouterr()
+    assert "embeddinggemma" in err
+    assert "nomic-embed-text + embeddinggemma+status ==" not in out
+
+
+def test_questions_are_embedded_one_per_call_after_a_warm_up(ollama, data_dir, golden, capsys):
+    assert _run(data_dir, golden, "nomic-embed-text") == 0
+    question_calls = [texts for _, texts in ollama.embeds if texts[0].startswith("search_query: ")]
+    assert all(len(texts) == 1 for texts in question_calls)
+    assert len(question_calls) == 3 + 1
+    assert question_calls[0] == question_calls[1]
+    section = _section(capsys.readouterr().out, "nomic-embed-text+status")
+    assert re.search(r"tokens of 2048\. \d+\.\d ms to embed a question\.$", section, re.MULTILINE)
+
+
+def test_the_mean_time_leaves_out_the_warm_up(ollama):
+    ticks = iter([0.0, 0.010, 1.0, 1.030])
+    labeled = [("question 'a'", "a"), ("question 'b'", "b")]
+    vectors, ms = embed_questions(OLLAMA, MODEL, labeled, clock=lambda: next(ticks))
+    assert len(vectors) == 2
+    assert ms == pytest.approx(20.0)
+    assert len(ollama.embeds) == 3
+
+
+def test_a_question_too_long_is_named(ollama):
+    ollama.too_long = "b"
+    with pytest.raises(compare_embeddings.ComparisonError, match="question 'b'"):
+        embed_questions(OLLAMA, MODEL, [("question 'a'", "a"), ("question 'b'", "b")])
+
+
+def test_the_test_section_follows_the_comparison(ollama, data_dir, golden, capsys):
+    ollama.models += ["embeddinggemma:latest"]
+    assert _run(data_dir, golden, "nomic-embed-text", "embeddinggemma") == 0
+    out = capsys.readouterr().out
+    assert out.index("== Comparison ==") < out.index("== Against nomic-embed-text+status, in the first 5 ==")
+    test = _section(out, "Against nomic-embed-text+status, in the first 5")
+    assert "No tested candidate was run." in test
+    assert "embeddinggemma+status: gained " in test
+    assert test.strip().splitlines()[-1] == "Outcome: nothing was tested, so nomic-embed-text stays."
+
+
+def test_no_test_section_without_the_current_variant(ollama, data_dir, golden, capsys):
+    assert _run(data_dir, golden, "nomic-embed-text/no-prefix") == 0
+    assert "== Against" not in capsys.readouterr().out
 
 
 def test_v_logs_progress(ollama, data_dir, golden, capsys):

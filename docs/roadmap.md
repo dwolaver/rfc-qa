@@ -91,16 +91,29 @@ in this order, because each depends on the ones before it:
    [`nomic-embed-text` stays](evaluation.md#measured-again-on-80-questions): `embeddinggemma` came
    closest, 2 questions short. [Vector search stays the default](evaluation.md#the-grid-on-80-questions):
    the best hybrid setting is 1 question ahead of it, where the test needs 6. Neither rule passed, so
-   there's no follow-up change.
-3. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
+   nothing switched. Change 3 tests the candidates it left out.
+3. **Test more embedding candidates** (complete), as queries run, with status-aware ranking on.
+   [`embeddinggemma` with each chunk's heading in its title field passes](evaluation.md#testing-more-candidates),
+   and the owner accepted its guardrail. It finds 8 questions in the first 5 that `nomic-embed-text`
+   doesn't and loses 1 (hit@5 60/80 against 53/80, p = 0.020), though its trap rate is 2/16 against
+   1/16.
+   - The test is now [an exact sign test](evaluation.md#telling-a-difference-from-noise), with three
+     candidates tested in a fixed order and the rest measured for information.
+   - `embeddinggemma-2:270m`, second, failed, so the fusion of `nomic-embed-text` and
+     `embeddinggemma` wasn't tested.
+   - A follow-up change switches the index to `embeddinggemma` with the title.
+     It needs ingestion to embed the heading in the title field, and a full re-ingestion.
+   - It comes before the cloud model, because one Ollama on the same node serves both models.
+4. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
    out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
-   so the choice is measured on the larger set. A stronger model may also be the judge that
+   so the choice is measured on the larger set, and on change 3, because the embedding model shares
+   the node. A stronger model may also be the judge that
    [no local model has passed](evaluation.md#calibration-results).
-4. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+5. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 3, because whether a model abstains depends on the
+   out-of-corpus questions. It depends on change 4, because whether a model abstains depends on the
    model, so it is tuned on the one that will serve answers.
-5. **A release and its baseline.** It depends on changes 1 to 4, and it is where deep evaluation
+6. **A release and its baseline.** It depends on changes 1 to 5, and it is where deep evaluation
    starts.
 
 ## Steps 5 to 10: serving and deploying
@@ -130,6 +143,11 @@ Each of these is decided by the step it names, so that none is forgotten:
   also fit its 5 passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would
   sharpen matching and leave room for more passages, but split more sections. This waits until the
   golden set is larger, in step 4, so that a change in chunk size can be told from noise.
+- **In deep evaluation, after step 4: confirming a winner on new questions.** On 80 questions, a
+  ranking that really finds 8 more answers in the first 5 passes only about two times in three. A result that 80
+  questions single out, such as an information-only ranking that does well, can't be tested again on
+  them. Questions written after the choice, and not used to make it, could confirm it and show
+  smaller gains.
 - **By step 6: the first page's scope.** Whether it is a question box with the answer and its
   citations, or more; whether citations link to the RFC text; and how an abstention and an answer
   from an obsolete RFC are shown.

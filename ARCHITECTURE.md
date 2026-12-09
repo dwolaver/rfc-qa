@@ -62,8 +62,9 @@ most list key facts that a correct answer states:
   carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
   run's correctness from hand grades alone. The calibration run, its hand grades and three judged
   files are committed in `eval/calibration/`, and the v0.3.0 baseline run in `eval/baselines/`.
-- `scripts/compare_embeddings.py` scores Ollama embedding models, and each one's fusion with keyword
-  search, on the golden set, without changing the index. Its saved outputs, with those of the later
+- `scripts/compare_embeddings.py` scores Ollama embedding models, each one's fusion with keyword
+  search, and fusions of two models, on the golden set with status-aware ranking, and tests candidates
+  against the current model, without changing the index. Its saved outputs, with those of the later
   ranking experiments, are in `eval/experiments/`.
 
 Development is supported by GitHub Actions workflows in `.github/workflows/` that gate pull
@@ -115,7 +116,8 @@ flowchart LR
     ja <-->|"POST /api/chat"| ollama
     ja --> judged[("Judged file and grading sheet")]
     golden --> ce["scripts/compare_embeddings.py"]
-    ce -->|"read_chunks, search"| kidx
+    ce -->|"read_chunks, search, obsolete_rfcs"| kidx
+    ce -->|"demote_obsolete, named_rfcs"| ret
     ce <-->|"/api/embed"| ollama
 ```
 
@@ -513,38 +515,61 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
 ```mermaid
 flowchart TD
     A["compare_embeddings.main"] --> B["resolve_data_dir, load_golden_set, check_labels"]
-    B --> C["load_query_config for Ollama, read_chunks, read_metadata, model_info per model"]
+    B --> S["obsolete_rfcs, when status-aware ranking is on"]
+    S --> C["load_query_config for Ollama, read_chunks, read_metadata, model_info per model"]
     C --> D["Keyword search 20 deep per question: the reference ranking"]
     D --> E["For each variant: chunk_vectors, from the cache or embedded"]
-    E --> F["embed_all the questions, rank_chunks, fuse with keyword search"]
-    F --> G["format_section for the variant and its fusion"]
-    G --> H["format_comparison: totals and keyword misses found"]
+    E --> F["embed_questions one at a time, rank_chunks, fuse with keyword search"]
+    F --> G["demote, score and format_section for the variant and its hybrid"]
+    G --> J["For each Fusion: fuse the two variants' rankings, demote, score"]
+    J --> H["format_comparison: totals, ms per question and keyword misses found"]
+    H --> T["format_test: the tested candidates in order, then the information variants"]
 ```
 
-`python -m scripts.compare_embeddings` runs each `Variant` in `VARIANTS`, or those named with
-`--variant`, from the repository root. A variant is an Ollama embedding model, the prefixes it puts
-before chunks and questions, and whether a chunk's heading line is embedded. A name not in the table
-runs that model with no prefixes. The script needs a built index and Ollama with the models, at the
-address in `query.toml` from `RFC_QA_CONFIG_DIR` or the packaged defaults, and never changes the
-index.
+`python -m scripts.compare_embeddings` runs each entry in `VARIANTS`, or those named with
+`--variant`, from the repository root. `selected_entries` adds the two variants of any fusion named.
+
+- **A `Variant`** is an Ollama embedding model, the prefixes it puts before chunks and questions, how
+  a chunk's heading is embedded (`heading`: a line, none, or the prompt's title field), and whether
+  the heading has the RFC's title.
+- **A `Fusion`** names two variants whose rankings it fuses.
+- **The role.** Each entry has one: `current`, `tested` or `information`.
+- **Models not in the table.** A name not in the table runs that model with no prefixes, for
+  information.
+
+The script needs a built index and Ollama with the models, at the address in `query.toml` from
+`RFC_QA_CONFIG_DIR` or the packaged defaults, and never changes the index.
 
 - `model_info` gets each model's digest, size and context length from `/api/tags` and `/api/show`,
   and asks for at most `MAX_CONTEXT` (8192) tokens.
 - `chunk_vectors` reuses a variant's vectors from `eval-runs/embeddings/<variant>.vectors` in the
-  data directory when the model, its digest, the chunk prefix, the heading setting and the index's
-  SHA-256 all match. Otherwise `longest_chunk_tokens` embeds the `PROBED_CHUNKS` (32) chunks with the
+  data directory when the model, its digest, the chunk prefix, the heading setting, the RFC title
+  setting and the index's SHA-256 all match. Otherwise `longest_chunk_tokens` embeds the `PROBED_CHUNKS` (32) chunks with the
   most estimated tokens one at a time, `embed_all` embeds every chunk in batches of `BATCH_SIZE`
   (32), and `write_cache` keeps the result.
+- `embed_questions` embeds each question alone after one untimed call that loads the model, and
+  returns the mean milliseconds per question.
 - `rank_chunks` ranks every chunk by cosine similarity to each question, 20 deep, ties broken by
-  chunk ID. `fuse` combines a variant's ranking with keyword search by reciprocal rank fusion with
-  `FUSION_K` (60), over each list's first 20.
+  chunk ID. `fuse` combines a variant's ranking with keyword search, or a fusion's two variants, by
+  reciprocal rank fusion with `FUSION_K` (60), over each list's first 20.
+- With status-aware ranking on (`--status-aware`, by default `retriever.STATUS_AWARE`), `demote`
+  applies `retriever.demote_obsolete` with `named_rfcs` to every ranking after any fusion, keyword
+  search included, and each name gets `retriever.STATUS_SUFFIX`.
 - Every ranking is scored with `score_question` and `summarize` from `scripts.score_retrieval`.
-  `format_comparison` adds, for each, how many of the questions keyword search misses in its first
-  20 it finds in its first 20 and its first `NEAR_TOP` (5).
+  `format_comparison` adds, for each, the milliseconds per question and how many of the questions
+  keyword search misses in its first 20 it finds in its first 20 and its first `NEAR_TOP` (5).
+- `format_test` compares each other entry with the current one. For each, `gains_and_losses` counts
+  the questions gained and lost in the first `NEAR_TOP` (5), and `sign_test_p` gives the one-sided
+  exact sign-test p-value.
+  - `fixed_sequence` tests the tested entries in table order, each at `ALPHA` (0.05), stopping at the
+    first failure.
+  - `guardrails` marks a pass review needed for a lower MRR or a higher trap rate.
+  - The information entries get their counts and p-values with no decision.
 
-It exits 0 once every variant is scored, and 1 when the labels, the index, Ollama or a model stop it.
-It does not use `rfc_qa.embedding` or `retriever`: its own Ollama calls and fusion are kept as they
-were when it chose the model, so a rerun measures the same thing.
+It exits 0 once every entry is scored, and 1 when the labels, the index, Ollama or a model stop it.
+It does not use `rfc_qa.embedding`: its own Ollama calls and fusion are kept as they were when it
+chose the model, so a rerun measures the same thing. From `retriever` it takes only status-aware
+ranking, so that its rankings match the ones queries get.
 
 ### Showing progress with `-v`
 
@@ -687,7 +712,7 @@ show progress on standard error.
 | `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written or the `--from` sheet isn't fully graded |
 | `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
 | `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
-| `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every variant; `--data-dir`; `--golden` | Prints the index, golden set and variants compared, a report per ranking and a comparison table; exits 0 once every variant is scored, or 1 otherwise |
+| `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 
 The `-m` scripts must be run from the repository root. The four evaluation scripts also take `-v`,
 and `judge_answers` takes it after the subcommand. `argparse` errors exit with status 2.
@@ -1125,25 +1150,36 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 
 ### `scripts/compare_embeddings.py`
 
-It imports the golden set's loader and scoring from `scripts.score_retrieval`, and `RUNS_FOLDER`
-from `scripts.score_answers`. Nothing imports it.
+It imports the golden set's loader and scoring from `scripts.score_retrieval`, `RUNS_FOLDER` from
+`scripts.score_answers`, and `demote_obsolete`, `named_rfcs`, `STATUS_AWARE` and `STATUS_SUFFIX` from
+`rfc_qa.retrieval.retriever`. Nothing imports it.
 
-- `Variant` (frozen dataclass): `name`, `model`, `chunk_prefix`, `question_prefix`, `heading`,
-  `in_table`. `VARIANTS` lists six, and `find_variant(name) -> Variant` returns one, or the model
-  `name` with no prefixes.
-- `chunk_text(variant, chunk)` and `question_text(variant, question)`: the texts embedded.
+- `Variant` (frozen dataclass): `name`, `model`, `chunk_prefix`, `question_prefix`, `heading` (one of
+  `HEADINGS`: `line`, `none`, `title`), `rfc_title`, `role` (`current`, `tested` or `information`)
+  and `in_table`.
+- `Fusion` (frozen dataclass): `name`, `first`, `second` and `role`.
+- `VARIANTS` lists twelve variants and one fusion, in the order the tested ones are taken.
+  `find_variant(name)` returns an entry, or the model `name` with no prefixes, and
+  `selected_entries(names)` the entries to run.
+- `heading_line(chunk, rfc_title=False)`, `chunk_text(variant, chunk)` and
+  `question_text(variant, question)`: the texts embedded.
 - `rank_chunks(question, chunks, vectors, depth=SEARCH_DEPTH) -> list[SearchResult]` and
   `fuse(first, second, depth=SEARCH_DEPTH) -> list[SearchResult]`.
 - `Recovered` (frozen dataclass) and `recovered(keyword, scores) -> Recovered`: the keyword misses a
   ranking finds.
-- `Ollama`, `ModelInfo`, `model_info(ollama, model)`, `embed_call` and `embed_all`: its own Ollama
-  calls, raising `ComparisonError` or `OllamaError`.
+- `demote(results, question, obsolete)`: status-aware ranking, or the results unchanged when
+  `obsolete` is `None`.
+- `sign_test_p(gained, lost)`, `GainsAndLosses`, `gains_and_losses(current, candidate)`,
+  `fixed_sequence(p_values, alpha=ALPHA)` and `guardrails(current, candidate)`: the test.
+- `Ollama`, `ModelInfo`, `model_info(ollama, model)`, `embed_call`, `embed_all` and
+  `embed_questions`: its own Ollama calls, raising `ComparisonError` or `OllamaError`.
 - `ChunkVectors`, `chunk_vectors(...)`, `cache_path`, `read_cache` and `write_cache`: the vector
   cache.
-- `Ranking`, `format_header`, `format_section` and `format_comparison`: the report.
+- `Ranking`, with `ms_per_question`, `format_header`, `format_section`, `format_comparison` and
+  `format_test`: the report.
 - `main(argv=None) -> int`: the command line.
-- Constants: `CACHE_FOLDER`, `BATCH_SIZE` (32), `FUSION_K` (60), `MAX_CONTEXT` (8192), `NEAR_TOP` (5)
-  and `PROBED_CHUNKS` (32).
+- Constants: `ALPHA` (0.05), `CACHE_FOLDER`, `BATCH_SIZE` (32), `FUSION_K` (60), `MAX_CONTEXT`
+  (8192), `NEAR_TOP` (5) and `PROBED_CHUNKS` (32).
 
 ## Key decisions
 
