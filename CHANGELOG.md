@@ -18,6 +18,10 @@ All notable changes to this project are recorded here. The format follows
 - v0.4.0 rescored on the 100-question golden set in [Baselines](docs/baselines.md), the starting point
   for the rest of roadmap step 4, with its answer run and the owner's hand grades of all 259 graded
   facts in `eval/baselines/v0.4.0/`.
+- The embedding comparison and the hybrid search settings measured again on the 100-question golden
+  set, in [Evaluation](docs/evaluation.md#measured-again-on-80-questions), with a test that tells a
+  difference from noise. `nomic-embed-text` stays the embedding model, and vector search stays the
+  default method.
 
 ### Changed
 

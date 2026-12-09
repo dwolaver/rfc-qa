@@ -83,10 +83,15 @@ in this order, because each depends on the ones before it:
    [v0.4.0, rescored on 100 questions](baselines.md#v040-rescored-on-100-questions) is the starting
    point: hit@5 53/80, 44/80 answers citing an expected section, 14/20 out-of-corpus questions
    declined, and 51 of 259 facts stated. No partial answer says what the RFCs don't cover.
-2. **Repeat the embeddings comparison** on the larger set, to confirm `nomic-embed-text` or replace
-   it, and measure hybrid search again against vector search alone, with the same rule. It depends on
-   change 1, because on the current set the models, and the two methods, differ by about as much as
-   the noise.
+2. **Repeat the embeddings comparison** (complete) on the larger set, to confirm `nomic-embed-text`
+   or replace it, and measure hybrid search again against vector search alone. It depended on
+   change 1, because on the old set the models, and the two methods, differed by about as much as the
+   noise. A challenger now has to beat the current choice by more than the noise of the questions the
+   two disagree on, with [a test](evaluation.md#telling-a-difference-from-noise) fixed beforehand.
+   [`nomic-embed-text` stays](evaluation.md#measured-again-on-80-questions): `embeddinggemma` came
+   closest, 2 questions short. [Vector search stays the default](evaluation.md#the-grid-on-80-questions):
+   the best hybrid setting is 1 question ahead of it, where the test needs 6. Neither rule passed, so
+   there's no follow-up change.
 3. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
    out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
    so the choice is measured on the larger set. A stronger model may also be the judge that
