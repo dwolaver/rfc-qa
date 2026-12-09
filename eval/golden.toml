@@ -62,7 +62,7 @@ expected = [
     { rfc = 9457, section = "3", quote = "The canonical model for problem details is a JSON [JSON] object." },
 ]
 key_facts = [
-    { fact = "The error is described in a standard \"problem details\" document", rfc = 9457, section = "1", quote = "problem encountered -- \"problem details\"." },
+    { fact = "An error response can carry a problem details object", rfc = 9457, section = "1", quote = "problem encountered -- \"problem details\"." },
     { fact = "The response uses a problem details media type, such as application/problem+json or application/problem+xml", rfc = 9457, section = "1", quote = "serialized as a JSON document, it uses the \"application/problem+json\"" },
     { fact = "The problem type is identified by a URI", rfc = 9457, section = "1", quote = "This specification identifies the specific \"problem type\" (e.g., \"out" },
 ]
@@ -133,6 +133,7 @@ question = "How is data laid out when it is sent over a WebSocket connection?"
 expected = [
     { rfc = 6455, section = "5.1", quote = "In the WebSocket Protocol, data is transmitted using a sequence of" },
     { rfc = 6455, section = "5.2", quote = "of the framing is given in the following figure.  In a case of" },
+    { rfc = 6455, section = "6.1", quote = "An endpoint MUST encapsulate the /data/ in a WebSocket frame as" },
 ]
 key_facts = [
     { fact = "Data is sent as a sequence of frames", rfc = 6455, section = "5.1", quote = "In the WebSocket Protocol, data is transmitted using a sequence of" },
@@ -428,6 +429,8 @@ expected = [
     { rfc = 8996, section = "3", quote = "The integrity of both TLS 1.0 and TLS 1.1 depends on a running SHA-1" },
     { rfc = 8996, section = "4", quote = "TLS 1.0 MUST NOT be used.  Negotiation of TLS 1.0 from any version of" },
     { rfc = 8996, section = "5", quote = "TLS 1.1 MUST NOT be used.  Negotiation of TLS 1.1 from any version of" },
+    { rfc = 8996, section = "2", quote = "known vulnerabilities have been developed, any future issues" },
+    { rfc = 9325, section = "3.1.1", quote = "Implementations MUST NOT negotiate TLS version 1.0 [RFC2246]." },
 ]
 key_facts = [
     { fact = "They require older cipher suites that are no longer considered secure", rfc = 8996, section = "1", quote = "*  They require the implementation of older cipher suites that are no" },
@@ -461,6 +464,7 @@ question = "What does a client check on each certificate when it validates a cer
 expected = [
     { rfc = 5280, section = "6.1.3", quote = "(1)  The signature on the certificate can be verified using" },
     { rfc = 5280, section = "6.1.4", quote = "basicConstraints extension is present and that cA is set to" },
+    { rfc = 5280, section = "6.1", quote = "path validation process verifies, among other" },
 ]
 key_facts = [
     { fact = "The certificate's signature verifies with the issuer's public key", rfc = 5280, section = "6.1.3", quote = "(1)  The signature on the certificate can be verified using" },
@@ -568,12 +572,14 @@ expected = [
     { rfc = 9113, section = "5.2.1", quote = "HTTP/2 stream flow control aims to allow a variety of flow-control" },
     { rfc = 9113, section = "6.9", quote = "The WINDOW_UPDATE frame (type=0x08) is used to implement flow" },
     { rfc = 9113, section = "6.9.1", quote = "Flow control in HTTP/2 is implemented using a window kept by each" },
+    { rfc = 9113, section = "6.9.2", quote = "created with an initial flow-control window size of 65,535 octets." },
 ]
 obsolete = [
     { rfc = 7540, section = "5.2", replaced_by = 9113 },
     { rfc = 7540, section = "5.2.1", replaced_by = 9113 },
     { rfc = 7540, section = "6.9", replaced_by = 9113 },
     { rfc = 7540, section = "6.9.1", replaced_by = 9113 },
+    { rfc = 7540, section = "6.9.2", replaced_by = 9113 },
 ]
 key_facts = [
     { fact = "The receiver advertises how many octets it will accept, per stream and for the whole connection", rfc = 9113, section = "5.2.1", quote = "advertise how many octets they are prepared to receive on a" },
@@ -718,10 +724,12 @@ question = "In HTTP, how long can a cached response be reused?"
 expected = [
     { rfc = 9111, section = "4.2", quote = "A response's \"freshness lifetime\" is the length of time between its" },
     { rfc = 9111, section = "4.2.1", quote = "If the max-age response directive (Section 5.2.2.1) is present," },
+    { rfc = 9111, section = "4.2.2", quote = "a cache MAY assign a heuristic expiration time when an explicit time" },
 ]
 obsolete = [
     { rfc = 7234, section = "4.2", replaced_by = 9111 },
     { rfc = 7234, section = "4.2.1", replaced_by = 9111 },
+    { rfc = 7234, section = "4.2.2", replaced_by = 9111 },
     { rfc = 2616, section = "13.2.1", replaced_by = 7230 },
     { rfc = 2616, section = "13.2.4", replaced_by = 7230 },
 ]
@@ -1141,6 +1149,7 @@ expected = [
     { rfc = 5280, section = "4.2.2.1", quote = "the location of the OCSP responder, using the conventions defined in" },
     { rfc = 6066, section = "8",       quote = "to be sent in the TLS handshake, saving roundtrips and resources." },
     { rfc = 9325, section = "7.5",     quote = "Although Certificate Revocation Lists (CRLs) are the most widely" },
+    { rfc = 5280, section = "6.3",     quote = "This section describes the steps necessary to determine if a" },
 ]
 key_facts = [
     { fact = "A CA periodically publishes a signed list of revoked certificates, the CRL", rfc = 5280, section = "3.3", quote = "involves each CA periodically issuing a signed data structure called" },
