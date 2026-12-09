@@ -755,9 +755,9 @@ obsolete = [
     { rfc = 2616, section = "14.28", replaced_by = 7230 },
 ]
 key_facts = [
-    { fact = "The client makes its change conditional with an If-Match header field", rfc = 9110, section = "13.1.1", quote = "The \"If-Match\" header field makes the request method conditional on" },
-    { fact = "If-Match carries the entity tag of the version the client last saw", rfc = 9110, section = "13.1.1", quote = "entity tag matching a member of the list of entity tags provided in" },
-    { fact = "If the entity tag no longer matches, the server doesn't apply the change", rfc = 9110, section = "13.1.1", quote = "An origin server that evaluates an If-Match condition MUST NOT" },
+    { fact = "The client makes its change conditional with an If-Match or If-Unmodified-Since header field, and naming either of them states this fact", rfc = 9110, section = "13.1.1", quote = "The \"If-Match\" header field makes the request method conditional on" },
+    { fact = "The condition identifies the version the client last saw, by its entity tag or its last modification date", rfc = 9110, section = "13.1.4", quote = "This field accomplishes the same purpose as If-Match for cases where" },
+    { fact = "If the resource has changed since that version, the server doesn't apply the change", rfc = 9110, section = "13.1.1", quote = "An origin server that evaluates an If-Match condition MUST NOT" },
     { fact = "The server can respond with 412 (Precondition Failed)", rfc = 9110, section = "13.1.1", quote = "failed by responding with a 412 (Precondition Failed) status code." },
 ]
 
