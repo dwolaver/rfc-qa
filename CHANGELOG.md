@@ -22,6 +22,13 @@ All notable changes to this project are recorded here. The format follows
   set, in [Evaluation](docs/evaluation.md#measured-again-on-80-questions), with a test that tells a
   difference from noise. `nomic-embed-text` stays the embedding model, and vector search stays the
   default method.
+- More embedding models and settings measured as queries run, with status-aware ranking, in
+  [Evaluation](docs/evaluation.md#testing-more-candidates). Three candidates were tested in a fixed
+  order with an exact sign test, and the rest measured for information. `embeddinggemma` with each
+  chunk's heading in its prompt's title field passes, finding 60 of 80 answers in the first 5 against
+  53. The owner accepted that it falls for one more stale-citation trap (2 of 16 against 1). The
+  comparison script now applies status-aware ranking, fuses two models, times question embedding and
+  reports the test.
 
 ### Changed
 
