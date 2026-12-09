@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import REPO_ROOT
-from tests.fake_ollama import FakeOllama, serve
+from tests.fake_ollama import FAKE_DIGEST, FakeOllama, serve
 
 pytestmark = [
     pytest.mark.install,
@@ -153,7 +153,9 @@ def test_commands_run_with_the_packaged_defaults(install):
     assert f"Can't reach Ollama at {UNREACHABLE_OLLAMA}" in refused.stderr
     assert not (install.data_home / "rfc-qa" / "index.db").exists()
 
-    with serve(FakeOllama()) as ollama:
+    fake = FakeOllama()
+    fake.models = {"embeddinggemma": FAKE_DIGEST}  # the packaged embedding model
+    with serve(fake) as ollama:
         ingested = install.run("rfc-ingest", ollama=ollama)
         assert ingested.returncode == 0, ingested.stderr
         assert f"Indexed {count} RFCs" in ingested.stdout
