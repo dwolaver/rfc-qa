@@ -118,8 +118,8 @@ python -m scripts.score_answers
 
 It runs as a module, with `-m`, because it reuses the retrieval scorer's code. `--data-dir`,
 `--golden` and `-v` work as they do for retrieval scoring, and `--config-dir` chooses the query
-configuration as `rfc-query` does. A run of 100 questions takes two to three minutes once the model
-is loaded.
+configuration as `rfc-query` does. A run of 100 questions takes about a minute on an RTX 4090 once
+the model is loaded.
 
 Before the first question it checks the golden set, checks every label against the index, and asks
 Ollama for the configured model. If any of these fails, it asks nothing and exits with status 1. A
@@ -212,8 +212,7 @@ python -m scripts.judge_answers judge RUN --judge-model MODEL
 `RUN` is the run file. `--judge-model` names the judge model in Ollama. It's required, because no
 local judge has passed calibration yet: see [Calibrating the judge](#calibrating-the-judge).
 `--data-dir`, `--config-dir`, `--golden` and `-v` work as they do for answer scoring. The Ollama
-address and timeout come from the query configuration, so `OLLAMA_BASE_URL` works the same way. A
-judge of 12 to 27B takes about 7 to 14 minutes for the set's 274 facts on an RTX 4090.
+address and timeout come from the query configuration, so `OLLAMA_BASE_URL` works the same way.
 
 Before the first fact it checks the golden set, checks every label and key-fact quote against the
 index, reads the run file, and asks Ollama for the judge model. If any of these fails, it judges
