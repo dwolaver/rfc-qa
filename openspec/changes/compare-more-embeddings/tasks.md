@@ -126,6 +126,17 @@
   compare-more-embeddings --strict`. Verify that all pass, and that no committed file names a home
   directory.
 
+## 6. Review fixes
+
+- [x] 6.1 Enter only the tested candidates before the first one in table order that wasn't run into
+  the sequence, in the header's roles and in the test. Report a later tested candidate for
+  information, saying an earlier tested candidate wasn't run, so that a run of some entries can't
+  start the sequence over at a later candidate. Test the fusion run alone, the second candidate
+  alone, the first candidate alone, and the first and third without the second. Verify with `pytest
+  tests/scripts/test_compare_embeddings.py`.
+- [x] 6.2 Say so in the "Comparing embedding models" reading guide in `docs/evaluation.md`. Verify
+  with `pytest tests/test_docs.py`.
+
 ## Workflow follow-up
 
 - Open a pull request from `compare-more-embeddings` with the outcome in its description. The `test`,

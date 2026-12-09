@@ -312,6 +312,24 @@ def gains_and_losses(current: Sequence[Score], candidate: Sequence[Score]) -> Ga
     return GainsAndLosses(gained, lost)
 
 
+def in_sequence(entries: Sequence[Entry]) -> list[str]:
+    """The names of the selected entries that enter the sequence: the tested candidates in table order,
+    up to the first one that wasn't selected. A tested candidate after a gap is for information only, so
+    a run of some entries can't start the sequence over at a later candidate."""
+    selected = {entry.name for entry in entries}
+    names: list[str] = []
+    for entry in VARIANTS:
+        if entry.role != TESTED:
+            continue
+        if entry.name not in selected:
+            break
+        names.append(entry.name)
+    return names
+
+
+OUT_OF_SEQUENCE = "an earlier tested candidate wasn't run"
+
+
 def fixed_sequence(p_values: Sequence[float], alpha: float = ALPHA) -> list[str]:
     """Test each p-value in order at ``alpha``, stopping at the first failure.
 
@@ -730,13 +748,15 @@ def describe_heading(variant: Variant) -> str:
 
 
 def describe_roles(entries: Sequence[Entry]) -> dict[str, str]:
-    """Each entry's role as the header names it, with each tested candidate's place in the sequence."""
+    """Each entry's role as the header names it, with each tested candidate's place in the sequence. A
+    tested candidate outside :func:`in_sequence` is for information."""
+    sequence = in_sequence(entries)
     roles: dict[str, str] = {}
-    place = 0
     for entry in entries:
-        if entry.role == TESTED:
-            place += 1
-            roles[entry.name] = f"tested, {_ordinal(place)}"
+        if entry.name in sequence:
+            roles[entry.name] = f"tested, {_ordinal(sequence.index(entry.name) + 1)}"
+        elif entry.role == TESTED:
+            roles[entry.name] = f"{INFORMATION}, {OUT_OF_SEQUENCE}"
         else:
             roles[entry.name] = entry.role
     return roles
@@ -855,9 +875,12 @@ def format_test(
     current: tuple[str, Ranking],
     tested: Sequence[tuple[str, Ranking]],
     information: Sequence[tuple[str, Ranking]],
+    out_of_sequence: Sequence[tuple[str, Ranking]] = (),
 ) -> str:
     """The test against the current variant: each tested candidate in order, then each information
-    variant, then the outcome. Each pair is an entry's name and its ranking."""
+    variant, then the outcome. Each pair is an entry's name and its ranking. ``out_of_sequence`` holds
+    tested candidates run without an earlier one in the sequence: they're reported for information
+    first, saying why."""
     current_name, current_ranking = current
     lines = [
         f"== Against {current_ranking.name}, in the first {NEAR_TOP} ==",
@@ -884,8 +907,11 @@ def format_test(
         lines.append(line)
     if not tested:
         lines.append("No tested candidate was run.")
-    if information:
+    if information or out_of_sequence:
         lines += ["", "For information, not tested:", ""]
+        for _, ranking in out_of_sequence:
+            result = gains_and_losses(current_ranking.scores, ranking.scores)
+            lines.append(f"{_counts(ranking.name, result)} ({OUT_OF_SEQUENCE})")
         for _, ranking in information:
             lines.append(_counts(ranking.name, gains_and_losses(current_ranking.scores, ranking.scores)))
     lines.append("")
@@ -1061,13 +1087,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     current = [entry for entry in entries if entry.role == CURRENT]
     if current:
+        sequence = in_sequence(entries)
         others = [entry for entry in entries if entry.role != CURRENT]
+
+        def entries_where(keep: Callable[[Entry], bool]) -> list[tuple[str, Ranking]]:
+            return [(entry.name, rankings[entry.name]) for entry in others if keep(entry)]
+
         print()
         print(
             format_test(
                 (current[0].name, rankings[current[0].name]),
-                [(entry.name, rankings[entry.name]) for entry in others if entry.role == TESTED],
-                [(entry.name, rankings[entry.name]) for entry in others if entry.role != TESTED],
+                entries_where(lambda entry: entry.name in sequence),
+                entries_where(lambda entry: entry.role != TESTED),
+                entries_where(lambda entry: entry.role == TESTED and entry.name not in sequence),
             )
         )
     return 0

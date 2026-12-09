@@ -84,6 +84,22 @@ It SHALL test the tested variants in table order, each at p ≤ 0.05, stopping a
 - **WHEN** a variant's role is information
 - **THEN** its gained, lost and p-value are reported for information, it neither passes nor fails, and it doesn't affect the sequence
 
+### Requirement: Test only the tested candidates run without a gap
+
+The embedding comparison SHALL enter into the sequence only the tested variants that come before the
+first tested variant, in table order, that wasn't run. It SHALL report any later tested variant for
+information, saying that an earlier tested variant wasn't run.
+
+#### Scenario: An earlier tested variant wasn't run
+
+- **WHEN** a run selects only the third tested variant, a fusion, which runs the current variant with it
+- **THEN** the third tested variant isn't tested: its gained, lost and p-value are reported for information, saying an earlier tested variant wasn't run, even if its p-value is 0.05 or less
+
+#### Scenario: First tested variant run alone
+
+- **WHEN** a run selects the current variant and only the first tested variant
+- **THEN** the first tested variant is tested, as the first in the sequence
+
 ### Requirement: Mark a passing candidate that lowers MRR or raises the trap rate
 
 When a tested variant passes, the embedding comparison SHALL mark it review needed if its mean

@@ -31,6 +31,7 @@ from scripts.compare_embeddings import (
     chunk_text,
     chunk_vectors,
     demote,
+    describe_roles,
     embed_questions,
     file_sha256,
     find_variant,
@@ -39,6 +40,7 @@ from scripts.compare_embeddings import (
     fuse,
     gains_and_losses,
     guardrails,
+    in_sequence,
     main,
     normalize,
     question_text,
@@ -123,6 +125,40 @@ def test_the_fusion_names_two_variants_in_the_table():
 def test_a_selected_fusion_runs_its_two_variants_in_table_order():
     names = [entry.name for entry in selected_entries(["nomic-embed-text + embeddinggemma", "bge-m3"])]
     assert names == ["nomic-embed-text", "nomic-embed-text + embeddinggemma", "embeddinggemma", "bge-m3"]
+
+
+def _sequence(*names):
+    return in_sequence(selected_entries(list(names)))
+
+
+def test_every_tested_candidate_enters_the_sequence_without_a_selection():
+    assert in_sequence(VARIANTS) == [entry.name for entry in VARIANTS if entry.role == TESTED]
+
+
+def test_a_selected_fusion_alone_doesnt_start_the_sequence():
+    """The fusion is third: with the first two not run, it is for information only."""
+    assert _sequence("nomic-embed-text + embeddinggemma") == []
+    roles = describe_roles(selected_entries(["nomic-embed-text + embeddinggemma"]))
+    assert roles["nomic-embed-text + embeddinggemma"] == "information, an earlier tested candidate wasn't run"
+    assert roles["nomic-embed-text"] == CURRENT
+
+
+def test_the_second_candidate_alone_doesnt_start_the_sequence():
+    assert _sequence("nomic-embed-text", "embeddinggemma-2:270m") == []
+
+
+def test_the_first_candidate_alone_is_tested_first():
+    assert _sequence("nomic-embed-text", "embeddinggemma/title") == ["embeddinggemma/title"]
+    roles = describe_roles(selected_entries(["nomic-embed-text", "embeddinggemma/title"]))
+    assert roles["embeddinggemma/title"] == "tested, 1st"
+
+
+def test_the_sequence_stops_at_a_candidate_that_wasnt_run():
+    entries = selected_entries(["embeddinggemma/title", "nomic-embed-text + embeddinggemma"])
+    assert in_sequence(entries) == ["embeddinggemma/title"]
+    roles = describe_roles(entries)
+    assert roles["embeddinggemma/title"] == "tested, 1st"
+    assert roles["nomic-embed-text + embeddinggemma"] == "information, an earlier tested candidate wasn't run"
 
 
 def test_every_entry_runs_without_a_selection():
@@ -394,6 +430,22 @@ def test_a_passing_candidate_with_a_guardrail_is_review_needed():
     assert out.strip().splitlines()[-1] == (
         "Outcome: cand passes, review needed. A follow-up change switches to it after the owner's review."
     )
+
+
+def test_a_candidate_out_of_sequence_is_reported_for_information():
+    """It would pass at p = 0.0039, but a candidate before it wasn't run, so it isn't tested."""
+    current = _ranking("nomic+status", [1] * 2 + [None] * 8)
+    fusion = _ranking("fusion+status", [1] * 10)
+    out = format_test(("nomic", current), [], [], [("fusion", fusion)])
+    lines = _section_lines(out)
+    assert "No tested candidate was run." in lines
+    assert "For information, not tested:" in lines
+    assert (
+        "fusion+status: gained 8 (q2, q3, q4, q5, q6, q7, q8, q9); lost 0; n = 8, p = 0.0039 "
+        "(an earlier tested candidate wasn't run)"
+    ) in lines
+    assert PASS not in out
+    assert lines[-1] == "Outcome: nothing was tested, so nomic stays."
 
 
 def test_several_passing_candidates_go_to_the_cost_rule():
@@ -983,6 +1035,22 @@ def test_the_test_section_follows_the_comparison(ollama, data_dir, golden, capsy
     test = _section(out, "Against nomic-embed-text+status, in the first 5")
     assert "No tested candidate was run." in test
     assert "embeddinggemma+status: gained " in test
+    assert test.strip().splitlines()[-1] == "Outcome: nothing was tested, so nomic-embed-text stays."
+
+
+def test_a_fusion_run_alone_isnt_tested_from_the_scenario(ollama, data_dir, golden, capsys):
+    """The fusion runs the current model too, but the two candidates before it weren't run."""
+    ollama.models += ["embeddinggemma:latest"]
+    assert _run(data_dir, golden, "nomic-embed-text + embeddinggemma") == 0
+    out = capsys.readouterr().out
+    assert "    information, an earlier tested candidate wasn't run\n" in out
+    test = _section(out, "Against nomic-embed-text+status, in the first 5")
+    assert "No tested candidate was run." in test
+    assert re.search(
+        r"^nomic-embed-text \+ embeddinggemma\+status: gained .* \(an earlier tested candidate wasn't run\)$",
+        test,
+        re.MULTILINE,
+    )
     assert test.strip().splitlines()[-1] == "Outcome: nothing was tested, so nomic-embed-text stays."
 
 

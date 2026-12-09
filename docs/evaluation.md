@@ -433,7 +433,9 @@ Each entry in the table is a variant or a fusion.
 Each entry also has a role:
 
 - **current:** the choice the others are measured against;
-- **tested:** a candidate, tested in table order;
+- **tested:** a candidate, tested in table order. If `--variant` leaves out a tested candidate, the
+  ones after it are reported for information, so that a run of some entries can't start the sequence
+  over at a later candidate. The header says why;
 - **information:** reported in full, but not tested.
 
 The output begins with what was compared:
@@ -457,6 +459,7 @@ The output ends with the test against the current variant, described in
 - one line per tested candidate, in order, with the questions it gains and loses in the first 5, the
   p-value, and whether it passes;
 - after a failure, the later candidates' lines, marked as not tested, for information;
+- the counts for each tested candidate run without an earlier one, for information;
 - the same counts for each information variant;
 - the outcome.
 
