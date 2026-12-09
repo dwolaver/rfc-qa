@@ -198,6 +198,7 @@ kind     = "direct"
 question = "How does a server tell a browser it can also be reached over a different protocol or port?"
 expected = [
     { rfc = 7838, section = "3", quote = "An HTTP(S) origin server can advertise the availability of" },
+    { rfc = 9114, section = "3.1.1", quote = "An HTTP origin can advertise the availability of an equivalent HTTP/3" },
 ]
 key_facts = [
     { fact = "The server adds an Alt-Svc header field to its responses", rfc = 7838, section = "3", quote = "alternative services to clients by adding an Alt-Svc header field to" },
