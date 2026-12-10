@@ -11,7 +11,7 @@ from tests.conftest import write_toml
         {"retrieval": {"limit": 5}, "llm": {"model": "llama3.2", "timeout_seconds": 1.5}},
         {
             "chars_per_token": 2.7,
-            "target_chunk_tokens": 1100,
+            "max_chunk_chars": 2970,
             "embedding_model": {"name": "x", "max_tokens": 2048},
         },
         {"rfcs": [{"number": 793, "family": "tcp", "title": 'TCP "quoted" / slash'}, "793"]},

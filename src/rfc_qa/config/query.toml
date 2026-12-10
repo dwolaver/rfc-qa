@@ -28,11 +28,17 @@ base_url = "http://localhost:11434"   # Ollama's address, which also embeds each
 num_ctx           = 8192   # the model's context window, in tokens (an integer)
 max_answer_tokens = 512    # the most tokens the answer may use (an integer)
 timeout_seconds   = 120    # how long to wait for each Ollama response, in seconds
+chars_per_token   = 1.9    # this model's characters per token on this corpus (see below)
 
-#  The context window has to hold the passages, the prompt and the answer:
+#  The context window has to hold the passages, the prompt and the answer. Each passage counts as
+#  the index's longest chunk, in this model's tokens:
 #
-#      retrieval.limit  x  target_chunk_tokens  +  prompt  +  max_answer_tokens   <=  num_ctx
-#            5          x         1100          +   512    +        512           =   6524 <= 8192
+#      passage tokens  =  max_chunk_chars / chars_per_token, rounded up  =  1760 / 1.9  ->  927
 #
-#  target_chunk_tokens comes from the index, which records the value in ingest.toml when it's
-#  built. A query that doesn't fit fails before calling the model.
+#      retrieval.limit  x  passage tokens  +  prompt  +  max_answer_tokens   <=  num_ctx
+#            5          x       927        +   512    +        512           =   5659 <= 8192
+#
+#  max_chunk_chars comes from the index, which records the value in ingest.toml when it's built.
+#  chars_per_token was measured on this corpus with llama3.2's tokenizer by scripts/count_tokens.py,
+#  counting each passage as the prompt shows it, so measure it again for another model. A query
+#  that doesn't fit fails before calling the model.

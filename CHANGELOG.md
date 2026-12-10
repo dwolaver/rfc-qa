@@ -29,6 +29,12 @@ All notable changes to this project are recorded here. The format follows
   53. The owner accepted that it falls for one more stale-citation trap (2 of 16 against 1). The
   comparison script now applies status-aware ranking, fuses two models, times question embedding and
   reports the test.
+- `scripts/compare_chunk_sizes.py`, which compares indexes that differ only in chunk size on the
+  golden set, as queries retrieve, and tests sizes against the current one with the embedding
+  comparison's test. [Choosing the chunk size](docs/evaluation.md#choosing-the-chunk-size) describes
+  it.
+- `scripts/count_tokens.py`, which counts every passage in the embedding model's tokens and in the
+  answer model's, to measure each model's characters per token on the corpus.
 
 ### Changed
 
@@ -59,6 +65,25 @@ All notable changes to this project are recorded here. The format follows
 - **Breaking:** a custom `ingest.toml` needs the new `embedding_model.heading` setting: `line` to
   embed each passage's heading on a line before its text, as before, or `title` to put it in the
   model's title field.
+- Passages stay at most 1,760 characters long. Five sizes from 880 to 2,640 characters were compared,
+  each in its own index, as [Five sizes on 80 questions](docs/evaluation.md#five-sizes-on-80-questions)
+  shows. 880 characters, tested first, found fewer answers in the first 5 passages than 1,760, which
+  ended the test, and no size measured for information did better. The index doesn't need rebuilding.
+- **Breaking:** in `ingest.toml`, `max_chunk_chars`, the most characters a passage may hold, replaces
+  `target_chunk_tokens`. A file that still sets `target_chunk_tokens` fails with a message saying so.
+  To keep the same passages, set `max_chunk_chars` to the old `target_chunk_tokens` x
+  `chars_per_token`, 1,760 for the old defaults. `chars_per_token` is now the embedding model's own
+  ratio, measured again for `embeddinggemma`.
+- **Breaking:** a custom `query.toml` needs the new `llm.chars_per_token`, the answer model's
+  characters per token, which the check that the passages fit the context window now uses. Copy the
+  packaged value for `llama3.2`. An index built before this change keeps working.
+
+### Fixed
+
+- `scripts/compare_embeddings.py` reports the longest passage in tokens correctly. It missed
+  passages of long numbers, such as RFC 7541's Huffman code table, which `embeddinggemma` counts as
+  1,166 tokens rather than the 576 reported before. The docs that repeated the old figure are
+  corrected.
 
 ## [0.4.0] - 2026-12-05
 

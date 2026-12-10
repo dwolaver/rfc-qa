@@ -28,6 +28,7 @@ QUERY_CONFIG: dict[str, dict[str, object]] = {
         "num_ctx": 8192,
         "max_answer_tokens": 512,
         "timeout_seconds": 30,
+        "chars_per_token": 1.6,
     },
 }
 

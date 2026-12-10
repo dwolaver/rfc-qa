@@ -38,6 +38,17 @@ from rfc_qa.errors import RfcQaError
 from rfc_qa.query import load_query_config
 from rfc_qa.retrieval.keyword_index import SearchResult, obsolete_rfcs, read_chunks, read_metadata, search
 from rfc_qa.retrieval.retriever import STATUS_AWARE, STATUS_SUFFIX, demote_obsolete, named_rfcs
+from scripts import candidate_test
+from scripts.candidate_test import (
+    ALPHA,
+    CURRENT,
+    INFORMATION,
+    NEAR_TOP,
+    TESTED,
+    Passed,
+    Ranking,
+    out_of_sequence_note,
+)
 from scripts.score_answers import RUNS_FOLDER
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
@@ -47,7 +58,6 @@ from scripts.score_retrieval import (
     GoldenSetError,
     Question,
     Score,
-    Summary,
     check_labels,
     format_report,
     load_golden_set,
@@ -67,14 +77,9 @@ BATCH_SIZE = 32
 FUSION_K = 60
 # The most context asked of Ollama. Every chunk is far shorter, and a larger context only costs memory.
 MAX_CONTEXT = 8192
-# The rank within which keyword misses found are also counted.
-NEAR_TOP = 5
 # How many chunks are embedded one at a time to find the longest in tokens. The longest by estimate
-# isn't always the longest, but it's been among the first few.
+# isn't always the longest, but it's been among the first few since the estimate counts each digit.
 PROBED_CHUNKS = 32
-
-# The significance level of each test in the fixed sequence.
-ALPHA = 0.05
 
 _QWEN3_INSTRUCTION = "Instruct: Given a question, retrieve RFC passages that answer it\nQuery: "
 _GEMMA_DOCUMENT = "title: none | text: "
@@ -86,12 +91,6 @@ HEADING_LINE = "line"
 HEADING_NONE = "none"
 HEADING_TITLE = "title"
 HEADINGS = (HEADING_LINE, HEADING_NONE, HEADING_TITLE)
-
-# A variant's role: the current choice, a candidate tested against it in table order, or a ranking
-# reported for information only.
-CURRENT = "current"
-TESTED = "tested"
-INFORMATION = "information"
 
 
 @dataclass(frozen=True)
@@ -276,76 +275,12 @@ def demote(
 
 # --- The test ---
 
-PASS = "passes"
-FAIL = "fails"
-NOT_TESTED = "not tested"
-
-
-def sign_test_p(gained: int, lost: int) -> float:
-    """The one-sided exact sign test: the chance of at least ``gained`` heads in gained + lost tosses of
-    a fair coin. With no disagreements it is 1."""
-    n = gained + lost
-    return sum(math.comb(n, k) for k in range(gained, n + 1)) / (1 << n)
-
-
-@dataclass(frozen=True)
-class GainsAndLosses:
-    """The questions a candidate finds in the first :data:`NEAR_TOP` and the current variant doesn't
-    (gained), and the reverse (lost), in golden-set order."""
-
-    gained: list[str]
-    lost: list[str]
-
-    @property
-    def p_value(self) -> float:
-        return sign_test_p(len(self.gained), len(self.lost))
-
-
-def gains_and_losses(current: Sequence[Score], candidate: Sequence[Score]) -> GainsAndLosses:
-    """Compare two rankings' scores on the same questions, in the first :data:`NEAR_TOP`."""
-    if [s.question.id for s in current] != [s.question.id for s in candidate]:
-        raise ValueError("the two rankings weren't scored on the same questions")
-    gained, lost = [], []
-    for ours, theirs in zip(current, candidate, strict=True):
-        if theirs.hit(NEAR_TOP) and not ours.hit(NEAR_TOP):
-            gained.append(ours.question.id)
-        elif ours.hit(NEAR_TOP) and not theirs.hit(NEAR_TOP):
-            lost.append(ours.question.id)
-    return GainsAndLosses(gained, lost)
+OUT_OF_SEQUENCE = out_of_sequence_note("candidate")
 
 
 def in_sequence(entries: Sequence[Entry]) -> list[str]:
-    """The names of the selected entries that enter the sequence: the tested candidates in table order,
-    up to the first one that wasn't selected. A tested candidate after a gap is for information only, so
-    a run of some entries can't start the sequence over at a later candidate."""
-    selected = {entry.name for entry in entries}
-    names: list[str] = []
-    for entry in VARIANTS:
-        if entry.role != TESTED:
-            continue
-        if entry.name not in selected:
-            break
-        names.append(entry.name)
-    return names
-
-
-OUT_OF_SEQUENCE = "an earlier tested candidate wasn't run"
-
-
-def fixed_sequence(p_values: Sequence[float], alpha: float = ALPHA) -> list[str]:
-    """Test each p-value in order at ``alpha``, stopping at the first failure.
-
-    Each is :data:`PASS` or :data:`FAIL` until the first failure, and :data:`NOT_TESTED` after it. A
-    test spends the full ``alpha`` only because every test before it passed, so the chance that any
-    passes by luck is at most ``alpha``.
-    """
-    outcomes: list[str] = []
-    for p_value in p_values:
-        if outcomes and outcomes[-1] != PASS:
-            outcomes.append(NOT_TESTED)
-        else:
-            outcomes.append(PASS if p_value <= alpha else FAIL)
-    return outcomes
+    """The names of the selected entries that enter the sequence, in :data:`VARIANTS` order."""
+    return candidate_test.in_sequence(VARIANTS, {entry.name for entry in entries})
 
 
 # --- Ollama ---
@@ -559,8 +494,10 @@ def _as_float32(vector: Vector) -> list[float]:
 
 
 def estimated_tokens(text: str) -> int:
-    """A rough token count: words and punctuation marks. Dense text, such as ABNF, has many of both."""
-    return len(re.findall(r"\w+|[^\w\s]", text))
+    """A rough token count: digits, words and punctuation marks. Dense text, such as ABNF, has many
+    words and marks. Each digit counts as one, as tokenizers like embeddinggemma's split numbers into
+    digits, so a chunk of long numbers or bit strings, such as RFC 7541's Huffman code, is probed."""
+    return len(re.findall(r"\d|[^\W\d]+|[^\w\s]", text))
 
 
 def longest_chunk_tokens(
@@ -710,20 +647,6 @@ def chunk_vectors(
 # --- The report ---
 
 
-@dataclass(frozen=True)
-class Ranking:
-    """One ranking's scores: keyword search, a variant, a fusion, or a hybrid with keyword search.
-
-    ``ms_per_question`` is the mean time to embed one question: a model's own, or the sum of a
-    fusion's two models'. Keyword search and hybrids have none.
-    """
-
-    name: str
-    scores: list[Score]
-    summary: Summary
-    ms_per_question: float | None = None
-
-
 def _ratio(count: int, total: int) -> str:
     return f"{count}/{total} ({count / total:.2f})" if total else f"{count}/0"
 
@@ -848,28 +771,17 @@ def format_comparison(rankings: Sequence[Ranking], keyword: Ranking) -> str:
     return "\n".join(lines)
 
 
-def guardrails(current: Summary, candidate: Summary) -> list[str]:
-    """The measures on which a passing candidate is worse than the current variant, with both values:
-    a lower mean reciprocal rank or a higher trap rate."""
-    notes = []
-    if candidate.mean_reciprocal_rank < current.mean_reciprocal_rank:
-        notes.append(f"MRR {candidate.mean_reciprocal_rank:.2f} against {current.mean_reciprocal_rank:.2f}")
-    if candidate.traps and candidate.traps_caught * current.traps > current.traps_caught * candidate.traps:
-        notes.append(
-            f"trap rate {candidate.traps_caught}/{candidate.traps} against "
-            f"{current.traps_caught}/{current.traps}"
+def _outcome(passed: Sequence[Passed]) -> str:
+    if len(passed) == 1:
+        only = passed[0]
+        return (
+            f"Outcome: {only.name} passes{', review needed' if only.review else ''}. A follow-up change "
+            "switches to it after the owner's review."
         )
-    return notes
-
-
-def _counts(name: str, result: GainsAndLosses) -> str:
-    def listed(ids: Sequence[str]) -> str:
-        return f"{len(ids)} ({', '.join(ids)})" if ids else "0"
-
-    n = len(result.gained) + len(result.lost)
+    names = ", ".join(f"{entry.name}{' (review needed)' if entry.review else ''}" for entry in passed)
     return (
-        f"{name}: gained {listed(result.gained)}; lost {listed(result.lost)}; "
-        f"n = {n}, p = {result.p_value:.4f}"
+        f"Outcome: {names} pass. Prefer the cheapest per query, unless a costlier one beats it "
+        f"directly at p ≤ {ALPHA:g}."
     )
 
 
@@ -883,57 +795,9 @@ def format_test(
     variant, then the outcome. Each pair is an entry's name and its ranking. ``out_of_sequence`` holds
     tested candidates run without an earlier one in the sequence: they're reported for information
     first, saying why."""
-    current_name, current_ranking = current
-    lines = [
-        f"== Against {current_ranking.name}, in the first {NEAR_TOP} ==",
-        "",
-        f"Tested in order, each with a one-sided exact sign test at p ≤ {ALPHA:g}. The first failure ends "
-        "the sequence.",
-        "",
-    ]
-    results = [gains_and_losses(current_ranking.scores, ranking.scores) for _, ranking in tested]
-    outcomes = fixed_sequence([result.p_value for result in results])
-    passed = []
-    for place, ((name, ranking), result, outcome) in enumerate(
-        zip(tested, results, outcomes, strict=True), start=1
-    ):
-        line = f"{place}. {_counts(ranking.name, result)}: "
-        if outcome == PASS:
-            notes = guardrails(current_ranking.summary, ranking.summary)
-            line += PASS + (f", review needed: {'; '.join(notes)}" if notes else "")
-            passed.append((name, bool(notes)))
-        elif outcome == FAIL:
-            line += FAIL
-        else:
-            line += "not tested, the sequence stopped (for information)"
-        lines.append(line)
-    if not tested:
-        lines.append("No tested candidate was run.")
-    if information or out_of_sequence:
-        lines += ["", "For information, not tested:", ""]
-        for _, ranking in out_of_sequence:
-            result = gains_and_losses(current_ranking.scores, ranking.scores)
-            lines.append(f"{_counts(ranking.name, result)} ({OUT_OF_SEQUENCE})")
-        for _, ranking in information:
-            lines.append(_counts(ranking.name, gains_and_losses(current_ranking.scores, ranking.scores)))
-    lines.append("")
-    if not tested:
-        lines.append(f"Outcome: nothing was tested, so {current_name} stays.")
-    elif not passed:
-        lines.append(f"Outcome: no tested candidate passes, so {current_name} stays.")
-    elif len(passed) == 1:
-        name, review = passed[0]
-        lines.append(
-            f"Outcome: {name} passes{', review needed' if review else ''}. A follow-up change switches to "
-            "it after the owner's review."
-        )
-    else:
-        names = ", ".join(f"{name}{' (review needed)' if review else ''}" for name, review in passed)
-        lines.append(
-            f"Outcome: {names} pass. Prefer the cheapest per query, unless a costlier one beats it "
-            f"directly at p ≤ {ALPHA:g}."
-        )
-    return "\n".join(lines)
+    return candidate_test.format_test(
+        current, tested, information, out_of_sequence, noun="candidate", outcome=_outcome
+    )
 
 
 # --- The command ---

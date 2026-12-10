@@ -13,17 +13,24 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.ingestion.ingest import load_config
 from rfc_qa.retrieval.keyword_index import SearchResult, build_index
 from scripts import compare_embeddings
-from scripts.compare_embeddings import (
-    BATCH_SIZE,
+from scripts.candidate_test import (
     CURRENT,
     FAIL,
-    HEADING_LINE,
-    HEADING_NONE,
-    HEADING_TITLE,
     INFORMATION,
     NOT_TESTED,
     PASS,
     TESTED,
+    Ranking,
+    fixed_sequence,
+    gains_and_losses,
+    guardrails,
+    sign_test_p,
+)
+from scripts.compare_embeddings import (
+    BATCH_SIZE,
+    HEADING_LINE,
+    HEADING_NONE,
+    HEADING_TITLE,
     VARIANTS,
     Fusion,
     ModelInfo,
@@ -37,11 +44,8 @@ from scripts.compare_embeddings import (
     embed_questions,
     file_sha256,
     find_variant,
-    fixed_sequence,
     format_test,
     fuse,
-    gains_and_losses,
-    guardrails,
     in_sequence,
     main,
     normalize,
@@ -49,7 +53,6 @@ from scripts.compare_embeddings import (
     rank_chunks,
     recovered,
     selected_entries,
-    sign_test_p,
 )
 from scripts.score_retrieval import Label, Question, Score, summarize
 from tests.conftest import write_toml
@@ -417,7 +420,7 @@ def _ranking(name, ranks, traps_caught=0):
     scores = _scores(ranks)
     trap = Question("trap", "stale-trap", "?", (Label(1, "1", "q"),), (Label(2, "1", "q", 1),))
     scores += [Score(trap, None, 1 if i < traps_caught else None) for i in range(4)]
-    return compare_embeddings.Ranking(name, scores, summarize(scores))
+    return Ranking(name, scores, summarize(scores))
 
 
 def test_pass_with_a_higher_trap_rate_from_the_scenario():
@@ -747,6 +750,28 @@ def test_punctuation_counts_toward_the_estimate():
     assert compare_embeddings.estimated_tokens("a = b / c") == 5
 
 
+def test_each_digit_counts_toward_the_estimate():
+    assert compare_embeddings.estimated_tokens("port 8080") == 5
+    assert compare_embeddings.estimated_tokens("h2c") == 3
+
+
+def test_a_chunk_of_bit_strings_outranks_prose_of_the_same_length():
+    """A line of RFC 7541's Huffman code (Appendix B) against prose of the same length."""
+    huffman = "    ( 48)  |00000                                         0  [ 5]\n" * 20
+    prose = ("The server responds with a status code that tells the client what happened. " * 30)[
+        : len(huffman)
+    ]
+    assert len(huffman) == len(prose)
+    assert compare_embeddings.estimated_tokens(huffman) > compare_embeddings.estimated_tokens(prose)
+
+
+def test_the_cache_key_doesnt_depend_on_the_estimate():
+    """Vectors cached before the probe counted digits stay valid."""
+    model = ModelInfo("nomic-embed-text", "abc", None, 2048)
+    key = compare_embeddings._cache_key(NOMIC, model, "sha")
+    assert set(key) == {"model", "digest", "chunk_prefix", "heading", "rfc_title", "index_sha256"}
+
+
 # --- The command (task 2.4) ---
 
 GOLDEN = """
@@ -947,6 +972,7 @@ def test_the_address_comes_from_the_query_configuration(ollama, data_dir, golden
                 "num_ctx": 8192,
                 "max_answer_tokens": 512,
                 "timeout_seconds": 30,
+                "chars_per_token": 1.6,
             },
         },
     )

@@ -39,7 +39,7 @@ EMBEDDING_MODEL = {
 CONFIG = {
     "embedding_model": EMBEDDING_MODEL,
     "chars_per_token": 2.7,
-    "target_chunk_tokens": 1100,
+    "max_chunk_chars": 2970,
 }
 
 
@@ -136,29 +136,42 @@ def test_real_corpus_loads_and_has_the_obsolete_pairs():
 # --- Configuration (task 1.3) ---
 
 
-def test_max_chunk_size_is_derived(tmp_path):
-    config = _config(tmp_path, _modified_config(chars_per_token=3, target_chunk_tokens=1000))
-    assert config.max_chunk_chars == 3000
-
-
-def test_fractional_ratio_rounds_down(tmp_path):
-    assert _config(tmp_path, CONFIG).max_chunk_chars == 2970
+def test_limit_derived_from_configuration_from_the_scenario(tmp_path):
+    config = _config(tmp_path, _modified_config(max_chunk_chars=2640, chars_per_token=1.4))
+    assert config.max_chunk_chars == 2640
 
 
 def test_different_model_changes_the_limit_without_code(tmp_path):
     data = {
         "embedding_model": {**EMBEDDING_MODEL, "name": "other-model", "max_tokens": 512},
         "chars_per_token": 4,
-        "target_chunk_tokens": 400,
+        "max_chunk_chars": 1600,
     }
     config = _config(tmp_path, data)
     assert config.embedding_model_name == "other-model"
     assert config.max_chunk_chars == 1600
 
 
-def test_target_above_model_limit_reports_both_values(tmp_path):
-    with pytest.raises(ConfigError, match=r"\(3000\) exceeds .* \(2048\)"):
-        _config(tmp_path, _modified_config(target_chunk_tokens=3000))
+def test_target_exceeds_the_model_limit_from_the_scenario(tmp_path):
+    with pytest.raises(
+        ConfigError,
+        match=r"max_chunk_chars \(3000\) at chars_per_token \(1\.4\) is 2143 tokens, more than "
+        r"embedding_model\.max_tokens \(2048\)\.",
+    ):
+        _config(tmp_path, _modified_config(max_chunk_chars=3000, chars_per_token=1.4))
+
+
+def test_a_chunk_size_at_the_model_limit_is_accepted(tmp_path):
+    config = _config(tmp_path, _modified_config(max_chunk_chars=2048 * 2, chars_per_token=2))
+    assert config.max_chunk_chars == 4096
+
+
+def test_token_target_from_before_this_change_from_the_scenario(workspace, fake_ollama, tmp_path):
+    workspace["config"] = write_toml(tmp_path / "config.toml", _modified_config(target_chunk_tokens=1100))
+    with pytest.raises(ConfigError, match="target_chunk_tokens was replaced by max_chunk_chars"):
+        _run(workspace)
+    assert workspace["downloads"] == []
+    assert fake_ollama.embedded == []
 
 
 @pytest.mark.parametrize(
@@ -169,9 +182,9 @@ def test_target_above_model_limit_reports_both_values(tmp_path):
         {"chars_per_token": -1},
         {"chars_per_token": True},
         {"chars_per_token": None},
-        {"target_chunk_tokens": 1100.5},
-        {"target_chunk_tokens": 0},
-        {"target_chunk_tokens": None},
+        {"max_chunk_chars": 1760.5},
+        {"max_chunk_chars": 0},
+        {"max_chunk_chars": None},
         {"embedding_model": None},
         {"embedding_model": {"max_tokens": 2048}},
         {"embedding_model": {"name": "x"}},
@@ -238,7 +251,7 @@ def test_ollama_base_url_replaces_the_configured_address(tmp_path, monkeypatch):
     assert _config(tmp_path, CONFIG).service.base_url == "http://ollama.test:11434"
 
 
-@pytest.mark.parametrize("key", ["chars_per_token", "target_chunk_tokens", "embedding_model"])
+@pytest.mark.parametrize("key", ["chars_per_token", "max_chunk_chars", "embedding_model"])
 def test_missing_config_value_is_rejected(tmp_path, key):
     data = {k: v for k, v in CONFIG.items() if k != key}
     with pytest.raises(ConfigError, match="Config"):
@@ -249,7 +262,7 @@ def test_real_config_loads():
     config = load_config(paths.packaged_config_dir() / "ingest.toml")
     assert config.embedding_model_name == "embeddinggemma"
     assert config.embedding_max_tokens == 2048
-    assert (config.chars_per_token, config.target_chunk_tokens, config.max_chunk_chars) == (1.6, 1100, 1760)
+    assert (config.chars_per_token, config.max_chunk_chars) == (1.4, 1760)
     assert config.service.base_url == "http://localhost:11434"
     assert (config.document_prefix, config.query_prefix) == ("", "task: search result | query: ")
     assert config.heading == "title"
@@ -346,8 +359,8 @@ def test_index_records_the_configuration(workspace):
     assert metadata["embedding_model_name"] == "nomic-embed-text"
     assert metadata["embedding_max_tokens"] == "2048"
     assert metadata["chars_per_token"] == "2.7"
-    assert metadata["target_chunk_tokens"] == "1100"
     assert metadata["max_chunk_chars"] == "2970"
+    assert "target_chunk_tokens" not in metadata
 
 
 def test_index_records_how_its_vectors_were_made(workspace):
@@ -456,7 +469,7 @@ def test_chunk_too_long_names_the_chunk_and_the_model(workspace, fake_ollama):
 
 def test_chunks_respect_the_configured_maximum(workspace, tmp_path):
     workspace["config"] = write_toml(
-        tmp_path / "config.toml", _modified_config(chars_per_token=1, target_chunk_tokens=60)
+        tmp_path / "config.toml", _modified_config(chars_per_token=1, max_chunk_chars=60)
     )
     assert _run(workspace).largest_chunk_chars <= 60
 
@@ -567,9 +580,9 @@ def test_json_corpus_flag_fails_before_downloading(workspace, tmp_path, capsys):
 
 
 def test_invalid_config_fails_before_writing_an_index(workspace, tmp_path, capsys):
-    workspace["config"] = write_toml(tmp_path / "config.toml", _modified_config(target_chunk_tokens=9999))
+    workspace["config"] = write_toml(tmp_path / "config.toml", _modified_config(max_chunk_chars=9999))
     assert main(_main_args(workspace)) != 0
-    assert "exceeds" in capsys.readouterr().err
+    assert "more than embedding_model.max_tokens" in capsys.readouterr().err
     assert workspace["downloads"] == []
     assert not os.path.exists(workspace["index"])
 

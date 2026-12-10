@@ -179,9 +179,10 @@ flowchart TD
    `tls`, `tcp`) and a non-empty `title`. A repeated number is an error. Every problem raises
    `ConfigError`.
 3. `load_config` reads `ingest.toml` and returns an `IngestConfig`, or raises `ConfigError`.
-   `target_chunk_tokens` may not exceed `embedding_model.max_tokens`. `IngestConfig.max_chunk_chars`
-   is `int(target_chunk_tokens * chars_per_token)`, and must be at least 1. `OLLAMA_BASE_URL`, when
-   set and not empty, replaces `embedding_model.base_url`, which the file must still give.
+   `max_chunk_chars / chars_per_token` may not exceed `embedding_model.max_tokens`, and a file that
+   still sets `target_chunk_tokens` raises `ConfigError` naming `max_chunk_chars`.
+   `OLLAMA_BASE_URL`, when set and not empty, replaces `embedding_model.base_url`, which the file
+   must still give.
    `embedding_model.heading` must be `line` or `title`.
 4. Before any download, `embedding.model_details` asks Ollama's `/api/tags` for the embedding
    model's digest and `/api/show` for its context length. An unreachable Ollama or a missing model
@@ -227,7 +228,7 @@ sequenceDiagram
     C->>Q: query(user_query, config_dir, data_dir)
     Q->>Q: check the query, resolve_config_dir, load_query_config, resolve_data_dir
     Q->>K: read_metadata(index_path)
-    K-->>Q: target_chunk_tokens
+    K-->>Q: max_chunk_chars
     Q->>Q: check the prompt budget against num_ctx
     Q->>R: retrieve(index_path, user_query, retrieval_limit, embedding_service)
     R->>K: obsolete_rfcs, index_embedding (read_metadata)
@@ -264,12 +265,13 @@ sequenceDiagram
    a valid `llm.base_url`.
 3. `resolve_data_dir(data_dir, explicit_source="data_dir argument")` gives the index path,
    `<data dir>/index.db`.
-4. A wall clock starts. `read_metadata` supplies the index's `target_chunk_tokens`. A missing or
-   unreadable index, or a value that isn't an integer, raises `IndexUnavailableError`, which returns
-   `INDEX_UNAVAILABLE`.
-5. The budget check requires `retrieval.limit x target_chunk_tokens + PROMPT_ALLOWANCE_TOKENS (512) +
-   llm.max_answer_tokens` to be no more than `llm.num_ctx`, or the query returns `CONFIG_INVALID`
-   before any search or model call.
+4. A wall clock starts. `read_metadata` supplies the index's `max_chunk_chars`. A missing or
+   unreadable index, or a value that isn't a positive integer, raises `IndexUnavailableError`, which
+   returns `INDEX_UNAVAILABLE`. A `target_chunk_tokens` an older index also records is ignored.
+5. `passage_tokens` counts each passage as `ceil(max_chunk_chars / llm.chars_per_token)`, in the
+   answer model's tokens. The budget check requires `retrieval.limit x passage_tokens +
+   PROMPT_ALLOWANCE_TOKENS (512) + llm.max_answer_tokens` to be no more than `llm.num_ctx`, or the
+   query returns `CONFIG_INVALID` before any search or model call.
 6. `retriever.retrieve(index_path, user_query, retrieval_limit, embedding_service)` returns up to
    `limit` `SearchResult` objects, ranked by the default method, `METHOD` (`vector`), and then, when
    `STATUS_AWARE` is on, with passages from obsolete RFCs the question doesn't name moved below
@@ -677,7 +679,7 @@ and that after it a removed value is retired and not reused.
 | Member | Value | Returned when |
 |---|---|---|
 | `INVALID_QUERY` | 1 | The query has no non-whitespace character |
-| `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, doesn't record a usable `target_chunk_tokens`, has no vectors or no record of obsolete RFCs, or was embedded with a model digest or dimensions that Ollama's model no longer has |
+| `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, doesn't record a usable `max_chunk_chars`, has no vectors or no record of obsolete RFCs, or was embedded with a model digest or dimensions that Ollama's model no longer has |
 | `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error |
 | `MODEL_INVALID_RESPONSE` | 4 | Ollama's output isn't usable JSON, or the prompt reached `num_ctx` |
 | `CONFIG_INVALID` | 5 | The configuration directory is missing, `query.toml` is unreadable or invalid, or the prompt budget doesn't fit `num_ctx` |
@@ -751,17 +753,18 @@ non-empty, with no number repeated. It holds 59 RFCs today: 24 `http`, 17 `tls` 
 
 | Field | Type | Value today | Rule |
 |---|---|---|---|
-| `target_chunk_tokens` | integer | 1100 | Positive, at most `embedding_model.max_tokens` |
-| `chars_per_token` | number | 1.6 | Positive |
+| `max_chunk_chars` | integer | 1760 | Positive; the most characters a chunk may hold. `max_chunk_chars / chars_per_token` may not exceed `embedding_model.max_tokens`. Replaces `target_chunk_tokens`, which is now an error |
+| `chars_per_token` | number | 1.4 | Positive; the embedding model's characters per token, measured on the corpus by `scripts/count_tokens.py` |
 | `embedding_model.name` | string | `embeddinggemma` | Non-empty; the Ollama model that embeds chunks, recorded in the index, which a query then embeds questions with |
-| `embedding_model.max_tokens` | integer | 2048 | Positive; ceiling for `target_chunk_tokens`, at most the context Ollama reports for the model, and sent as `num_ctx` when embedding |
+| `embedding_model.max_tokens` | integer | 2048 | Positive; ceiling for `max_chunk_chars / chars_per_token`, at most the context Ollama reports for the model, and sent as `num_ctx` when embedding |
 | `embedding_model.base_url` | string | `http://localhost:11434` | Non-empty; Ollama's address for ingestion, which `OLLAMA_BASE_URL` can replace |
 | `embedding_model.timeout_seconds` | number | 120 | Positive; timeout for each embedding call |
 | `embedding_model.document_prefix` | string | empty | May be empty; put before each chunk's heading and text |
 | `embedding_model.query_prefix` | string | `task: search result \| query: ` | May be empty; recorded in the index and put before each question |
 | `embedding_model.heading` | string | `title` | `line` (the heading on a line before the chunk's text) or `title` (`title: <heading> \| text: <text>`); recorded in the index as `embedding_heading` |
 
-The maximum chunk size is `int(target_chunk_tokens x chars_per_token)` characters, 1,760 today.
+The maximum chunk size is `max_chunk_chars`, 1,760 characters today, which the embedding model
+counts as at most 1,258 tokens at `chars_per_token`.
 
 `query.toml` sets retrieval and model settings. The index location isn't set here: it's always
 `index.db` in the data directory.
@@ -774,6 +777,7 @@ The maximum chunk size is `int(target_chunk_tokens x chars_per_token)` character
 | `llm.num_ctx` | integer | 8192 | Positive; context window requested from Ollama |
 | `llm.max_answer_tokens` | integer | 512 | Positive; sent as `num_predict` |
 | `llm.timeout_seconds` | number | 120 | Positive; timeout for each request, including the question's embedding |
+| `llm.chars_per_token` | number | 1.9 | Positive; the answer model's characters per token, measured on the corpus by `scripts/count_tokens.py`, which counts each passage as `ceil(max_chunk_chars / chars_per_token)` tokens in the budget check |
 
 ### Generated data
 
@@ -782,10 +786,11 @@ The data directory defaults to `platformdirs.user_data_dir("rfc-qa", appauthor=F
 - `rfcs/rfc<number>.txt`: the downloaded RFC text, exactly as served.
 - `index.db`: a SQLite database with:
   - a `metadata` table (`key`, `value`, both text) holding the `IngestConfig.as_metadata()` values
-    (`embedding_model_name`, `embedding_max_tokens`, `chars_per_token`, `target_chunk_tokens`,
-    `max_chunk_chars`, `document_prefix`, `query_prefix`, `embedding_heading`), with
-    `embedding_model_digest` and `embedding_dimensions`. Retrieval doesn't read
-    `embedding_heading`, so an index built before it was recorded still works;
+    (`embedding_model_name`, `embedding_max_tokens`, `chars_per_token`, `max_chunk_chars`,
+    `document_prefix`, `query_prefix`, `embedding_heading`), with `embedding_model_digest` and
+    `embedding_dimensions`. Retrieval doesn't read `embedding_heading`, so an index built before it
+    was recorded still works. An index built before the chunk size was set in characters also
+    records `target_chunk_tokens`, which nothing reads;
   - a `chunks` table with one row per chunk, holding an integer `id` and a column for each `Chunk`
     field;
   - an external-content FTS5 table `chunks_fts` over `section_title` and `text` with the
@@ -950,9 +955,9 @@ embeds questions.
 
 - `CorpusEntry` (frozen dataclass): `number: int`, `family: str`, `title: str`.
 - `IngestConfig` (frozen dataclass): `embedding_model_name: str`, `embedding_max_tokens: int`,
-  `chars_per_token: float`, `target_chunk_tokens: int`, `service: EmbeddingService`,
-  `document_prefix: str`, `query_prefix: str`, `heading: str`. The property `max_chunk_chars` returns the limit in
-  characters, and `as_metadata()` returns the dict that `build_index` stores, without the service.
+  `chars_per_token: float`, `max_chunk_chars: int`, `service: EmbeddingService`,
+  `document_prefix: str`, `query_prefix: str`, `heading: str`. `as_metadata()` returns the dict
+  that `build_index` stores, without the service.
 - `IngestSummary` (frozen dataclass): `rfc_count: int`, `chunk_count: int`,
   `largest_chunk_chars: int`.
 - `load_corpus(path) -> list[CorpusEntry]` and `load_config(path) -> IngestConfig`: validate a
@@ -1045,6 +1050,8 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   and `cited` is empty. `answer_rejected` is true when the model said it found an answer but no
   citation was valid or the answer was blank.
 - `build_messages(question, chunks) -> list[dict[str, str]]`: the system and user chat messages.
+- `passage_text(position, chunk) -> str`: one passage as the user message shows it, a header line
+  naming its label, RFC and section, then its text. `scripts/count_tokens.py` counts this text.
 - `generate_answer(question, chunks, settings) -> GenerationResult`: one model call, with checked
   citations. Raises `ModelUnavailableError` or `ModelResponseError` when no usable answer comes
   back.
@@ -1054,11 +1061,14 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 
 Besides the public API above:
 
-- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `model: ModelSettings`. The property
+- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `model: ModelSettings`,
+  `chars_per_token: float` (the answer model's, from `llm.chars_per_token`). The property
   `embedding_service` returns an `EmbeddingService` with the model's `base_url` and
   `timeout_seconds`, so questions are embedded by the Ollama that answers them.
 - `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, applies `OLLAMA_BASE_URL`, and
   raises `ConfigError`.
+- `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
+  each passage, rounded up.
 - `main(argv=None) -> int`: the `rfc-query` command line.
 - `OLLAMA_BASE_URL_ENV`, `PROMPT_ALLOWANCE_TOKENS` (512) and `COLD_START_THRESHOLD_MS` (500).
 
@@ -1162,9 +1172,10 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 
 ### `scripts/compare_embeddings.py`
 
-It imports the golden set's loader and scoring from `scripts.score_retrieval`, `RUNS_FOLDER` from
-`scripts.score_answers`, and `demote_obsolete`, `named_rfcs`, `STATUS_AWARE` and `STATUS_SUFFIX` from
-`rfc_qa.retrieval.retriever`. Nothing imports it.
+It imports the golden set's loader and scoring from `scripts.score_retrieval`, the test from
+`scripts.candidate_test`, `RUNS_FOLDER` from `scripts.score_answers`, and `demote_obsolete`,
+`named_rfcs`, `STATUS_AWARE` and `STATUS_SUFFIX` from `rfc_qa.retrieval.retriever`.
+`scripts.count_tokens` imports its Ollama calls.
 
 - `Variant` (frozen dataclass): `name`, `model`, `chunk_prefix`, `question_prefix`, `heading` (one of
   `HEADINGS`: `line`, `none`, `title`), `rfc_title`, `role` (`current`, `tested` or `information`)
@@ -1181,17 +1192,75 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, `
   ranking finds.
 - `demote(results, question, obsolete)`: status-aware ranking, or the results unchanged when
   `obsolete` is `None`.
-- `sign_test_p(gained, lost)`, `GainsAndLosses`, `gains_and_losses(current, candidate)`,
-  `fixed_sequence(p_values, alpha=ALPHA)` and `guardrails(current, candidate)`: the test.
+- `in_sequence(entries)` and `format_test(current, tested, information, out_of_sequence=())`: the
+  test from `scripts.candidate_test`, with `VARIANTS` as the declared order and "candidate" as the
+  noun.
 - `Ollama`, `ModelInfo`, `model_info(ollama, model)`, `embed_call`, `embed_all` and
   `embed_questions`: its own Ollama calls, raising `ComparisonError` or `OllamaError`.
+- `estimated_tokens(text)` counts each digit, word and punctuation mark, and
+  `longest_chunk_tokens` embeds the `PROBED_CHUNKS` with the most, one at a time, to report the
+  longest chunk in tokens.
 - `ChunkVectors`, `chunk_vectors(...)`, `cache_path`, `read_cache` and `write_cache`: the vector
   cache.
-- `Ranking`, with `ms_per_question`, `format_header`, `format_section`, `format_comparison` and
-  `format_test`: the report.
+- `format_header`, `format_section` and `format_comparison`: the report.
 - `main(argv=None) -> int`: the command line.
-- Constants: `ALPHA` (0.05), `CACHE_FOLDER`, `BATCH_SIZE` (32), `FUSION_K` (60), `MAX_CONTEXT`
-  (8192), `NEAR_TOP` (5) and `PROBED_CHUNKS` (32).
+- Constants: `CACHE_FOLDER`, `BATCH_SIZE` (32), `FUSION_K` (60), `MAX_CONTEXT` (8192) and
+  `PROBED_CHUNKS` (32).
+
+### `scripts/candidate_test.py`
+
+The test both comparisons run against their current choice. `scripts.compare_embeddings` and
+`scripts.compare_chunk_sizes` import it, and it imports `Score` and `Summary` from
+`scripts.score_retrieval`.
+
+- `CURRENT`, `TESTED` and `INFORMATION`: the roles. `PASS`, `FAIL` and `NOT_TESTED`: the verdicts.
+- `Ranking` (frozen dataclass): `name`, `scores`, `summary` and `ms_per_question`.
+- `sign_test_p(gained, lost)`, `GainsAndLosses` and `gains_and_losses(current, candidate)`: the
+  one-sided exact sign test on the questions found in the first `NEAR_TOP`.
+- `in_sequence(declared, selected)`: the tested entries, in declared order, up to the first not
+  selected. `out_of_sequence_note(noun)` says why a later one is for information.
+- `fixed_sequence(p_values, alpha=ALPHA)` and `guardrails(current, candidate)`: the sequence and
+  the review triggers, a lower MRR or a higher trap rate.
+- `Passed` (frozen dataclass) and `format_test(current, tested, information, out_of_sequence, *, noun,
+  outcome)`: the report, with the outcome line from the caller when something passes.
+- Constants: `ALPHA` (0.05) and `NEAR_TOP` (5).
+
+### `scripts/compare_chunk_sizes.py`
+
+It imports the golden set's loader and scoring from `scripts.score_retrieval`, the test from
+`scripts.candidate_test`, and retrieves through `rfc_qa.retrieval.retriever.retrieve`. Nothing
+imports it.
+
+- `Size` (frozen dataclass): `chars` and `role`. `SIZES` lists 1,760 characters as current, 880
+  and then 2,640 as tested, and 1,320 and 2,200 as information.
+- `Index` (frozen dataclass) and `read_index(data_dir)`: an index's path, recorded
+  `max_chunk_chars`, chunk count, metadata, RFCs and obsolete RFCs. A size not in `SIZES` is for
+  information.
+- `check_indexes(indexes)`: raises `ComparisonError` unless the indexes share every
+  `SHARED_SETTINGS` value, their RFCs and their obsolete RFCs, each size appears once, and the
+  current size is there.
+- `score_index(index, questions, skipped, service) -> Scored`: retrieves each question as a query
+  does by default, 20 deep, and scores it, with `distinct_sections` in the first 5 and the time per
+  question.
+- `choose(passed)`: the outcome, the passing size with the higher hit@5, the first in `SIZES`
+  among equals.
+- `format_header`, `format_totals`, `format_ranks` and `format_test`: the report.
+- `main(argv=None) -> int`: the command line.
+
+### `scripts/count_tokens.py`
+
+It imports its Ollama calls from `scripts.compare_embeddings`, `embedding.document_text` for the
+text ingestion embeds, and `answer_generator.passage_text` for the text the answer prompt shows.
+Nothing imports it.
+
+- `Counter` (frozen dataclass): a model, the text it's given and the call that counts it.
+  `generate_tokens(ollama, model, text)` counts with `/api/generate`, raw, with `num_predict` 1.
+- `count_all(counter, chunks)`: every chunk, one call each, in an order shuffled with
+  `SHUFFLE_SEED`. `recount(counter, chunks, counts)`: the `RECOUNTED` (10) longest again, reporting
+  any that differ.
+- `Longest`, `longest(chunks, counts)` and `ratio(max_chunk_chars, tokens)`: the result, with the
+  ratio rounded down to two decimal places.
+- `main(argv=None, clock=time.perf_counter) -> int`: the command line.
 
 ## Key decisions
 
@@ -1200,15 +1269,15 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, `
 | RFCs come only from rfc-editor.org plaintext, verified by `Content-Length` and the RFC number in the header | The canonical source is authoritative and already plaintext. It publishes no checksum, so these checks catch truncation and wrong documents | rfc-editor.org keeps serving `rfc<n>.txt` with a `Content-Length` header, and still publishes no checksum | Current | v0.1.0 | [add-rfc-downloader design](openspec/changes/archive/2026-11-07-add-rfc-downloader/design.md) |
 | `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Review needed: status is now read from each RFC's `Obsoletes:` header at ingestion and stored in the index | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Section headings are found by shape and by section order, with fixed lists of unnumbered titles | Order rejects numbered lists without a rule per era. Tested against all 59 RFCs, with a fixture for each layout | The corpus uses only the four layouts sampled, and no new RFC breaks the order or title rules | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Review needed: ingestion now embeds every chunk through Ollama, checks `max_tokens` against the context Ollama reports and passes `truncate: false`, so it needs Ollama | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Review needed: the embedding model is now `embeddinggemma`, whose tokenizer counts at most 576 tokens in the longest chunk. The ratio is kept so that the chunks stay the ones the embedding comparison measured, until the chunk-size change | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Review needed: ingestion now embeds every chunk through Ollama, checks `max_tokens` against the context Ollama reports and passes `truncate: false`, so it needs Ollama. The chunk size is now set directly as `max_chunk_chars`, and checked against `max_tokens` with the embedding model's ratio | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Review needed: `chars_per_token` is now the embedding model's ratio only, 1.4 as measured for `embeddinggemma` by counting every chunk at five sizes, and the answer model has its own `llm.chars_per_token` in `query.toml` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunks split at paragraphs, then lines, with no overlap, and IDs like `rfc9110-s15.5.1-p0` derived from the document | Overlap adds near-duplicate text. Document-derived IDs are readable and stable for citations | The golden set doesn't show a need for overlap or semantic chunking, and nothing outside stores chunk IDs that a format change would break | Review needed: the golden set and retrieval scoring now exist, so the need for overlap can be measured | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Review needed: queries now rank by vector similarity with `sqlite-vec` in the same file, and FTS5 serves only the `keyword` and `hybrid` methods | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | The retrieval boundary is `build_index` and `search`, with all SQL in `keyword_index.py` | Keyword, vector and hybrid search differ in inputs and scores, so a generic database interface wouldn't fit. A formal interface waits for a second backend | Only one retrieval backend exists | Review needed: `keyword_index` now also exposes `list_sections` and `read_section_texts` for evaluation, so the boundary is wider than `build_index` and `search` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Ollama's `/api/chat` is called directly with `requests`, using a JSON schema for structured output | One request, no new dependency, and the spike showed the schema produces valid JSON reliably | Ollama's structured output stays reliable for the configured model, and its API keeps the `format` field and duration fields | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Passages are labeled `P1` to `Pn`, and code maps cited labels back to chunks | The only format where good answers cited correctly in the spike. Full IDs broke good answers | `llama3.2` remains the model. A citation proves retrieval, not support, and invented answers can cite real labels | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Not found is a success, and an answer with no valid citations is treated as not found | The system worked correctly, and step 2 can score not found separately from failures | Callers and evaluation still treat not found as an outcome rather than an error | Review needed: `answer_rejected` now marks a not-found response whose answer was rejected, and answer scoring counts it apart from abstentions | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Review needed: the budget now counts each passage as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's ratio, since `target_chunk_tokens` no longer exists | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `QueryErrorCode` values are retired when removed, never reused or renumbered, since the v0.1.0 release | Once a release exists, callers outside the repository can depend on the values. Before v0.1.0 no outside caller did, so values were renumbered to stay consecutive | Callers outside the repository may store or compare the numeric values, so the codes stay part of the public interface | Current | v0.2.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Ollama loads the model on demand, and a load of at least 500 ms marks a cold start | A preliminary check would add a call to every query, and the request already reports its load time | Measured loads stay far from 500 ms: about 2 ms warm and 4,852 ms cold. `keep_alive` stays at Ollama's default | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `scripts/update_architecture.py` enforces the pinned model by checking `modelUsage` after a headless run | A skill's `model` field fails open when a policy blocks the model, and a fallback model can take over | Claude Code skills still can't refuse to run on a model mismatch. A helper model may still appear in `modelUsage`, but with less output | Superseded by [simplify-architecture-updates](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) | v0.1.0 | [add-architecture-generator design](openspec/changes/archive/2026-11-07-add-architecture-generator/design.md) |
@@ -1230,6 +1299,7 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, `
 | The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
+| Chunks hold at most 1,760 characters, kept after comparing five sizes from 880 to 2,640, each in its own index, by an exact one-sided sign test on hit@5 in a fixed order, 880 then 2,640 | 880 characters found 2 questions in the first 5 that 1,760 missed and lost 6 (p = 0.96), which ended the sequence before 2,640, which gained 1 and lost 1. The two sizes measured for information did no better: 1,320 gained 1 and lost 6, and 2,200 gained 1 and lost 1 | The 80 answerable questions represent real questions, and overlap and section merging, which weren't tested, don't change which size is best. Both models' ratios were measured at all five sizes, so a later re-chunk to any of them needs no new count while the models stay the same | New | - | [choose-chunk-size design](openspec/changes/choose-chunk-size/design.md) |
 
 ---
 

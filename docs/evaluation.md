@@ -17,6 +17,8 @@ each labeled with the RFC sections that answer it. Three scripts score against i
 - `scripts/compare_embeddings.py` scores embedding models, and their hybrid with keyword search, the
   way `score_retrieval.py` scores keyword search, as described in
   [Comparing embedding models](#comparing-embedding-models). It needs Ollama.
+- `scripts/compare_chunk_sizes.py` scores several indexes that differ only in chunk size, as
+  described in [Choosing the chunk size](#choosing-the-chunk-size). It needs Ollama.
 
 Each release's scores are recorded in [Baselines](baselines.md), for later changes to compare with.
 
@@ -860,6 +862,190 @@ the vector run in the hybrid comparison.
 With about 8 questions of each kind, a change of one or two is noise. Step 4 measures again on the
 larger golden set. The three reports and the ranks side by side are in
 `eval/experiments/compare-status-2026-12-05.txt`.
+
+## Choosing the chunk size
+
+The chunk size is the most characters a chunk may hold, `max_chunk_chars` in `ingest.toml`. Two
+limits bound it, each in a different model's tokens:
+
+- **The embedding model's token limit,** `embedding_model.max_tokens`. Ingestion checks that
+  `max_chunk_chars / chars_per_token` fits within it, where `chars_per_token` in `ingest.toml` is the
+  embedding model's ratio.
+- **The answer model's context window,** `llm.num_ctx`. A query checks, before calling the model, that
+  `retrieval.limit` passages of `ceil(max_chunk_chars / llm.chars_per_token)` tokens each, plus the
+  prompt and answer allowances, fit within it. `llm.chars_per_token` in `query.toml` is the answer
+  model's ratio.
+
+### Counting tokens
+
+Each ratio is measured on the corpus with `scripts/count_tokens.py`:
+
+```
+python -m scripts.count_tokens --data-dir DIR
+```
+
+It counts every chunk of the index twice:
+
+- **in the embedding model's tokens,** as ingestion embeds it, with the document prefix and heading
+  setting the index records;
+- **in the answer model's tokens,** as the answer prompt shows the passage: its header line, naming
+  its label, RFC and section, and then its text.
+
+Each count is one Ollama call with one text, because Ollama counts a whole call, not each text in it.
+For the answer model, each passage is counted after the blank line that comes before it in the
+prompt, and the count for the blank line alone is subtracted. That leaves out the beginning-of-text
+token, as the passage's place in the prompt does. An empty prompt can't be used for this: Ollama only
+loads the model for one, and counts nothing.
+
+- **The order:** chunks are counted in a fixed shuffled order, so that consecutive embedding calls
+  rarely share a beginning that Ollama could reuse from its cache. Every passage the answer model
+  counts begins the same way, but its count includes the tokens Ollama reuses: the same passage
+  counts the same whether or not its beginning is cached.
+- **The recount:** the 10 longest chunks for each model are then counted again. If any count
+  differs, the script stops with status 1 and reports no ratio.
+- **`--config-dir`** names the directory holding `query.toml`, for the answer model and Ollama's
+  address.
+
+For each model, the script reports the chunk with the most tokens, its length in characters, and
+`max_chunk_chars` divided by its tokens, rounded down to two decimal places. That is the largest
+ratio for which every chunk at that size fits.
+
+A ratio is set from the lowest measured across the sizes compared, rounded down to one decimal
+place, so it holds at any of them. Dense text sets it, such as tables of numbers: the densest text
+fills a whole chunk at any size. Counting takes about 0.05 s per chunk for both models together on
+an RTX 4090, so about 5 minutes for 5,000 chunks.
+
+### Comparing chunk sizes
+
+`scripts/compare_chunk_sizes.py` compares chunk sizes on the golden set, with one index for each
+size, each built by `rfc-ingest` into its own data directory. To build them, for each size:
+
+1. Make the data directory, `chunk-sizes/<size>/` in the user data directory, and copy the
+   downloaded RFCs into its `rfcs/` folder, so that nothing is downloaded again.
+2. Copy the packaged `ingest.toml` and change only `max_chunk_chars`.
+3. Build the index:
+
+   ```
+   rfc-ingest -v --config ingest-880.toml --data-dir ~/.local/share/rfc-qa/chunk-sizes/880
+   ```
+
+Each build embeds every chunk, which takes about 2 minutes for 5,000 chunks on an RTX 4090. Then,
+from the repository root, with Ollama running:
+
+```
+python -m scripts.compare_chunk_sizes ~/.local/share/rfc-qa/chunk-sizes/*
+```
+
+- **The indexes must differ only in chunk size.** The script stops with status 1, naming the
+  setting, if two record a different embedding model, digest, prefix or heading setting, or hold
+  different RFCs or obsolete RFCs. It also stops if two record the same size, or if none records the
+  current size.
+- **Each index is named by the size it records,** and takes its role from the script's `SIZES`
+  table: 1,760 characters is current, 880 and then 2,640 are tested in that order, and 1,320 and
+  2,200 are for information. A size the table doesn't list is for information.
+- **`--golden`, `--config-dir` and `-v`** work as they do for `score_retrieval.py`. Ollama's address
+  comes from `query.toml`, or `OLLAMA_BASE_URL` when it's set.
+
+Every answerable question is retrieved from each index as a query retrieves by default, with vector
+search and status-aware ranking, 20 deep, and scored as `score_retrieval.py` scores it. The output
+has four parts:
+
+- **The header:** the embedding model with its digest, prefixes and heading setting, the golden
+  set's SHA-256, and each index's size, role, chunk count and path.
+- **The totals:** for each size, hit@1, hit@5, MRR, trap rate and stale exposure, as
+  `score_retrieval.py` gives them. Two more columns follow:
+  - **Sections in first 5:** the average number of different sections among the first 5 results.
+    Smaller chunks split more sections, so several chunks of one section can fill the first 5, which
+    shows as fewer sections.
+  - **ms/question:** the mean time to retrieve a question, which grows with the number of chunks.
+- **The ranks:** each question's rank in each index, side by side.
+- **The test:** each tested size against the current one, with the test the embedding comparison
+  uses, described in [Telling a difference from noise](#telling-a-difference-from-noise).
+  - It counts the questions found in the first 5 that the current size misses, and the reverse.
+  - It runs a one-sided exact sign test at p ≤ 0.05 on each tested size, in order, stopping at the
+    first failure.
+  - A passing size with a lower MRR or a higher trap rate is marked review needed.
+  - The information sizes are reported with their counts and p-values, but can't be chosen on these
+    questions.
+
+**The outcome** names the passing size. If both tested sizes pass, it names the one with the higher
+hit@5, and 880 when they're equal. The owner reviews that case, because the two were never tested
+against each other.
+
+### Five sizes on 80 questions
+
+Step 4's fifth change compared five chunk sizes, each in its own index built with `embeddinggemma`
+and each chunk's heading in its title field, as the packaged configuration builds it. Only
+`max_chunk_chars` differed.
+
+**1,760 characters stays.** 880 characters, tested first, found 2 questions in the first 5 that
+1,760 missed and lost 6 (p = 0.96), so the test stopped there and 2,640 wasn't tested.
+
+| Size, chars | Role | Chunks | hit@1 | hit@5 | MRR | Trap rate | Stale exposure | Sections in first 5 | ms/question |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,760 | current | 5,261 | 30/80 | 60/80 | 0.52 | 2/16 | 0/16 | 4.44 | 41.7 |
+| 880 | tested first | 9,232 | 36/80 | 56/80 | 0.57 | 1/16 | 1/16 | 3.98 | 54.1 |
+| 2,640 | tested second | 4,183 | 33/80 | 60/80 | 0.54 | 2/16 | 1/16 | 4.70 | 40.3 |
+| 1,320 | information | 6,526 | 32/80 | 55/80 | 0.52 | 2/16 | 1/16 | 4.28 | 47.1 |
+| 2,200 | information | 4,577 | 33/80 | 60/80 | 0.54 | 2/16 | 2/16 | 4.65 | 39.0 |
+
+- **Smaller chunks put the answer first more often, but find it in the first 5 less often.** 880
+  characters has the best hit@1 and MRR, but several chunks of one section fill its first 5, which
+  holds 3.98 different sections on average against 4.44, and it loses 6 questions from the first 5
+  for the 2 it gains.
+- **Larger chunks gain little.** 2,640 gained 1 question and lost 1, which is noise, and so did
+  2,200. 1,320 gained 1 and lost 6, as 880 did.
+- **hit@1 isn't tested.** The test fixed beforehand is on hit@5, the passages the model sees, so
+  880's 6 more questions ranked first don't count toward it.
+
+**The answer runs, a guardrail rather than a test.** `llama3.2` answered the 100 questions from the
+current index and the two tested ones. No size passed, so no guardrail applied, and the runs are
+for information.
+
+| Measure | 1,760 | 880 | 2,640 |
+| --- | --- | --- | --- |
+| Cited an expected section | 48/80 | 48/80 | 54/80 |
+| Misses put down to retrieval | 20 | 24 | 20 |
+| Misses put down to generation | 12 | 8 | 6 |
+| Stale-trap answers citing an obsolete RFC | 0/16 | 0/16 | 0/16 |
+| Out-of-corpus questions declined | 9/20 | 11/20 | 10/20 |
+| Answerable questions declined | 3/80 | 7/80 | 3/80 |
+| Errors | 1/100 | 0/100 | 0/100 |
+| Median prompt tokens | 1,554 | 966.5 | 1,918.5 |
+
+- **One run each is noise.** The 1,760 index holds the same chunks as the one
+  [Switching to embeddinggemma](#switching-to-embeddinggemma) answered from, where 52/80 cited an
+  expected section, against 48/80 here. Generation varies by that much from run to run, so 2,640's
+  54/80 doesn't show that larger chunks answer better.
+- **Prompts grow with the chunk size.** At 2,640 characters the median prompt is about 1.2 times
+  1,760's, and the longest 3,402 tokens, which raises a CPU model's answer time or a hosted API's
+  cost.
+
+**The token counts.** `count_tokens.py` counted every chunk of all five indexes with both models,
+and every recount matched:
+
+| Size, chars | `embeddinggemma`, most tokens | Ratio | `llama3.2`, most tokens | Ratio |
+| --- | --- | --- | --- | --- |
+| 880 | 598 | 1.47 | 446 | 1.97 |
+| 1,320 | 898 | 1.46 | 671 | 1.96 |
+| 1,760 | 1,166 | 1.50 | 818 | 2.15 |
+| 2,200 | 1,412 | 1.55 | 1,066 | 2.06 |
+| 2,640 | 1,745 | 1.51 | 1,084 | 2.43 |
+
+At every size, `embeddinggemma`'s longest chunk is in RFC 7541's Huffman code table (Appendix B),
+and `llama3.2`'s in RFC 5280's annotated dump of an example DSA certificate (Appendix C.3). The lowest ratios, both at 1,320
+characters, set the packaged values: `chars_per_token = 1.4` in `ingest.toml` and
+`llm.chars_per_token = 1.9` in `query.toml`. At 1,760 characters a chunk is at most 1,258 embedding
+tokens, within 2,048, and a query's budget is 5,659 tokens, within 8,192.
+
+The index was rebuilt with the packaged configuration, and `score_retrieval.py` gives every
+question the rank the comparison gives it at 1,760 characters. The comparison, with the probe of
+the longest chunk that found the 1,166-token figure, is in
+[`eval/experiments/compare-chunk-sizes-2026-12-09.txt`](../eval/experiments/compare-chunk-sizes-2026-12-09.txt),
+the token counts in
+[`eval/experiments/chunk-tokens-2026-12-09.txt`](../eval/experiments/chunk-tokens-2026-12-09.txt),
+and the answer runs' reports in
+[`eval/experiments/answers-chunk-sizes-2026-12-09.txt`](../eval/experiments/answers-chunk-sizes-2026-12-09.txt).
 
 ## The kinds of question
 

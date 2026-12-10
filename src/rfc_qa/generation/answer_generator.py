@@ -71,13 +71,18 @@ def _label(position: int) -> str:
     return f"P{position + 1}"
 
 
-def build_messages(question: str, chunks: Sequence[Chunk]) -> list[dict[str, str]]:
-    """Return the chat messages for ``question``, with ``chunks`` labeled in retrieval order."""
-    passages = "\n\n".join(
+def passage_text(position: int, chunk: Chunk) -> str:
+    """Return ``chunk`` as the prompt shows it at ``position``, counting from 0: a line naming its label,
+    RFC and section, then its text."""
+    return (
         f"Passage {_label(position)} (RFC {chunk.rfc_number} section {chunk.section_number}: "
         f"{chunk.section_title})\n{chunk.text}"
-        for position, chunk in enumerate(chunks)
     )
+
+
+def build_messages(question: str, chunks: Sequence[Chunk]) -> list[dict[str, str]]:
+    """Return the chat messages for ``question``, with ``chunks`` labeled in retrieval order."""
+    passages = "\n\n".join(passage_text(position, chunk) for position, chunk in enumerate(chunks))
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Passages:\n\n{passages}\n\nQuestion: {question}"},

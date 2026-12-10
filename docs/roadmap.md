@@ -108,18 +108,32 @@ in this order, because each depends on the ones before it:
    [The rebuilt index reproduces the comparison](evaluation.md#switching-to-embeddinggemma) rank
    for rank: hit@5 60/80, MRR 0.52, trap rate 2/16. In one `llama3.2` answer run, 52/80 answers cite
    an expected section, against 44/80 in the v0.4.0 rescore, but only 9/20 out-of-corpus questions
-   are declined, against 14/20. Change 6 tunes abstention. It comes before the cloud model, because
+   are declined, against 14/20. Change 7 tunes abstention. It comes before the cloud model, because
    one Ollama on the same node serves both models.
-5. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
+5. **Choose the chunk size** (complete), comparing five sizes from 880 to 2,640 characters, each in
+   its own index, with the exact sign test in a fixed order. [1,760 characters
+   stays](evaluation.md#five-sizes-on-80-questions): 880, tested first, found 2 questions in the
+   first 5 that 1,760 missed and lost 6 (p = 0.96), which ended the test before 2,640.
+   - Counting every chunk with each model's tokenizer showed that the longest chunk is 1,166
+     `embeddinggemma` tokens, in RFC 7541's Huffman code table, about twice the figure reported
+     before.
+   - Each model now has its own characters-per-token ratio, measured at all five sizes: 1.4 for
+     `embeddinggemma` in `ingest.toml`, and 1.9 for `llama3.2` in `query.toml`, which the prompt
+     budget uses. `max_chunk_chars` sets the chunk size directly.
+   - One `llama3.2` answer run for each tested size moved within the run-to-run noise. Overlap and
+     section merging are left for later.
+6. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
    out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
-   so the choice is measured on the larger set, and on change 4, because the embedding model shares
-   the node. A stronger model may also be the judge that
+   so the choice is measured on the larger set; on change 4, because the embedding model shares the
+   node; and on change 5, because the chunk size sets how long each prompt is, which sets a CPU
+   model's answer time or a hosted API's cost. Its tokenizer needs its own `llm.chars_per_token`,
+   measured with `scripts/count_tokens.py`. A stronger model may also be the judge that
    [no local model has passed](evaluation.md#calibration-results).
-6. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+7. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 5, because whether a model abstains depends on the
+   out-of-corpus questions. It depends on change 6, because whether a model abstains depends on the
    model, so it is tuned on the one that will serve answers.
-7. **A release and its baseline.** It depends on changes 1 to 6, and it is where deep evaluation
+8. **A release and its baseline.** It depends on changes 1 to 7, and it is where deep evaluation
    starts.
 
 ## Steps 5 to 10: serving and deploying
@@ -144,13 +158,13 @@ These steps turn the measured system into something people can use, then deploy 
 
 Each of these is decided by the step it names, so that none is forgotten:
 
-- **By step 4: chunk size,** which has two limits to balance. Each chunk must fit the embedding
-  model's 2,048-token context, of which `embeddinggemma` counts at most 576 tokens in the longest
-  chunk. `chars_per_token` was measured with `nomic-embed-text`'s tokenizer and is measured again
-  then. The answer model must
-  also fit its 5 passages, with the prompt and the answer, within `num_ctx`. Smaller chunks would
-  sharpen matching and leave room for more passages, but split more sections. This waits until the
-  golden set is larger, in step 4, so that a change in chunk size can be told from noise.
+- **Later: overlap between chunks.** Chunks split with no overlap, so a passage that crosses a split
+  is cut in two. Overlap would repeat text at each split, adding near-duplicate passages, and needs
+  its own comparison on the golden set.
+- **Later: section merging.** Several chunks of one long section can fill the first 5 passages,
+  crowding out other sections. Merging them, or keeping one chunk per section in the first 5, would
+  change what the model is sent, and needs its own comparison. The chunk-size comparison's
+  "sections in first 5" column measures the crowding.
 - **In deep evaluation, after step 4: confirming a winner on new questions.** On 80 questions, a
   ranking that really finds 8 more answers in the first 5 passes only about two times in three. A result that 80
   questions single out, such as an information-only ranking that does well, can't be tested again on

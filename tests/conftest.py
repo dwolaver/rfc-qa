@@ -47,7 +47,8 @@ VECTOR_METADATA = {
     "document_prefix": "search_document: ",
     "query_prefix": "search_query: ",
     "embedding_heading": "line",
-    "target_chunk_tokens": 1100,
+    "chars_per_token": 1.6,
+    "max_chunk_chars": 1760,
 }
 
 
