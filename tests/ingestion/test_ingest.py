@@ -182,6 +182,10 @@ def test_token_target_from_before_this_change_from_the_scenario(workspace, fake_
         {"chars_per_token": -1},
         {"chars_per_token": True},
         {"chars_per_token": None},
+        {"chars_per_token": float("inf")},
+        {"chars_per_token": float("nan")},
+        {"chars_per_token": float("-inf")},
+        {"embedding_model": {**EMBEDDING_MODEL, "timeout_seconds": float("inf")}},
         {"max_chunk_chars": 1760.5},
         {"max_chunk_chars": 0},
         {"max_chunk_chars": None},
@@ -195,6 +199,14 @@ def test_token_target_from_before_this_change_from_the_scenario(workspace, fake_
 def test_invalid_config_is_rejected(tmp_path, changes):
     with pytest.raises(ConfigError, match="Config"):
         _config(tmp_path, _modified_config(**changes))
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan")])
+def test_non_finite_chars_per_token_is_rejected_before_the_token_limit_check(tmp_path, value):
+    # max_chunk_chars / inf is 0 and any comparison with nan is false, so either would pass the
+    # max_tokens check with a chunk size far over the model's limit.
+    with pytest.raises(ConfigError, match=r"Config chars_per_token must be a positive finite number"):
+        _config(tmp_path, _modified_config(chars_per_token=value, max_chunk_chars=10**9))
 
 
 @pytest.mark.parametrize(

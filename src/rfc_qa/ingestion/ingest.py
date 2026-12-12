@@ -104,8 +104,14 @@ def load_corpus(path: paths.ConfigFile) -> list[CorpusEntry]:
 
 
 def _positive_number(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ConfigError(f"Config {name} must be a positive number, got {value!r}.")
+    # nan and inf pass a plain "> 0" test, so finiteness is checked too.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ConfigError(f"Config {name} must be a positive finite number, got {value!r}.")
     return value
 
 
