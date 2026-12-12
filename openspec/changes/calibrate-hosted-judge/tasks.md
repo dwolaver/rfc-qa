@@ -102,7 +102,7 @@
 Each step here sends public RFC text, `llama3.2`'s answers and golden questions to the provider. The
 owner sets the keys and Qwen's address in the shell. Neither goes in a file in the repository.
 
-- [ ] 4.1 Judge the v0.4.0 rescore run with `--judge-provider mistral --judge-model mistral-large-4-0`.
+- [x] 4.1 Judge the v0.4.0 rescore run with `--judge-provider mistral --judge-model mistral-large-4-0`.
   Compare the result with the rescore sheet and save the output.
   - If it fails, record the result and go to 4.3 with Qwen.
   - If it passes, judge the run again with
@@ -110,28 +110,28 @@ owner sets the keys and Qwen's address in the shell. Neither goes in a file in t
     compare that too.
 
   Verify that both judged files report the same `judge_model_version`.
-- [ ] 4.2 Count the facts whose verdicts differ between the two judged runs, with a one-off `jq` or
+- [x] 4.2 Count the facts whose verdicts differ between the two judged runs, with a one-off `jq` or
   Python command that is recorded in the saved output.
-- [ ] 4.3 If Mistral didn't pass both runs, do 4.1 and 4.2 with `--judge-provider qwen --judge-model
+- [x] 4.3 If Mistral didn't pass both runs, do 4.1 and 4.2 with `--judge-provider qwen --judge-model
   qwen4-max`. If Qwen didn't pass both either, do them with
   `--judge-provider deepseek --judge-model deepseek-v4-pro`.
   - Stop at the first judge that passes both runs with one reported version.
   - Don't run any judge after it.
-- [ ] 4.4 Judge the v0.3.0 calibration run, `eval/calibration/answers-20261128T144235Z.jsonl`, once
+- [x] 4.4 Judge the v0.3.0 calibration run, `eval/calibration/answers-20261128T144235Z.jsonl`, once
   with each judge tried, and compare each with its sheet, for information.
-- [ ] 4.5 Save every comparison's output as `eval/experiments/calibrate-hosted-judge-<date>.txt`, with
+- [x] 4.5 Save every comparison's output as `eval/experiments/calibrate-hosted-judge-<date>.txt`, with
   the model versions and the changed-verdict counts. Commit the judged files beside their runs.
 
   Verify with `grep` that no saved file names a home directory or contains a key.
 
 ## 5. Apply the outcome
 
-- [ ] 5.1 If a judge passed, set `DEFAULT_JUDGE` to its provider, model and the reported version.
+- [x] 5.1 If a judge passed, set `DEFAULT_JUDGE` to its provider, model and the reported version.
   Update the `--judge-model` help, the docs' commands and ARCHITECTURE.md's `DEFAULT_JUDGE`
   sentences. If none passed, leave `DEFAULT_JUDGE` as `None`.
 
   Verify with a test that `DEFAULT_JUDGE` is used when no flag is given, and with `pytest`.
-- [ ] 5.2 In `docs/evaluation.md`'s "Calibration results", add the v0.4.0 rescore results:
+- [x] 5.2 In `docs/evaluation.md`'s "Calibration results", add the v0.4.0 rescore results:
   - a table with each judge tried, its version, both runs' agreement and contradiction recall, the
     changed-verdict count, and the result;
   - the v0.3.0 results for each, marked for information because the prompt was tuned on them;
@@ -143,14 +143,14 @@ owner sets the keys and Qwen's address in the shell. Neither goes in a file in t
 
 ## 6. Roadmap, decisions and changelog
 
-- [ ] 6.1 In `docs/roadmap.md`, add this change as step 4's change 6, complete with its outcome.
+- [x] 6.1 In `docs/roadmap.md`, add this change as step 4's change 6, complete with its outcome.
   - Renumber the cloud model, abstention and release to 7, 8 and 9, and update their dependencies.
   - Rewrite the cloud model's entry for the owner's decisions: a hosted API only, and three
     candidates from Anthropic, OpenAI and Google, each through its own SDK.
   - Reword change 4's line, so that abstention no longer reads as coming before the cloud model.
 
   Verify with `pytest tests/test_docs.py` and by reading step 4 through.
-- [ ] 6.2 In ARCHITECTURE.md's key decisions:
+- [x] 6.2 In ARCHITECTURE.md's key decisions:
   - Set "A judge is used by default only after passing calibration ..." to Review needed, saying the
     bar is now measured on the v0.4.0 rescore sheet in two runs, and a hosted judge is recalibrated
     on a new reported version.
@@ -159,7 +159,7 @@ owner sets the keys and Qwen's address in the shell. Neither goes in a file in t
     change's design.
 
   Verify with `pytest tests/test_docs.py`.
-- [ ] 6.3 Add entries to `CHANGELOG.md` under `[Unreleased]`:
+- [x] 6.3 Add entries to `CHANGELOG.md` under `[Unreleased]`:
   - under Added, hosted judges with `--judge-provider`, and the calibration results;
   - under Changed, the judged file's new fields, and `DEFAULT_JUDGE` if a judge passed.
 
@@ -167,7 +167,7 @@ owner sets the keys and Qwen's address in the shell. Neither goes in a file in t
 
 ## 7. Final checks
 
-- [ ] 7.1 Run `RFC_QA_INSTALL_TESTS=1 pytest`, `pre-commit run --all-files` with the venv on `PATH`,
+- [x] 7.1 Run `RFC_QA_INSTALL_TESTS=1 pytest`, `pre-commit run --all-files` with the venv on `PATH`,
   and `openspec validate calibrate-hosted-judge --strict`. Verify that all pass, that CI makes no
   provider call, and that no committed file names a home directory or holds a key.
 

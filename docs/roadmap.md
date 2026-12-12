@@ -108,8 +108,8 @@ in this order, because each depends on the ones before it:
    [The rebuilt index reproduces the comparison](evaluation.md#switching-to-embeddinggemma) rank
    for rank: hit@5 60/80, MRR 0.52, trap rate 2/16. In one `llama3.2` answer run, 52/80 answers cite
    an expected section, against 44/80 in the v0.4.0 rescore, but only 9/20 out-of-corpus questions
-   are declined, against 14/20. Change 7 tunes abstention. It comes before the cloud model, because
-   one Ollama on the same node serves both models.
+   are declined, against 14/20. Change 8 tunes abstention, after change 7 chooses the model that
+   serves answers.
 5. **Choose the chunk size** (complete), comparing five sizes from 880 to 2,640 characters, each in
    its own index, with the exact sign test in a fixed order. [1,760 characters
    stays](evaluation.md#five-sizes-on-80-questions): 880, tested first, found 2 questions in the
@@ -122,18 +122,26 @@ in this order, because each depends on the ones before it:
      budget uses. `max_chunk_chars` sets the chunk size directly.
    - One `llama3.2` answer run for each tested size moved within the run-to-run noise. Overlap and
      section merging are left for later.
-6. **Choose how the LLM runs in the cloud:** a small CPU model or a hosted API. A GPU node is ruled
-   out by cost. The choice has to run on both of step 8's cloud providers. It depends on change 1,
-   so the choice is measured on the larger set; on change 4, because the embedding model shares the
-   node; and on change 5, because the chunk size sets how long each prompt is, which sets a CPU
-   model's answer time or a hosted API's cost. Its tokenizer needs its own `llm.chars_per_token`,
-   measured with `scripts/count_tokens.py`. A stronger model may also be the judge that
-   [no local model has passed](evaluation.md#calibration-results).
-7. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+6. **Calibrate a hosted judge** (complete), so that change 7 can score every candidate's answers
+   with one judge that has passed. No local judge had passed. The judge comes from a fourth family,
+   so it never grades its own vendor, and it is called directly, as its vendor ships it. Each judge
+   had to pass twice on the v0.4.0 rescore's 259 hand-graded facts, with the same reported version.
+   [Mistral's `mistral-large-4-0` passed](evaluation.md#calibration-results), first of three in a
+   fixed order: agreement 224/259 and 227/259, contradiction recall 21/24 in both runs. It is now the
+   default judge. 23 of the 259 verdicts changed between its two runs.
+7. **Choose the cloud model:** a hosted API. A GPU node is ruled out by cost, and a small CPU model
+   was dropped by choice, not measured. Three candidates, from Anthropic, OpenAI and Google, are each
+   called through their vendor's own SDK, so what is measured is what would be served, and only the
+   winner's backend stays in the package. The choice has to work from both of step 8's cloud
+   providers. It depends on change 1, so the choice is measured on the larger set; on change 5,
+   because the chunk size sets how long each prompt is, which sets the cost; and on change 6, whose
+   judge scores every candidate. Its tokenizer needs its own `llm.chars_per_token`, measured with
+   `scripts/count_tokens.py`.
+8. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 6, because whether a model abstains depends on the
+   out-of-corpus questions. It depends on change 7, because whether a model abstains depends on the
    model, so it is tuned on the one that will serve answers.
-8. **A release and its baseline.** It depends on changes 1 to 7, and it is where deep evaluation
+9. **A release and its baseline.** It depends on changes 1 to 8, and it is where deep evaluation
    starts.
 
 ## Steps 5 to 10: serving and deploying

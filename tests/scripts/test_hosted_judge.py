@@ -193,6 +193,27 @@ def test_a_reply_without_content_gives_none(provider, response):
     assert chat(MISTRAL, MESSAGES, SCHEMA) == (None, None)
 
 
+def test_a_reasoning_reply_in_chunks_gives_only_its_text(provider):
+    content = [
+        {
+            "type": "thinking",
+            "thinking": [{"type": "text", "text": "The answer says the server found nothing."}],
+        },
+        {"type": "text", "text": '{"verdict": "stated", '},
+        {"type": "text", "text": '"reason": "It says so."}'},
+    ]
+    provider.replies = [reply(content)]
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == (
+        '{"verdict": "stated", "reason": "It says so."}',
+        "mistral-large-4-0",
+    )
+
+
+def test_a_reply_with_only_thinking_has_no_content(provider):
+    provider.replies = [reply([{"type": "thinking", "thinking": [{"type": "text", "text": "Hmm."}]}])]
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == (None, "mistral-large-4-0")
+
+
 # --- Retries and errors ---
 
 
@@ -243,7 +264,10 @@ def test_key_rejected(provider, status):
     provider.replies = [Response(status, {"message": "Unauthorized"})]
     with pytest.raises(HostedJudgeError) as error:
         chat(MISTRAL, MESSAGES, SCHEMA)
-    assert str(error.value) == f"mistral rejected the key in MISTRAL_API_KEY (HTTP {status}): Unauthorized"
+    assert (
+        str(error.value)
+        == f"mistral refused access with the key in MISTRAL_API_KEY (HTTP {status}): Unauthorized"
+    )
     assert provider.waits == []
 
 

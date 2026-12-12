@@ -671,7 +671,26 @@ def test_an_answered_question_without_key_facts_is_reported_and_left_out(judging
     assert "A ticket resumes it" not in judging.asked
 
 
-def test_without_a_judge_model_nothing_is_judged(judging, capsys):
+def test_the_calibrated_judge_is_the_default():
+    default = judge_answers.DEFAULT_JUDGE
+    assert default is not None
+    assert (default.provider, default.model, default.version) == (
+        "mistral",
+        "mistral-large-4-0",
+        "mistral-large-4-0",
+    )
+
+
+def test_the_calibrated_default_is_used_without_flags(judging, hosted, capsys):
+    assert hosted.main(provider=None, model=None) == 0
+    out, err = capsys.readouterr()
+    assert err == ""
+    assert "judged by mistral mistral-large-4-0 (mistral-large-4-0)" in out
+    assert hosted.bodies[0]["model"] == "mistral-large-4-0"
+
+
+def test_without_a_judge_model_nothing_is_judged(judging, monkeypatch, capsys):
+    monkeypatch.setattr(judge_answers, "DEFAULT_JUDGE", None)
     assert judging.main(model=None) == 1
     assert capsys.readouterr().err == "No judge has passed calibration yet, so name one with --judge-model.\n"
     assert (judging.asked, judging.model_list_calls) == ([], 0)
@@ -1630,7 +1649,7 @@ def test_a_hosted_key_not_set_stops_before_any_call(judging, hosted, monkeypatch
     [
         (
             HostedResponse(401, {"message": "Unauthorized"}),
-            "mistral rejected the key in MISTRAL_API_KEY (HTTP 401): Unauthorized",
+            "mistral refused access with the key in MISTRAL_API_KEY (HTTP 401): Unauthorized",
         ),
         (
             HostedResponse(404, {"error": {"message": "No such model."}}),

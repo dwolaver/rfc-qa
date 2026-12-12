@@ -72,8 +72,9 @@ class Judge:
 
 
 # The judge used without --judge-model: one that passed calibration, in each of two judged runs, against
-# the hand grades of the v0.4.0 rescore. None until a judge passes, and then --judge-model is required.
-DEFAULT_JUDGE: Judge | None = None
+# the hand grades of the v0.4.0 rescore. None would mean no judge has passed, and --judge-model is then
+# required. Mistral Large 4 passed on 2026-12-12: see docs/evaluation.md's "Calibration results".
+DEFAULT_JUDGE: Judge | None = Judge("mistral", "mistral-large-4-0", "mistral-large-4-0")
 
 # Fact verdicts. JUDGE_ERROR is given when the judge's reply isn't a verdict.
 STATED = "stated"

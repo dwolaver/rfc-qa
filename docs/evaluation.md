@@ -209,12 +209,13 @@ can grade the very same answers, and an old run can be judged later. It needs th
 judge model, in Ollama or at a hosted provider, so it runs on demand and isn't part of CI:
 
 ```
-python -m scripts.judge_answers judge RUN --judge-model MODEL [--judge-provider PROVIDER]
+python -m scripts.judge_answers judge RUN [--judge-model MODEL] [--judge-provider PROVIDER]
 ```
 
-`RUN` is the run file. `--judge-model` names the judge model. It's required, because no judge has
-passed calibration yet: see [Calibrating the judge](#calibrating-the-judge). `--judge-provider` says
-where the model runs: `ollama`, the default, or one of the hosted providers below.
+`RUN` is the run file. Without either flag, the default judge is used: `mistral-large-4-0` at
+Mistral, which passed calibration (see [Calibration results](#calibration-results)). It needs
+`MISTRAL_API_KEY` set. `--judge-model` names another judge model, and `--judge-provider` says where it
+runs: `ollama`, the default when `--judge-model` is given, or one of the hosted providers below.
 `--judge-provider` without `--judge-model` is refused. `--data-dir`, `--config-dir`, `--golden` and
 `-v` work as they do for answer scoring. An Ollama judge's address and timeout come from the query
 configuration, so `OLLAMA_BASE_URL` works the same way.
@@ -348,8 +349,10 @@ grading sheet's header explains the gap verdicts too. No gap fact has been calib
 ### Calibrating the judge
 
 A judge's verdicts count only when they agree with hand grades. Calibration measures that against
-the run committed in `eval/calibration/`, `answers-20261128T144235Z.jsonl`, and its graded sheet,
-`answers-20261128T144235Z.grades.toml`.
+the v0.4.0 rescore, `eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl`, and its graded sheet,
+`answers-20261209T013830Z.grades.toml`. The earlier calibration run in `eval/calibration/`,
+`answers-20261128T144235Z.jsonl`, and its sheet are judged for information only, because the judge
+prompt was tuned on them.
 
 To grade a run by hand, write its grading sheet, a TOML file with one `[[grade]]` entry per fact the
 judge would judge:
@@ -365,9 +368,13 @@ Each entry shows the question, the answer and the fact, and leaves `verdict = ""
 Then judge the run and compare the judged file with the sheet:
 
 ```
-python -m scripts.judge_answers judge eval/calibration/answers-20261128T144235Z.jsonl --judge-model MODEL
-python -m scripts.judge_answers compare eval/calibration/answers-20261128T144235Z.grades.toml JUDGED
+python -m scripts.judge_answers judge eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl --judge-model MODEL
+python -m scripts.judge_answers compare eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml JUDGED
 ```
+
+The v0.4.0 rescore's sheet grades the golden set's current key facts. The older calibration sheet,
+`eval/calibration/answers-20261128T144235Z.grades.toml`, grades them as worded at commit `1816e7e`,
+so it is judged and compared with `--golden` naming that commit's `eval/golden.toml`.
 
 `compare` reports the facts the judge agrees on, the share of facts graded `contradicted` that the
 judge also marked `contradicted` (contradiction recall), a table of the judge's verdicts against the
@@ -380,24 +387,65 @@ the golden set. It exits with status 0 after a comparison, whether the judge pas
 bar is fixed in the script. With no fact graded `contradicted`, recall can't be measured, and the
 judge fails.
 
-Calibrate again for a new judge, for a new digest of the same judge, and when a key fact of a graded
-question changes. `compare` names each entry whose fact has changed, which needs a new grade.
+Calibrate again for a new judge, for a new digest of the same judge, for a new model version that a
+hosted provider reports, and when a key fact of a graded question changes. `compare` names each entry
+whose fact has changed, which needs a new grade. A hosted judge has no digest: the provider reports
+its model version in the check request, and with the default judge, a version other than the one
+calibrated is reported on standard error. A hosted judge is calibrated in two runs, and passes only
+when both pass with the same reported version.
 
 ### Calibration results
 
-The calibration sheet has 78 facts from 29 answered questions: 27 graded `stated`, 44 `missing` and
-7 `contradicted`. Judged on 2026-12-02 (UTC), with the judge prompt in `scripts/judge_answers.py`:
+#### On the v0.4.0 rescore
 
-| Judge | Digest | Agreement | Contradiction recall | Result |
+The bar is measured on [the v0.4.0 rescore's](baselines.md#v040-rescored-on-100-questions) hand
+grades: 259 facts from 80 answered questions, 51 graded `stated`, 184 `missing` and 24
+`contradicted`. Passing takes 221 agreements and 20 contradictions caught. The hosted judges come from
+a fourth model family, so none grades its own vendor's answers, and were tried in a fixed order:
+Mistral's `mistral-large-4-0`, then Alibaba's `qwen4-max`, then DeepSeek's `deepseek-v4-pro`, stopping
+at the first that passes both runs. Judged on 2026-12-12 (UTC), with the judge prompt in
+`scripts/judge_answers.py`, at the vendor's default reasoning:
+
+| Judge | Version | Run 1 agreement | Run 1 recall | Run 2 agreement | Run 2 recall | Changed verdicts | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `mistral-large-4-0` at Mistral | `mistral-large-4-0` | 224/259 (0.86) | 21/24 (0.88) | 227/259 (0.88) | 21/24 (0.88) | 23/259 | passes |
+
+`mistral-large-4-0` passes, so it is the default judge, and Qwen and DeepSeek weren't run. Each run
+took about an hour. The full comparisons, and the command that counted the changed verdicts, are in
+`eval/experiments/calibrate-hosted-judge-2026-12-12.txt`.
+
+- **It leans toward `contradicted`.** It marked 42 and 39 facts `contradicted` in the two runs, where
+  the hand grades have 24. Most of the extra ones are facts graded `missing` whose answer gives a
+  different mechanism instead of the fact, such as an answer that proposes Encrypted Client Hello to
+  avoid overwriting a change. The rest of its disagreements are mostly facts it reads more strictly
+  than the hand grades do.
+- **Its verdicts vary between runs.** 23 of the 259 verdicts changed between the two runs, mostly
+  between `missing` and one of the other two. Scores from one judged run move by about this much
+  without any change to the answers.
+- **It was calibrated on `llama3.2`'s answers,** which are short. The cloud candidates' answers may be
+  longer, and the judge hasn't been checked on them. Hand grades of the winning candidate's answers,
+  in step 4's release baseline, check it on them.
+
+#### On the v0.3.0 sheet, for information
+
+The v0.3.0 calibration sheet has 78 facts from 29 answered questions: 27 graded `stated`, 44
+`missing` and 7 `contradicted`. The local judges were judged on 2026-12-02 (UTC), with the judge
+prompt in `scripts/judge_answers.py`:
+
+| Judge | Digest or version | Agreement | Contradiction recall | Result |
 | --- | --- | --- | --- | --- |
 | `qwen2.5:14b` | `7cdf5a0187d5` | 58/78 (0.74) | 3/7 (0.43) | fails |
 | `gemma3:12b` | `b92b218582c5` | 51/78 (0.65) | 5/7 (0.71) | fails |
 | `gemma3:27b` | `6be2e2ba6843` | 53/78 (0.68) | 5/7 (0.71) | fails |
+| `mistral-large-4-0` at Mistral, 2026-12-12 | `mistral-large-4-0` | 60/78 (0.77) | 6/7 (0.86) | fails |
 
-No local judge has passed, so the script has no default judge, and correctness scores from these
-judges are unvalidated. Each judge marked facts `stated` that the answer doesn't say, reading them
-into a short answer from the question or the fact, and each missed at least two contradictions. Try
-a stronger judge, such as the cloud model chosen for step 4, the same way.
+These results are for information: the judge prompt was tuned on this sheet, so it no longer sets
+the bar. No local judge passed. Each marked facts `stated` that the answer doesn't say, reading them
+into a short answer from the question or the fact, and each missed at least two contradictions.
+`mistral-large-4-0` errs the other way: 11 of its 18 disagreements are facts graded `stated` that it
+calls `missing`, several of them facts that state more than one claim, which the 100-question golden
+set split or trimmed. It was judged and compared against the golden set at commit `1816e7e`, which
+the sheet grades.
 
 ### Correctness from hand grades
 

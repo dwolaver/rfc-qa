@@ -154,10 +154,15 @@ The cost is one request per judged run.
 | Reply | What happens |
 |---|---|
 | 429, 500, 502, 503 or 504, a timeout or a dropped connection | Tried up to 4 times, waiting 5, 20 and 60 seconds, or the `Retry-After` value when it's shorter than 120 |
-| 401 or 403 | Stops: the key was rejected |
+| 401 or 403 | Stops: the key was rejected, or the plan doesn't include the model |
 | 404, or 400 whose error text mentions the model | Stops: the provider doesn't have the model |
 | Any other non-200 | Stops, with the provider's error message |
 | 200 that isn't a verdict | `judge-error` for that fact, as for Ollama |
+
+A reasoning model at Mistral replies with `content` as a list of chunks: a `thinking` chunk with its
+reasoning, then `text` chunks with the reply. Only the `text` chunks are read, so the reasoning
+never reaches the verdict parser or the judged file. The first check request on 2026-12-12 found
+this.
 
 - **The timeout is 300 seconds per request,** in the module. Reasoning at `high` can take a minute.
   The query configuration's timeout is set for `llama3.2`'s answers.

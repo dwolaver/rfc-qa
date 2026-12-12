@@ -216,13 +216,23 @@ def _read_reply(response: requests.Response) -> tuple[object, str | None]:
         return None, None
     model = payload.get("model")
     choices = payload.get("choices")
-    message = (
-        choices[0].get("message")
-        if isinstance(choices, list) and choices and isinstance(choices[0], dict)
-        else None
-    )
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
-    return content, model if isinstance(model, str) else None
+    return _reply_text(content), model if isinstance(model, str) else None
+
+
+def _reply_text(content: object) -> object:
+    """The reply's text. A reasoning model at Mistral sends a list of chunks, its reasoning in a
+    ``thinking`` chunk and its reply in ``text`` chunks: only the ``text`` chunks are the reply."""
+    if not isinstance(content, list):
+        return content
+    texts = [
+        chunk["text"]
+        for chunk in content
+        if isinstance(chunk, dict) and chunk.get("type") == "text" and isinstance(chunk.get("text"), str)
+    ]
+    return "".join(texts) if texts else None
 
 
 def _refused(settings: HostedSettings, response: requests.Response) -> HostedJudgeError:
@@ -230,7 +240,7 @@ def _refused(settings: HostedSettings, response: requests.Response) -> HostedJud
     error = _error_text(response, settings.api_key)
     if status in (401, 403):
         return HostedJudgeError(
-            f"{settings.provider} rejected the key in {PROVIDERS[settings.provider].key_env} "
+            f"{settings.provider} refused access with the key in {PROVIDERS[settings.provider].key_env} "
             f"(HTTP {status}): {error}"
         )
     if status == 404 or (status == 400 and "model" in error.lower()):
