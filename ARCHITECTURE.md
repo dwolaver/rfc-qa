@@ -57,11 +57,13 @@ most list key facts that a correct answer states:
   but no answer model.
 - `scripts/score_answers.py` asks each question through `query()`, scores the answer by its
   citations and whether it abstained, and saves every response to a JSON Lines run file.
-- `scripts/judge_answers.py` asks a judge model, through Ollama, whether each answer in a saved run
-  states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
+- `scripts/judge_answers.py` asks a judge model, through Ollama or a hosted provider, whether each
+  answer in a saved run states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
   carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
   run's correctness from hand grades alone. The calibration run, its hand grades and three judged
   files are committed in `eval/calibration/`, and the v0.3.0 baseline run in `eval/baselines/`.
+- `scripts/hosted_judge.py` sends `judge_answers.py`'s judge requests to Mistral, Qwen or DeepSeek,
+  each at its own OpenAI-compatible address, with retries and the key from the environment.
 - `scripts/compare_embeddings.py` scores Ollama embedding models, each one's fusion with keyword
   search, and fusions of two models, on the golden set with status-aware ranking, and tests candidates
   against the current model, without changing the index. Its saved outputs, with those of the later
@@ -458,8 +460,13 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["judge_answers.main"] --> B{"Subcommand"}
-    B -- "judge RUN" --> J1["load_golden_set, check_labels, read_run, load_query_config, model_digest"]
-    J1 --> J2["select_questions"]
+    B -- "judge RUN" --> J0["_chosen_judge; hosted_judge.resolve for a hosted provider"]
+    J0 --> J1["load_golden_set, check_labels, read_run"]
+    J1 --> JO{"Provider"}
+    JO -- "ollama" --> JL["load_query_config, model_digest"]
+    JO -- "hosted" --> JH["check_hosted_judge: one check request, reported version"]
+    JL --> J2["select_questions"]
+    JH --> J2
     J2 --> J3["judge_question for each: judge_fact per graded fact"]
     J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals"]
     B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, format_sheet"]
@@ -475,20 +482,34 @@ flowchart TD
 `Question.graded_facts()`: its key facts, then, for a `partial` question, its gap fact, a `GapFact`
 whose statement is `GAP_FACT_PREFIX` followed by the gap.
 
-- **`judge RUN`** needs `--judge-model`, because `DEFAULT_JUDGE` is `None` until a judge passes
-  calibration. It checks the golden set and labels as the other scripts do, reads the run with
-  `read_run`, and takes the Ollama address and timeout from `query.toml`, with the model replaced by
-  the judge. `model_digest` confirms the judge is installed. `select_questions` leaves out
+- **`judge RUN`** needs `--judge-model`, because `DEFAULT_JUDGE`, a `Judge` of provider, model and
+  calibrated version, is `None` until a judge passes calibration. `_chosen_judge` takes the default
+  judge with neither flag, Ollama with `--judge-model` alone, and refuses `--judge-provider` alone. A
+  hosted provider's address and key come from `hosted_judge.resolve` before anything else. It checks
+  the golden set and labels as the other scripts do and reads the run with `read_run`. For an Ollama
+  judge it takes the Ollama address and timeout from `query.toml`, with the model replaced by the
+  judge, and `model_digest` confirms the judge is installed. For a hosted judge,
+  `check_hosted_judge` asks about `CHECK_FACT`, requires a verdict, and returns the model version the
+  provider reports. With the default judge, a version other than `DEFAULT_JUDGE.version` is reported
+  on standard error and judging goes on. `select_questions` leaves out
   `out-of-corpus` questions, IDs the golden set doesn't have, and judged answers whose question has
   no key facts, reporting the last two. For each remaining question, `judge_question` judges only
   answers whose citation outcome was `correct` or `wrong-cite`, and marks the rest `not attempted`.
-  `judge_fact` sends one non-streaming request to `/api/chat` per graded fact, with
+  `judge_fact` sends one non-streaming request per graded fact. For Ollama it goes to `/api/chat`, with
   `JUDGE_SYSTEM_PROMPT`, the question, the answer, the fact and its quote, or, for a gap fact,
   `GAP_VERDICTS` in place of a quote, a JSON schema for
   `verdict` and `reason`, temperature 0, `num_ctx` 4096 and `num_predict` 200. `parse_verdict`
   turns a reply that isn't a verdict with a reason into `judge-error`. A timeout, connection error,
   missing model or other non-200 status raises `JudgingError` and stops the run, keeping the lines
-  written. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
+  written. A hosted judge gets the same messages through `hosted_judge.chat`, which posts to
+  `<address>/chat/completions` with the key as a bearer token. Its body sets no temperature,
+  reasoning effort or token limit. For `json_schema` providers it carries the verdict schema with
+  `additionalProperties: false`, strict. For DeepSeek, a `json_object` provider, it adds
+  `FORMAT_LINE` as a second system message. A 429, 500, 502, 503 or 504 status, a timeout of
+  `TIMEOUT_SECONDS` (300) or a connection error is tried again, up to 4 tries, after
+  `RETRY_WAITS` (5, 20 and 60 seconds) or a `Retry-After` under 120. A 401 or 403, a 404 or a 400
+  about the model, or another status raises `HostedJudgeError`, which `judge_fact` turns into
+  `JudgingError`. The provider's error text has the key replaced by `***`. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
   verdict is one, then `correct` when every fact is stated, `partial` when some are and `incomplete`
   when none are. `summarize` and `format_totals` print the outcome shares, leaving `judge-error`
   questions out, the shares by kind and the fact verdict counts.
@@ -716,7 +737,7 @@ show progress on standard error.
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
-| `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
+| `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
 | `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written or the `--from` sheet isn't fully graded |
 | `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
 | `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
@@ -732,6 +753,9 @@ and `judge_answers` takes it after the subcommand. `argparse` errors exit with s
 | `RFC_QA_CONFIG_DIR` | The configuration directory, when no `--config-dir` or `config_dir` is given |
 | `RFC_QA_DATA_DIR` | The data directory, when no `--data-dir` or `data_dir` is given |
 | `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
+| `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY` | The API key of a hosted judge at `mistral`, `qwen` or `deepseek`, for `judge_answers judge`. Never written, printed or logged |
+| `RFC_QA_MISTRAL_BASE_URL`, `RFC_QA_DEEPSEEK_BASE_URL` | Replace the hosted judge's default address |
+| `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
 
@@ -843,9 +867,12 @@ name from `retriever.method_name`, such as `vector` or `vector+status`; older ru
 `outcome`, `cause`, `stale_citation`, `cited_expected` and `expected_sections`.
 
 A **judged file** from `judge_answers judge` is JSON Lines. Its first line has `type` `"judged"`,
-`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `judge_model`,
-`judge_model_digest`, `ollama_base_url`, `commit`, `working_tree_changed`, `golden` and
-`golden_sha256`. Each later line has `type` `"question"`, `id`, `kind`, `answer_outcome`, `outcome`
+`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `judge_provider`, `judge_model`,
+`judge_model_digest`, `commit`, `working_tree_changed`, `golden` and `golden_sha256`. An Ollama
+judge's line also has `ollama_base_url`. A hosted judge's has `judge_model_version`, the version the
+check request reported, `judge_base_url` and `judge_reply_format`, `json_schema` or
+`json_object+format-line`, with `judge_model_digest` `null`. A line without `judge_provider`, from
+before hosted judges, is read as an Ollama judge's. Each later line has `type` `"question"`, `id`, `kind`, `answer_outcome`, `outcome`
 and `facts`, a list of `{ fact, verdict, reason }`.
 
 A **grading sheet** is TOML with `run`, `run_sha256` and `[[grade]]` entries of `id`, `fact` (the

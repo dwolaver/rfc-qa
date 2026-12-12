@@ -13,7 +13,8 @@ each labeled with the RFC sections that answer it. Three scripts score against i
 - `scripts/score_answers.py` asks each question through `query()` and scores the answer by the
   sections it cites, as described in [Scoring answers](#scoring-answers). It needs Ollama.
 - `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
-  a judge model, as described in [Judging answers](#judging-answers). It needs Ollama.
+  a judge model, as described in [Judging answers](#judging-answers). It needs Ollama, or a hosted
+  judge's API key.
 - `scripts/compare_embeddings.py` scores embedding models, and their hybrid with keyword search, the
   way `score_retrieval.py` scores keyword search, as described in
   [Comparing embedding models](#comparing-embedding-models). It needs Ollama.
@@ -204,24 +205,61 @@ graded after its key facts: see [Gap facts](#gap-facts). For each fact of each a
 run, a judge model says whether the answer states the fact, leaves it out, or contradicts it.
 
 It reads a run file that answer scoring saved, rather than asking the questions again, so two judges
-can grade the very same answers, and an old run can be judged later. It needs the index, Ollama and
-the judge model, so it runs locally on demand and isn't part of CI:
+can grade the very same answers, and an old run can be judged later. It needs the index and the
+judge model, in Ollama or at a hosted provider, so it runs on demand and isn't part of CI:
 
 ```
-python -m scripts.judge_answers judge RUN --judge-model MODEL
+python -m scripts.judge_answers judge RUN --judge-model MODEL [--judge-provider PROVIDER]
 ```
 
-`RUN` is the run file. `--judge-model` names the judge model in Ollama. It's required, because no
-local judge has passed calibration yet: see [Calibrating the judge](#calibrating-the-judge).
-`--data-dir`, `--config-dir`, `--golden` and `-v` work as they do for answer scoring. The Ollama
-address and timeout come from the query configuration, so `OLLAMA_BASE_URL` works the same way.
+`RUN` is the run file. `--judge-model` names the judge model. It's required, because no judge has
+passed calibration yet: see [Calibrating the judge](#calibrating-the-judge). `--judge-provider` says
+where the model runs: `ollama`, the default, or one of the hosted providers below.
+`--judge-provider` without `--judge-model` is refused. `--data-dir`, `--config-dir`, `--golden` and
+`-v` work as they do for answer scoring. An Ollama judge's address and timeout come from the query
+configuration, so `OLLAMA_BASE_URL` works the same way.
 
 Before the first fact it checks the golden set, checks every label and key-fact quote against the
-index, reads the run file, and asks Ollama for the judge model. If any of these fails, it judges
-nothing and exits with status 1. A reply from the judge that isn't a verdict becomes a `judge-error`
-for that fact, and judging goes on. If Ollama stops working partway, judging stops with status 1,
-keeping the questions it finished. Otherwise it exits with status 0, whatever the outcomes. A
-question ID that the golden set no longer has is reported and left out.
+index, reads the run file, and checks the judge: an Ollama judge must be pulled, and a hosted judge
+must answer a check request, described below. If any of these fails, it judges nothing and exits
+with status 1. A reply from the judge that isn't a verdict becomes a `judge-error` for that fact, and
+judging goes on. If the judge stops working partway, judging stops with status 1, keeping the
+questions it finished. Otherwise it exits with status 0, whatever the outcomes. A question ID that
+the golden set no longer has is reported and left out.
+
+### Hosted judges
+
+A hosted judge is called directly at its provider, through the provider's OpenAI-compatible chat
+API, never through a service that routes a model name to several hosts:
+
+| Provider | Key variable | Address | Reply format |
+|---|---|---|---|
+| `mistral` | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1`, or `RFC_QA_MISTRAL_BASE_URL` | JSON Schema, strict |
+| `qwen` | `DASHSCOPE_API_KEY` | `RFC_QA_QWEN_BASE_URL`, required | JSON Schema, strict |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, or `RFC_QA_DEEPSEEK_BASE_URL` | JSON mode, with a format line |
+
+Qwen has no default address because Alibaba Cloud Model Studio gives each workspace its own, such as
+`https://<workspace>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` in Singapore. Set the
+variables in the shell, never in a file in the repository. The key goes only into each request's
+`Authorization` header. It is never written to the judged file, printed or logged, even with `-v`,
+and it is taken out of any error message a provider sends back.
+
+- **The same prompt.** A hosted judge gets the same messages as an Ollama judge. DeepSeek, which
+  offers JSON mode but not JSON Schema, also gets one system line after the judge prompt, giving the
+  reply's form as JSON with an example, because its JSON mode needs that in the prompt.
+- **As the vendor ships it.** A hosted request sets no temperature, reasoning effort or token limit,
+  so each model reasons at its provider's default. Its replies aren't repeatable, which is why a
+  hosted judge is calibrated twice.
+- **The check request.** Before the judged file is written, the judge is asked about one built-in
+  example, an answer that plainly states its fact. Any verdict passes. A rejected key, an unknown
+  model, a refused request or a reply that isn't a verdict stops judging with status 1. The check
+  reply's model field is the version the judged file records.
+- **Retries.** A rate limit (HTTP 429), a server error (500, 502, 503 or 504), no reply within 300
+  seconds or a dropped connection is tried again, up to 4 tries, after 5, 20 and 60 seconds, or
+  after the provider's `Retry-After` when that's under 120 seconds. Then judging stops with status 1,
+  keeping the questions it finished. With `-v`, each retry is logged.
+- **Data.** The judge receives golden-set questions, the run's answers and key facts with their RFC
+  quotes. Qwen's requests go to the region of the address set, and DeepSeek's to China.
 
 ### The judged file
 
@@ -230,9 +268,12 @@ to the run file, named for the run and the judge, such as
 `answers-20261128T144235Z.judged-qwen2.5-14b.jsonl`, so two judges on one run don't overwrite each
 other. `--output` names another file.
 
-The first line records the run file and its SHA-256, the run's model and digest, the judge model and
-its digest, the Ollama address, the commit and whether the working tree had changes, and the golden
-set and its SHA-256. The golden set's hash shows which key facts the verdicts were given for. Each
+The first line records the run file and its SHA-256, the run's model and digest, the judge's
+provider and model, the commit and whether the working tree had changes, and the golden set and its
+SHA-256. For an Ollama judge it records the model's digest and the Ollama address. For a hosted judge
+it records the model version the provider reported, the provider's address and the reply format,
+`json_schema` or `json_object+format-line`, with the digest `null`. A judged file from before hosted
+judges, without a provider, is read as an Ollama judge's. The golden set's hash shows which key facts the verdicts were given for. Each
 later line is one question, with its outcome and, for each fact, the statement, the verdict and the
 judge's one-sentence reason. Its paths are recorded the same way as a run file's.
 

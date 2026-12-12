@@ -1,15 +1,17 @@
 """Judge the answers in a saved run against the golden set's key facts.
 
-Usage: python -m scripts.judge_answers judge RUN [--judge-model MODEL] [--output FILE] [--golden FILE]
-                                                 [--data-dir DIR] [--config-dir DIR] [-v]
+Usage: python -m scripts.judge_answers judge RUN [--judge-model MODEL [--judge-provider PROVIDER]]
+                                                 [--output FILE] [--golden FILE] [--data-dir DIR]
+                                                 [--config-dir DIR] [-v]
        python -m scripts.judge_answers sheet RUN [--output FILE] [--golden FILE] [-v]
        python -m scripts.judge_answers compare SHEET JUDGED [--golden FILE] [-v]
        python -m scripts.judge_answers grades SHEET RUN [--golden FILE] [-v]
 
 Run it from the repository root. RUN is a run file that scripts.score_answers saved. For each key fact
 of each answered question, a judge model says whether the answer states the fact, leaves it out, or
-contradicts it, and each question gets a correctness outcome. It needs a built index, Ollama and the
-judge model, and writes the verdicts to a judged file next to the run. docs/evaluation.md describes
+contradicts it, and each question gets a correctness outcome. It needs a built index and the judge
+model, in Ollama or at a hosted provider that scripts/hosted_judge.py names, and writes the verdicts
+to a judged file next to the run. docs/evaluation.md describes
 how to read the output. `sheet` writes a grading sheet for hand grades, `compare` measures a judge
 against them, and `grades` reports a run's correctness from them, without a judge.
 """
@@ -35,6 +37,8 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.query import load_query_config
+from scripts import hosted_judge
+from scripts.hosted_judge import HostedJudgeError, HostedSettings
 from scripts.score_answers import CORRECT as CITED_CORRECT
 from scripts.score_answers import WRONG_CITE, ScoringError, commit_state, model_digest
 from scripts.score_retrieval import (
@@ -44,6 +48,7 @@ from scripts.score_retrieval import (
     GapFact,
     GoldenSetError,
     GradedFact,
+    KeyFact,
     Question,
     check_labels,
     load_golden_set,
@@ -53,9 +58,22 @@ from scripts.score_retrieval import (
 # Under the package's logger, so that -v shows these records as it does the commands'.
 logger = logging.getLogger("rfc_qa.judge_answers")
 
-# The judge used without --judge-model: one that passed calibration against the committed hand grades.
-# None until a judge passes, and then --judge-model is required.
-DEFAULT_JUDGE: str | None = None
+OLLAMA = "ollama"
+
+
+@dataclass(frozen=True)
+class Judge:
+    """A judge model and where it runs. ``version`` is the one it was calibrated with: an Ollama digest,
+    or the model version a hosted provider reported."""
+
+    provider: str
+    model: str
+    version: str
+
+
+# The judge used without --judge-model: one that passed calibration, in each of two judged runs, against
+# the hand grades of the v0.4.0 rescore. None until a judge passes, and then --judge-model is required.
+DEFAULT_JUDGE: Judge | None = None
 
 # Fact verdicts. JUDGE_ERROR is given when the judge's reply isn't a verdict.
 STATED = "stated"
@@ -332,12 +350,23 @@ def _ollama_error(response: requests.Response) -> str:
     return error if isinstance(error, str) else str(error)
 
 
-def judge_fact(question: str, answer: str, fact: GradedFact, settings: ModelSettings) -> FactVerdict:
+JudgeSettings = ModelSettings | HostedSettings
+
+
+def judge_fact(question: str, answer: str, fact: GradedFact, settings: JudgeSettings) -> FactVerdict:
     """Ask the judge whether ``answer`` states ``fact``.
 
     A reply that isn't a verdict gives ``JUDGE_ERROR``. Raises :class:`JudgingError` when the judge
     can't be reached or doesn't have the model, which every later fact would hit too.
     """
+    if isinstance(settings, HostedSettings):
+        logger.debug("Asking %s judge %r about %r", settings.provider, settings.model, fact.fact)
+        try:
+            content, _ = hosted_judge.chat(settings, build_messages(question, answer, fact), _VERDICT_SCHEMA)
+        except HostedJudgeError as exc:
+            raise JudgingError(str(exc)) from exc
+        verdict, reason = parse_verdict(content)
+        return FactVerdict(fact.fact, verdict, reason)
     url = settings.base_url.rstrip("/") + "/api/chat"
     logger.debug("Asking judge %r about %r", settings.model, fact.fact)
     try:
@@ -363,7 +392,7 @@ def judge_fact(question: str, answer: str, fact: GradedFact, settings: ModelSett
     return FactVerdict(fact.fact, verdict, reason)
 
 
-def judge_question(question: Question, run_answer: RunAnswer, settings: ModelSettings) -> JudgedQuestion:
+def judge_question(question: Question, run_answer: RunAnswer, settings: JudgeSettings) -> JudgedQuestion:
     """Judge one answerable question's answer, or mark it not attempted when it wasn't answered."""
     if not is_judged(question, run_answer.outcome):
         return JudgedQuestion(question, run_answer.outcome, NOT_ATTEMPTED, ())
@@ -373,6 +402,42 @@ def judge_question(question: Question, run_answer: RunAnswer, settings: ModelSet
     )
     outcome = question_outcome([verdict.verdict for verdict in verdicts])
     return JudgedQuestion(question, run_answer.outcome, outcome, verdicts)
+
+
+# The check request's example: an answer that plainly states its fact. Any verdict passes the check,
+# which is about whether the judge can be asked and replies with a verdict, not about the grade.
+CHECK_FACT = KeyFact(
+    "A 404 status code means the server found no current representation for the target resource",
+    9110,
+    "15.5.5",
+    "The 404 (Not Found) status code indicates that the origin server did not find a current "
+    "representation for the target resource or is not willing to disclose that one exists.",
+)
+CHECK_QUESTION = "What does a 404 status code mean?"
+CHECK_ANSWER = (
+    "A 404 (Not Found) status code means the origin server didn't find a current representation for "
+    "the target resource [P1]."
+)
+
+
+def check_hosted_judge(settings: HostedSettings) -> str:
+    """Ask the judge about the check example, and return the model version its provider reports.
+
+    Raises :class:`JudgingError` when the judge can't be asked or doesn't reply with a verdict.
+    """
+    messages = build_messages(CHECK_QUESTION, CHECK_ANSWER, CHECK_FACT)
+    try:
+        content, version = hosted_judge.chat(settings, messages, _VERDICT_SCHEMA)
+    except HostedJudgeError as exc:
+        raise JudgingError(str(exc)) from exc
+    verdict, reason = parse_verdict(content)
+    if verdict == JUDGE_ERROR:
+        shown = " ".join(str(content).split())[:200] if content is not None else "no content"
+        raise JudgingError(
+            f"The {settings.provider} judge {settings.model!r} didn't reply with a verdict to the check "
+            f"request: {reason} Its reply: {shown}"
+        )
+    return version or "unknown"
 
 
 # --- Files ---
@@ -411,6 +476,11 @@ def default_judged_path(run_path: str, judge_model: str) -> str:
     stem = stem.removesuffix(".jsonl")
     model = judge_model.replace(":", "-").replace("/", "-")
     return os.path.join(os.path.dirname(os.path.abspath(run_path)), f"{stem}.judged-{model}.jsonl")
+
+
+def judge_label(provider: str, model: str) -> str:
+    """How output names a judge: the model alone in Ollama, as before, or the provider and the model."""
+    return model if provider == OLLAMA else f"{provider} {model}"
 
 
 def file_sha256(path: str) -> str:
@@ -817,12 +887,22 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    judge = commands.add_parser("judge", help="Judge a run file's answers. Needs Ollama and the judge model.")
+    judge = commands.add_parser(
+        "judge", help="Judge a run file's answers. Needs the judge model, in Ollama or at a hosted provider."
+    )
     judge.add_argument("run", help="A run file that scripts.score_answers saved.")
     default = (
-        f"Defaults to {DEFAULT_JUDGE}." if DEFAULT_JUDGE else "Required until a judge passes calibration."
+        f"Without it, the default judge, {DEFAULT_JUDGE.model} at {DEFAULT_JUDGE.provider}, is used."
+        if DEFAULT_JUDGE
+        else "Required until a judge passes calibration."
     )
-    judge.add_argument("--judge-model", default=DEFAULT_JUDGE, help=f"The judge model in Ollama. {default}")
+    judge.add_argument("--judge-model", help=f"The judge model. {default}")
+    providers = ", ".join([OLLAMA, *hosted_judge.PROVIDERS])
+    judge.add_argument(
+        "--judge-provider",
+        help=f"Where the judge model runs: one of {providers}. Defaults to {OLLAMA}. A hosted provider "
+        "reads its key, and its address where it has no default, from the environment.",
+    )
     judge.add_argument(
         "--output", help="The judged file to write. Defaults to <run>.judged-<model>.jsonl next to the run."
     )
@@ -875,11 +955,25 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _chosen_judge(args: argparse.Namespace) -> tuple[str, str, bool]:
+    """The judge's provider and model, and whether it is the default judge. Raises :class:`JudgingError`."""
+    if args.judge_provider and not args.judge_model:
+        raise JudgingError("--judge-provider needs --judge-model to name the model. Nothing was judged.")
+    if args.judge_model:
+        return args.judge_provider or OLLAMA, args.judge_model, False
+    if DEFAULT_JUDGE is None:
+        raise JudgingError("No judge has passed calibration yet, so name one with --judge-model.")
+    return DEFAULT_JUDGE.provider, DEFAULT_JUDGE.model, True
+
+
 def run_judge(args: argparse.Namespace) -> int:
     """Judge a run: 0 once every question is judged, 1 when judging can't finish."""
     started = datetime.datetime.now(datetime.UTC)
-    if not args.judge_model:
-        return report_error("No judge has passed calibration yet, so name one with --judge-model.")
+    try:
+        provider, judge_model, is_default = _chosen_judge(args)
+        hosted = hosted_judge.resolve(provider, judge_model) if provider != OLLAMA else None
+    except (JudgingError, HostedJudgeError) as exc:
+        return report_error(exc)
     try:
         data_dir = paths.resolve_data_dir(args.data_dir)
         config_dir = paths.resolve_config_dir(args.config_dir)
@@ -891,13 +985,39 @@ def run_judge(args: argparse.Namespace) -> int:
                 report_error(message)
             return report_error("Nothing was judged. Fix the labels, or rebuild the index with rfc-ingest.")
         run, answers = read_run(args.run)
-        config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
-        settings = dataclasses.replace(config.model, model=args.judge_model)
-        digest = model_digest(settings)
+        settings: JudgeSettings
+        if hosted is None:
+            config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
+            settings = dataclasses.replace(config.model, model=judge_model)
+            version = model_digest(settings)
+            shown_version = version[:12]
+            judge_fields: dict[str, Any] = {
+                "judge_provider": OLLAMA,
+                "judge_model": judge_model,
+                "judge_model_digest": version,
+                "ollama_base_url": settings.base_url,
+            }
+        else:
+            settings = hosted
+            version = check_hosted_judge(hosted)
+            shown_version = version
+            judge_fields = {
+                "judge_provider": hosted.provider,
+                "judge_model": judge_model,
+                "judge_model_version": version,
+                "judge_model_digest": None,
+                "judge_base_url": hosted.base_url,
+                "judge_reply_format": hosted.recorded_reply_format,
+            }
     except (GoldenSetError, RfcQaError, ScoringError, JudgingError) as exc:
         return report_error(exc)
+    if is_default and DEFAULT_JUDGE is not None and version != DEFAULT_JUDGE.version:
+        report_error(
+            f"The default judge's version changed from {DEFAULT_JUDGE.version} to {version}, so its verdicts "
+            "aren't calibrated. Judging goes on."
+        )
 
-    output = args.output or default_judged_path(args.run, args.judge_model)
+    output = args.output or default_judged_path(args.run, judge_model)
     commit, changed = commit_state()
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
@@ -919,9 +1039,7 @@ def run_judge(args: argparse.Namespace) -> int:
                 "run_sha256": file_sha256(args.run),
                 "run_model": run.get("model"),
                 "run_model_digest": run.get("model_digest"),
-                "judge_model": args.judge_model,
-                "judge_model_digest": digest,
-                "ollama_base_url": settings.base_url,
+                **judge_fields,
                 "commit": commit,
                 "working_tree_changed": changed,
                 "golden": recorded_path(args.golden),
@@ -930,7 +1048,7 @@ def run_judge(args: argparse.Namespace) -> int:
         )
         print(
             f"Answer correctness for {args.run}, answered by {run.get('model')}, "
-            f"judged by {args.judge_model} ({digest[:12]})"
+            f"judged by {judge_label(provider, judge_model)} ({shown_version})"
         )
         print()
         print(format_header(width), flush=True)
@@ -1009,9 +1127,14 @@ def run_compare(args: argparse.Namespace) -> int:
         for message in problems:
             report_error(message)
         return report_error("Nothing was compared.")
-    digest = str(header.get("judge_model_digest") or "unknown")
+    provider = str(header.get("judge_provider") or OLLAMA)
+    if provider == OLLAMA:
+        shown = str(header.get("judge_model_digest") or "unknown")[:12]
+    else:
+        shown = str(header.get("judge_model_version") or "unknown")
     print(
-        f"Judge {header.get('judge_model')} ({digest[:12]}) against the hand grades in {args.sheet}, "
+        f"Judge {judge_label(provider, str(header.get('judge_model')))} ({shown}) against the hand grades "
+        f"in {args.sheet}, "
         f"for {len(comparison.grades)} facts"
     )
     print()
