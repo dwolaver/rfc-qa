@@ -11,6 +11,8 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import requests
@@ -139,6 +141,16 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+def _now() -> datetime:
+    """The current time, which a ``Retry-After`` date is measured from. Tests replace it."""
+    return datetime.now(UTC)
+
+
+def redact(text: str, api_key: str) -> str:
+    """``text`` with the key taken out, in case a provider repeats it."""
+    return text.replace(api_key, "***") if api_key else text
+
+
 def _error_text(response: requests.Response, api_key: str) -> str:
     """The provider's error message, with the key taken out in case the provider repeats it."""
     try:
@@ -154,20 +166,34 @@ def _error_text(response: requests.Response, api_key: str) -> str:
             text = error
         else:
             text = body.get("message") or body.get("detail") or body
-    message = " ".join(str(text).split())[:300]
-    return message.replace(api_key, "***") if api_key else message
+    return redact(" ".join(str(text).split()), api_key)[:300]
 
 
 def _retry_wait(response: requests.Response | None, tried: int) -> float:
     scheduled = RETRY_WAITS[min(tried, len(RETRY_WAITS)) - 1]
     header = response.headers.get("Retry-After") if response is not None else None
-    try:
-        retry_after = float(header) if header is not None else None
-    except ValueError:
-        retry_after = None
+    retry_after = _retry_after_seconds(header) if header is not None else None
     if retry_after is not None and 0 <= retry_after < RETRY_AFTER_LIMIT:
         return retry_after
     return scheduled
+
+
+def _retry_after_seconds(header: str) -> float | None:
+    """The wait a ``Retry-After`` value asks for, in seconds or as an HTTP date, or None if it's neither.
+
+    A date that has already passed asks for no wait.
+    """
+    try:
+        return float(header)
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(header)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        return None
+    return max(0.0, (when - _now()).total_seconds())
 
 
 def chat(

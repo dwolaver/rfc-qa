@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from typing import ClassVar
 
 import pytest
@@ -235,6 +236,24 @@ def test_a_short_retry_after_replaces_the_wait_and_a_long_one_doesnt(provider):
     assert provider.waits == [2.0, 20]
 
 
+def test_a_retry_after_date_is_read_as_a_wait(provider, monkeypatch):
+    monkeypatch.setattr(hosted_judge, "_now", lambda: datetime(2026, 12, 12, 20, 0, 0, tzinfo=UTC))
+    provider.replies = [
+        Response(429, {}, headers={"Retry-After": "Sat, 12 Dec 2026 20:00:30 GMT"}),
+        Response(429, {}, headers={"Retry-After": "Sat, 12 Dec 2026 19:59:00 GMT"}),
+        Response(503, {}, headers={"Retry-After": "Sat, 12 Dec 2026 20:10:00 GMT"}),
+        reply(),
+    ]
+    chat(MISTRAL, MESSAGES, SCHEMA)
+    assert provider.waits == [30.0, 0.0, 60]
+
+
+def test_a_retry_after_that_is_neither_seconds_nor_a_date_is_ignored(provider):
+    provider.replies = [Response(429, {}, headers={"Retry-After": "soon"}), reply()]
+    chat(MISTRAL, MESSAGES, SCHEMA)
+    assert provider.waits == [5]
+
+
 def test_provider_keeps_failing(provider):
     provider.replies = [Response(500, {"error": "Internal error."}) for _ in range(4)]
     with pytest.raises(HostedJudgeError) as error:
@@ -299,3 +318,11 @@ def test_a_provider_that_repeats_the_key_has_it_taken_out(provider):
         chat(MISTRAL, MESSAGES, SCHEMA)
     assert KEY not in str(error.value)
     assert "Incorrect API key provided: ***" in str(error.value)
+
+
+def test_a_key_at_the_end_of_a_long_error_is_taken_out_before_it_is_cut(provider):
+    provider.replies = [Response(400, {"error": {"message": "x" * 290 + " " + KEY}})]
+    with pytest.raises(HostedJudgeError) as error:
+        chat(MISTRAL, MESSAGES, SCHEMA)
+    assert KEY[:8] not in str(error.value)
+    assert str(error.value).endswith("x ***")

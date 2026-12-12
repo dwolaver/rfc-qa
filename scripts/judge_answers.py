@@ -433,7 +433,11 @@ def check_hosted_judge(settings: HostedSettings) -> str:
         raise JudgingError(str(exc)) from exc
     verdict, reason = parse_verdict(content)
     if verdict == JUDGE_ERROR:
-        shown = " ".join(str(content).split())[:200] if content is not None else "no content"
+        shown = (
+            hosted_judge.redact(" ".join(str(content).split()), settings.api_key)[:200]
+            if content is not None
+            else "no content"
+        )
         raise JudgingError(
             f"The {settings.provider} judge {settings.model!r} didn't reply with a verdict to the check "
             f"request: {reason} Its reply: {shown}"
@@ -967,6 +971,23 @@ def _chosen_judge(args: argparse.Namespace) -> tuple[str, str, bool]:
     return DEFAULT_JUDGE.provider, DEFAULT_JUDGE.model, True
 
 
+def _other_provider(path: str, provider: str) -> str | None:
+    """The provider named in the judged file at ``path`` when it isn't ``provider``, or None.
+
+    Model names can be the same at two providers, so a default judged file, named for the model alone,
+    could hold another provider's verdicts. A file that can't be read is left to be replaced.
+    """
+    try:
+        with open(path, encoding="utf-8") as existing:
+            header = json.loads(existing.readline())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(header, dict):
+        return None
+    written_by = str(header.get("judge_provider") or OLLAMA)
+    return written_by if written_by != provider else None
+
+
 def run_judge(args: argparse.Namespace) -> int:
     """Judge a run: 0 once every question is judged, 1 when judging can't finish."""
     started = datetime.datetime.now(datetime.UTC)
@@ -975,6 +996,13 @@ def run_judge(args: argparse.Namespace) -> int:
         hosted = hosted_judge.resolve(provider, judge_model) if provider != OLLAMA else None
     except (JudgingError, HostedJudgeError) as exc:
         return report_error(exc)
+    output = args.output or default_judged_path(args.run, judge_model)
+    other = None if args.output else _other_provider(output, provider)
+    if other is not None:
+        return report_error(
+            f"{output} holds the {other} judge's verdicts, so it isn't replaced. Name another file with "
+            "--output. Nothing was judged."
+        )
     try:
         data_dir = paths.resolve_data_dir(args.data_dir)
         config_dir = paths.resolve_config_dir(args.config_dir)
@@ -1018,7 +1046,6 @@ def run_judge(args: argparse.Namespace) -> int:
             "aren't calibrated. Judging goes on."
         )
 
-    output = args.output or default_judged_path(args.run, judge_model)
     commit, changed = commit_state()
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)

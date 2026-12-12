@@ -25,6 +25,11 @@ SHALL record one question's ID, outcome and, for each fact, its statement, verdi
 - **WHEN** a run is judged once with each of two judge models
 - **THEN** each judge's verdicts are written to a separate file, and neither replaces the other
 
+#### Scenario: Another provider's judged file
+
+- **WHEN** judging runs without `--output`, and the default file holds verdicts from a judge at another provider with the same model name
+- **THEN** judging names the file and `--output`, makes no judge call, leaves the file as it was, and exits with status 1
+
 #### Scenario: Hosted judge recorded
 
 - **WHEN** a run is judged by a hosted judge whose provider reports the model version `mistral-large-4-0`
@@ -156,6 +161,11 @@ SHALL NOT write the key to a judged file, print it, or log it, even with `-v`.
 
 - **WHEN** a run is judged by a hosted judge with `-v`
 - **THEN** neither the judged file nor anything printed or logged contains the key
+
+#### Scenario: Provider repeats the key
+
+- **WHEN** a provider's error message, or its reply to the check request, contains the key
+- **THEN** the message printed shows `***` in place of the key
 
 ### Requirement: Check a hosted judge before the first fact
 

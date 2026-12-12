@@ -1673,6 +1673,47 @@ def test_a_failed_check_writes_no_judged_file(judging, hosted, capsys, check, me
     assert not os.path.exists(hosted.default_output)
 
 
+def test_a_check_reply_that_repeats_the_key_has_it_taken_out(judging, hosted, capsys):
+    hosted.check = _hosted_reply(f"Your key is {HOSTED_KEY}.")
+    assert hosted.main() == 1
+    err = capsys.readouterr().err
+    assert HOSTED_KEY not in err
+    assert err.endswith("Its reply: Your key is ***.\n")
+
+
+@pytest.mark.parametrize(
+    ("header", "other"),
+    [({"judge_provider": "ollama"}, "ollama"), ({"judge_model": "mistral-large-4-0"}, "ollama")],
+    ids=["another provider", "a file from before providers"],
+)
+def test_another_providers_default_judged_file_isnt_replaced(judging, hosted, capsys, header, other):
+    os.makedirs(os.path.dirname(hosted.default_output), exist_ok=True)
+    with open(hosted.default_output, "w", encoding="utf-8") as file:
+        file.write(json.dumps(header) + "\n")
+    assert hosted.main() == 1
+    assert capsys.readouterr().err == (
+        f"{hosted.default_output} holds the {other} judge's verdicts, so it isn't replaced. Name another "
+        "file with --output. Nothing was judged.\n"
+    )
+    assert hosted.bodies == []
+    assert judging.lines(hosted.default_output) == [header]
+
+
+def test_the_same_providers_default_judged_file_is_replaced(judging, hosted):
+    os.makedirs(os.path.dirname(hosted.default_output), exist_ok=True)
+    with open(hosted.default_output, "w", encoding="utf-8") as file:
+        file.write(json.dumps({"judge_provider": "mistral"}) + "\n")
+    assert hosted.main() == 0
+    assert judging.lines(hosted.default_output)[0]["judge_model_version"] == "mistral-large-4-0"
+
+
+def test_a_judged_file_named_with_output_is_replaced(judging, hosted, tmp_path):
+    output = tmp_path / "named.jsonl"
+    output.write_text(json.dumps({"judge_provider": "ollama"}) + "\n")
+    assert hosted.main("--output", str(output)) == 0
+    assert judging.lines(str(output))[0]["judge_provider"] == "mistral"
+
+
 def test_a_hosted_judge_that_stops_answering_keeps_the_questions_judged(judging, hosted, capsys):
     judging.verdicts["A ticket resumes it"] = requests.ConnectionError("reset")
     assert hosted.main() == 1

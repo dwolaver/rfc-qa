@@ -153,7 +153,7 @@ The cost is one request per judged run.
 
 | Reply | What happens |
 |---|---|
-| 429, 500, 502, 503 or 504, a timeout or a dropped connection | Tried up to 4 times, waiting 5, 20 and 60 seconds, or the `Retry-After` value when it's shorter than 120 |
+| 429, 500, 502, 503 or 504, a timeout or a dropped connection | Tried up to 4 times, waiting 5, 20 and 60 seconds, or the `Retry-After` value, in seconds or as an HTTP date, when it's shorter than 120 |
 | 401 or 403 | Stops: the key was rejected, or the plan doesn't include the model |
 | 404, or 400 whose error text mentions the model | Stops: the provider doesn't have the model |
 | Any other non-200 | Stops, with the provider's error message |
@@ -169,7 +169,13 @@ this.
 - **Stopping keeps the questions already saved,** as an Ollama judge does, since `run_judge` already
   catches `JudgingError`.
 - **A provider's error text has the key taken out** before it is shown, in case a provider repeats
-  the key it was sent.
+  the key it was sent, and before it is cut to length, so no part of the key is left. A check reply
+  that isn't a verdict is shown the same way.
+- **A default judged file isn't replaced when another provider's judge wrote it.** The default name
+  comes from the model alone, as before, so the committed judged files keep their names. Two
+  providers can serve the same model name, so judging refuses, before the check request, when the
+  default file's first line names another provider. A first line that names none is an Ollama
+  judge's. A file named with `--output` is replaced, as before.
 
 ### 8. What the judged file records
 

@@ -243,7 +243,8 @@ Qwen has no default address because Alibaba Cloud Model Studio gives each worksp
 `https://<workspace>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` in Singapore. Set the
 variables in the shell, never in a file in the repository. The key goes only into each request's
 `Authorization` header. It is never written to the judged file, printed or logged, even with `-v`,
-and it is taken out of any error message a provider sends back.
+and it is taken out of any error message a provider sends back, and of a check reply that judging
+shows.
 
 - **The same prompt.** A hosted judge gets the same messages as an Ollama judge. DeepSeek, which
   offers JSON mode but not JSON Schema, also gets one system line after the judge prompt, giving the
@@ -257,7 +258,7 @@ and it is taken out of any error message a provider sends back.
   reply's model field is the version the judged file records.
 - **Retries.** A rate limit (HTTP 429), a server error (500, 502, 503 or 504), no reply within 300
   seconds or a dropped connection is tried again, up to 4 tries, after 5, 20 and 60 seconds, or
-  after the provider's `Retry-After` when that's under 120 seconds. Then judging stops with status 1,
+  after the provider's `Retry-After`, in seconds or as a date, when that's under 120 seconds. Then judging stops with status 1,
   keeping the questions it finished. With `-v`, each retry is logged.
 - **Data.** The judge receives golden-set questions, the run's answers and key facts with their RFC
   quotes. Qwen's requests go to the region of the address set, and DeepSeek's to China.
@@ -267,7 +268,9 @@ and it is taken out of any error message a provider sends back.
 Each judged run is saved as JSON Lines, one line as each question finishes. By default it goes next
 to the run file, named for the run and the judge, such as
 `answers-20261128T144235Z.judged-qwen2.5-14b.jsonl`, so two judges on one run don't overwrite each
-other. `--output` names another file.
+other. A model name can be the same at two providers, so judging refuses, with status 1, to replace a
+default file that holds another provider's verdicts. `--output` names another file, and replaces a
+file already there.
 
 The first line records the run file and its SHA-256, the run's model and digest, the judge's
 provider and model, the commit and whether the working tree had changes, and the golden set and its

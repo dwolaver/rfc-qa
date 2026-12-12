@@ -486,7 +486,8 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   neither judge flag is given: Mistral's `mistral-large-4-0`, which passed calibration on the v0.4.0
   rescore. If `DEFAULT_JUDGE` were `None`, `--judge-model` would be required. `_chosen_judge` takes
   the default judge with neither flag, Ollama with `--judge-model` alone, and refuses
-  `--judge-provider` alone. A
+  `--judge-provider` alone. Without `--output`, `_other_provider` refuses a default judged file whose
+  first line names another provider, since a model name can be the same at two. A
   hosted provider's address and key come from `hosted_judge.resolve` before anything else. It checks
   the golden set and labels as the other scripts do and reads the run with `read_run`. For an Ollama
   judge it takes the Ollama address and timeout from `query.toml`, with the model replaced by the
@@ -509,9 +510,10 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `additionalProperties: false`, strict. For DeepSeek, a `json_object` provider, it adds
   `FORMAT_LINE` as a second system message. A 429, 500, 502, 503 or 504 status, a timeout of
   `TIMEOUT_SECONDS` (300) or a connection error is tried again, up to 4 tries, after
-  `RETRY_WAITS` (5, 20 and 60 seconds) or a `Retry-After` under 120. A 401 or 403, a 404 or a 400
+  `RETRY_WAITS` (5, 20 and 60 seconds) or a `Retry-After`, in seconds or an HTTP date, under 120. A 401 or 403, a 404 or a 400
   about the model, or another status raises `HostedJudgeError`, which `judge_fact` turns into
-  `JudgingError`. The provider's error text has the key replaced by `***`. A reply whose `content` is a
+  `JudgingError`. The provider's error text, and a check reply that isn't a verdict, have the key
+  replaced by `***` by `hosted_judge.redact` before they are cut to length. A reply whose `content` is a
   list of chunks, as a reasoning model at Mistral sends, is read from its `text` chunks only, leaving
   out the `thinking` chunk. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
   verdict is one, then `correct` when every fact is stated, `partial` when some are and `incomplete`
