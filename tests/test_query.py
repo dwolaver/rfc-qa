@@ -16,7 +16,7 @@ from rfc_qa.errors import (
     ModelUnavailableError,
 )
 from rfc_qa.generation import answer_generator
-from rfc_qa.query import QueryErrorCode, QueryResponse, Timings, load_query_config, main
+from rfc_qa.query import QueryErrorCode, QueryResponse, Timings, load_query_config, main, passage_tokens
 from rfc_qa.query import query as run_query
 from rfc_qa.retrieval import retriever
 from tests.conftest import build_vector_index, split_stderr, write_toml
@@ -29,6 +29,8 @@ CONFIG = {
         "num_ctx": 8192,
         "max_answer_tokens": 512,
         "timeout_seconds": 120,
+        # 1,760 characters at 1.6 per token: 1,100 tokens a passage.
+        "chars_per_token": 1.6,
     },
 }
 CHUNKS = [
@@ -135,6 +137,7 @@ def test_real_config_loads():
     config = load_query_config(paths.packaged_config_dir() / "query.toml")
     assert config.model.model == "llama3.2"
     assert config.retrieval_limit == 5
+    assert config.chars_per_token == 1.9
 
 
 def _spy_on_config_path(monkeypatch):
@@ -235,6 +238,11 @@ def test_data_dir_argument_over_environment(tmp_path, monkeypatch):
         ({"llm__max_answer_tokens": None}, "llm.max_answer_tokens"),
         ({"llm__timeout_seconds": 0}, "llm.timeout_seconds"),
         ({"llm__timeout_seconds": "120"}, "llm.timeout_seconds"),
+        ({"llm__chars_per_token": 0}, "llm.chars_per_token"),
+        ({"llm__chars_per_token": "1.6"}, "llm.chars_per_token"),
+        ({"llm__chars_per_token": float("inf")}, "llm.chars_per_token"),
+        ({"llm__chars_per_token": float("nan")}, "llm.chars_per_token"),
+        ({"llm__timeout_seconds": float("inf")}, "llm.timeout_seconds"),
         ({"llm": _MISSING}, "llm"),
         ({"retrieval": [5]}, "retrieval"),
     ],
@@ -404,17 +412,53 @@ def test_missing_index(tmp_path, monkeypatch, setup):
     assert setup.calls == []
 
 
-@pytest.mark.parametrize("metadata", [{"target_chunk_tokens": None}, {"target_chunk_tokens": "many"}])
-def test_index_without_a_usable_chunk_token_target(tmp_path, monkeypatch, setup, metadata):
+@pytest.mark.parametrize(
+    "metadata", [{"max_chunk_chars": None}, {"max_chunk_chars": "many"}, {"max_chunk_chars": 0}]
+)
+def test_index_without_a_maximum_chunk_size_from_the_scenario(tmp_path, monkeypatch, setup, metadata):
     data_dir = _data_dir(tmp_path / "old", metadata=metadata)
     monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
     response = run_query("What does 404 mean?")
     assert response.error_code is QueryErrorCode.INDEX_UNAVAILABLE
     index = os.path.join(data_dir, "index.db")
     assert response.error_string == (
-        f"The index at {index!r} doesn't record a usable target_chunk_tokens. Rebuild it with `rfc-ingest`."
+        f"The index at {index!r} doesn't record a usable max_chunk_chars. Rebuild it with `rfc-ingest`."
     )
     assert setup.calls == []
+
+
+def test_index_from_before_this_change_from_the_scenario(tmp_path, monkeypatch, setup, caplog):
+    """An older index also records a token target, which the budget ignores."""
+    caplog.set_level(logging.DEBUG, logger="rfc_qa")
+    data_dir = _data_dir(tmp_path / "old", metadata={"target_chunk_tokens": 99999})
+    monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
+    assert run_query("What does a 404 status code mean?").success is True
+    assert "Context budget: 4324 of 8192 tokens (llm.num_ctx)" in _query_records(caplog, logging.DEBUG)
+
+
+def test_no_characters_per_token_ratio_from_the_scenario(tmp_path, monkeypatch, setup, data_dir):
+    _write_config(tmp_path, _with(llm__chars_per_token=_MISSING), monkeypatch)
+    response = run_query("What does a 404 status code mean?")
+    assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
+    assert response.error_string is not None
+    assert "llm.chars_per_token" in response.error_string
+    assert setup.calls == []
+
+
+def test_passage_counted_with_the_answer_models_ratio_from_the_scenario(tmp_path, monkeypatch, setup, caplog):
+    caplog.set_level(logging.DEBUG, logger="rfc_qa")
+    data_dir = _data_dir(tmp_path / "large", metadata={"max_chunk_chars": 2640})
+    monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
+    _write_config(tmp_path, _with(retrieval__limit=5, llm__chars_per_token=1.9), monkeypatch)
+    assert run_query("What does a 404 status code mean?").success is True
+    assert "Context budget: 7974 of 8192 tokens (llm.num_ctx)" in _query_records(caplog, logging.DEBUG)
+    assert setup.calls != []
+
+
+def test_passage_tokens_round_up():
+    assert passage_tokens(2640, 1.9) == 1390
+    assert passage_tokens(1760, 1.6) == 1100
+    assert passage_tokens(1761, 1.6) == 1101
 
 
 def test_unreadable_index(tmp_path, monkeypatch, setup):

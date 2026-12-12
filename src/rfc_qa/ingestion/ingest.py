@@ -7,6 +7,7 @@ RFC or chunk fails the whole run, so the index is complete or left unchanged.
 
 import argparse
 import logging
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -45,23 +46,17 @@ class IngestConfig:
     embedding_model_name: str
     embedding_max_tokens: int
     chars_per_token: float
-    target_chunk_tokens: int
+    max_chunk_chars: int
     service: EmbeddingService
     document_prefix: str
     query_prefix: str
     heading: str
-
-    @property
-    def max_chunk_chars(self) -> int:
-        """The chunk size limit in characters, derived from the token target."""
-        return int(self.target_chunk_tokens * self.chars_per_token)
 
     def as_metadata(self) -> dict[str, object]:
         return {
             "embedding_model_name": self.embedding_model_name,
             "embedding_max_tokens": self.embedding_max_tokens,
             "chars_per_token": self.chars_per_token,
-            "target_chunk_tokens": self.target_chunk_tokens,
             "max_chunk_chars": self.max_chunk_chars,
             "document_prefix": self.document_prefix,
             "query_prefix": self.query_prefix,
@@ -109,8 +104,14 @@ def load_corpus(path: paths.ConfigFile) -> list[CorpusEntry]:
 
 
 def _positive_number(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ConfigError(f"Config {name} must be a positive number, got {value!r}.")
+    # nan and inf pass a plain "> 0" test, so finiteness is checked too.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ConfigError(f"Config {name} must be a positive finite number, got {value!r}.")
     return value
 
 
@@ -159,18 +160,23 @@ def load_config(path: paths.ConfigFile) -> IngestConfig:
             f"Config embedding_model.heading must be one of {', '.join(map(repr, embedding.HEADINGS))}, "
             f"got {heading!r}."
         )
-    chars_per_token = _positive_number(data.get("chars_per_token"), "chars_per_token")
-    target = _positive_integer(data.get("target_chunk_tokens"), "target_chunk_tokens")
-    if target > max_tokens:
+    if "target_chunk_tokens" in data:
         raise ConfigError(
-            f"Config target_chunk_tokens ({target}) exceeds embedding_model.max_tokens ({max_tokens})."
+            "Config target_chunk_tokens was replaced by max_chunk_chars, the most characters a chunk may "
+            "hold. Set max_chunk_chars to target_chunk_tokens x chars_per_token (1760 for the old "
+            "defaults) to keep the same chunks, and remove target_chunk_tokens."
         )
-    config = IngestConfig(
-        name, max_tokens, chars_per_token, target, service, document_prefix, query_prefix, heading
+    chars_per_token = _positive_number(data.get("chars_per_token"), "chars_per_token")
+    max_chunk_chars = _positive_integer(data.get("max_chunk_chars"), "max_chunk_chars")
+    if max_chunk_chars / chars_per_token > max_tokens:
+        raise ConfigError(
+            f"Config max_chunk_chars ({max_chunk_chars}) at chars_per_token ({chars_per_token}) is "
+            f"{math.ceil(max_chunk_chars / chars_per_token)} tokens, more than embedding_model.max_tokens "
+            f"({max_tokens})."
+        )
+    return IngestConfig(
+        name, max_tokens, chars_per_token, max_chunk_chars, service, document_prefix, query_prefix, heading
     )
-    if config.max_chunk_chars < 1:
-        raise ConfigError("Config produces an empty chunk size limit.")
-    return config
 
 
 def _rfc_path(rfc_dir: str, number: int) -> str:

@@ -7,6 +7,7 @@ answer from them, and returns the answer with checked citations and timings.
 
 import argparse
 import logging
+import math
 import os
 import sys
 import time
@@ -109,6 +110,8 @@ class QueryResponse:
 class QueryConfig:
     retrieval_limit: int
     model: ModelSettings
+    # The answer model's characters per token, which counts a passage's tokens from its characters.
+    chars_per_token: float
 
     @property
     def embedding_service(self) -> EmbeddingService:
@@ -124,8 +127,14 @@ def _positive_integer(value: object, name: str) -> int:
 
 
 def _positive_number(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ConfigError(f"Config {name} must be a positive number, got {value!r}.")
+    # nan and inf pass a plain "> 0" test, so finiteness is checked too.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ConfigError(f"Config {name} must be a positive finite number, got {value!r}.")
     return value
 
 
@@ -162,6 +171,7 @@ def load_query_config(path: paths.ConfigFile) -> QueryConfig:
             max_answer_tokens=_positive_integer(llm.get("max_answer_tokens"), "llm.max_answer_tokens"),
             timeout_seconds=_positive_number(llm.get("timeout_seconds"), "llm.timeout_seconds"),
         ),
+        chars_per_token=_positive_number(llm.get("chars_per_token"), "llm.chars_per_token"),
     )
 
 
@@ -201,16 +211,26 @@ def _not_found(timings: Timings, *, answer_rejected: bool = False) -> QueryRespo
     )
 
 
-def _chunk_token_target(index_path: str) -> int:
-    """Return the chunk token target the index was built with, raising if it doesn't record one."""
-    value = read_metadata(index_path).get("target_chunk_tokens")
+def _max_chunk_chars(index_path: str) -> int:
+    """Return the most characters a chunk in the index may hold, raising if it doesn't record a usable
+    value. Every index since v0.1.0 records it; a token target an older index also records is ignored."""
+    value = read_metadata(index_path).get("max_chunk_chars")
     try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
+        chars = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        chars = 0
+    if chars <= 0:
         raise IndexUnavailableError(
-            f"The index at {index_path!r} doesn't record a usable target_chunk_tokens. "
+            f"The index at {index_path!r} doesn't record a usable max_chunk_chars. "
             "Rebuild it with `rfc-ingest`."
-        ) from exc
+        )
+    return chars
+
+
+def passage_tokens(max_chunk_chars: int, chars_per_token: float) -> int:
+    """The tokens counted for the longest passage: its characters divided by the answer model's ratio,
+    rounded up."""
+    return math.ceil(max_chunk_chars / chars_per_token)
 
 
 def _budget_error(config: QueryConfig, chunk_tokens: int) -> str | None:
@@ -245,7 +265,9 @@ def _retrieve(clock: _Clock, index_path: str, user_query: str, config: QueryConf
 def _answer(user_query: str, config: QueryConfig, index_path: str) -> QueryResponse:
     clock = _Clock()
     try:
-        budget_error = _budget_error(config, _chunk_token_target(index_path))
+        budget_error = _budget_error(
+            config, passage_tokens(_max_chunk_chars(index_path), config.chars_per_token)
+        )
         if budget_error is not None:
             return _failure(QueryErrorCode.CONFIG_INVALID, budget_error, clock.timings())
         chunks = _retrieve(clock, index_path, user_query, config)

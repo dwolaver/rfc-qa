@@ -6,17 +6,16 @@
 #  can check that its passages fit the model's context window (see query.toml), and embeds its
 #  question the same way the chunks were embedded.
 
-target_chunk_tokens = 1100   # the chunk size to aim for, in tokens (an integer)
-chars_per_token     = 1.6    # the average characters per token for this corpus (see below)
+max_chunk_chars = 1760   # the most characters a chunk may hold (an integer)
+chars_per_token = 1.4    # the embedding model's characters per token on this corpus (see below)
 
-#  The longest chunk, in characters, is the token target times the characters per token:
+#  The chunk must fit the embedding model's token limit, counted with chars_per_token:
 #
-#      target_chunk_tokens  x  chars_per_token  =  1100  x  1.6  =  1760 characters
+#      max_chunk_chars  /  chars_per_token  =  1760  /  1.4  =  1258 tokens  <=  max_tokens (2048)
 #
-#  chars_per_token was measured on this corpus with nomic-embed-text's tokenizer, the embedding
-#  model before embeddinggemma. It's kept so that the chunks stay the ones the embedding comparison
-#  measured: embeddinggemma's tokenizer counts at most 576 tokens in any of them. The chunk-size
-#  change measures it again.
+#  chars_per_token was measured on this corpus with embeddinggemma's tokenizer by
+#  scripts/count_tokens.py, counting each chunk as it's embedded, so measure it again for another
+#  model. The answer model's own ratio is in query.toml.
 
 
 # --------------------------------------------------------------------------------------------------
@@ -26,8 +25,9 @@ chars_per_token     = 1.6    # the average characters per token for this corpus 
 
 name       = "embeddinggemma"   # Ollama model name, recorded in the index.
                                 # Install it with `ollama pull embeddinggemma`
-max_tokens = 2048               # the most tokens it embeds: target_chunk_tokens can't exceed it,
-                                # and it can't exceed the context Ollama reports for the model
+max_tokens = 2048               # the most tokens it embeds: max_chunk_chars / chars_per_token
+                                # can't exceed it, and it can't exceed the context Ollama
+                                # reports for the model
 
 base_url        = "http://localhost:11434"   # Ollama's address. OLLAMA_BASE_URL replaces it when
                                              # set, but this value is still required

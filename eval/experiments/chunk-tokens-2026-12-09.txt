@@ -1,0 +1,79 @@
+Token count of ~/.local/share/rfc-qa/chunk-sizes/880/index.db
+9,232 chunks, at most 880 characters each
+
+Embedding model, as ingestion embeds each chunk: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
+  longest chunk: rfc7541-sB-p3, 598 tokens, 827 characters
+  ratio: 880 / 598 = 1.47 characters per token, rounded down
+  document prefix '', heading title
+
+Answer model, as the answer prompt shows each passage: llama3.2, digest a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72
+  longest chunk: rfc5280-sC.3-p5, 446 tokens, 880 characters
+  ratio: 880 / 446 = 1.97 characters per token, rounded down
+  each counted after the separator between passages, less its 2 token(s)
+
+Recounted the 10 longest chunks for each model: every count matched.
+Counted in 412 s.
+
+Token count of ~/.local/share/rfc-qa/chunk-sizes/1320/index.db
+6,526 chunks, at most 1,320 characters each
+
+Embedding model, as ingestion embeds each chunk: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
+  longest chunk: rfc7541-sB-p12, 898 tokens, 1,310 characters
+  ratio: 1,320 / 898 = 1.46 characters per token, rounded down
+  document prefix '', heading title
+
+Answer model, as the answer prompt shows each passage: llama3.2, digest a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72
+  longest chunk: rfc5280-sC.3-p3, 671 tokens, 1,317 characters
+  ratio: 1,320 / 671 = 1.96 characters per token, rounded down
+  each counted after the separator between passages, less its 2 token(s)
+
+Recounted the 10 longest chunks for each model: every count matched.
+Counted in 310 s.
+
+Token count of ~/.local/share/rfc-qa/chunk-sizes/1760/index.db
+5,261 chunks, at most 1,760 characters each
+
+Embedding model, as ingestion embeds each chunk: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
+  longest chunk: rfc7541-sB-p9, 1,166 tokens, 1,724 characters
+  ratio: 1,760 / 1,166 = 1.50 characters per token, rounded down
+  document prefix '', heading title
+
+Answer model, as the answer prompt shows each passage: llama3.2, digest a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72
+  longest chunk: rfc5280-sC.3-p2, 818 tokens, 1,749 characters
+  ratio: 1,760 / 818 = 2.15 characters per token, rounded down
+  each counted after the separator between passages, less its 2 token(s)
+
+Recounted the 10 longest chunks for each model: every count matched.
+Counted in 300 s.
+
+Token count of ~/.local/share/rfc-qa/chunk-sizes/2200/index.db
+4,577 chunks, at most 2,200 characters each
+
+Embedding model, as ingestion embeds each chunk: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
+  longest chunk: rfc7541-sB-p8, 1,412 tokens, 2,138 characters
+  ratio: 2,200 / 1,412 = 1.55 characters per token, rounded down
+  document prefix '', heading title
+
+Answer model, as the answer prompt shows each passage: llama3.2, digest a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72
+  longest chunk: rfc5280-sC.3-p2, 1,066 tokens, 2,177 characters
+  ratio: 2,200 / 1,066 = 2.06 characters per token, rounded down
+  each counted after the separator between passages, less its 2 token(s)
+
+Recounted the 10 longest chunks for each model: every count matched.
+Counted in 251 s.
+
+Token count of ~/.local/share/rfc-qa/chunk-sizes/2640/index.db
+4,183 chunks, at most 2,640 characters each
+
+Embedding model, as ingestion embeds each chunk: embeddinggemma, digest 85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1
+  longest chunk: rfc7541-sB-p6, 1,745 tokens, 2,621 characters
+  ratio: 2,640 / 1,745 = 1.51 characters per token, rounded down
+  document prefix '', heading title
+
+Answer model, as the answer prompt shows each passage: llama3.2, digest a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72
+  longest chunk: rfc5280-sC.3-p2, 1,084 tokens, 2,616 characters
+  ratio: 2,640 / 1,084 = 2.43 characters per token, rounded down
+  each counted after the separator between passages, less its 2 token(s)
+
+Recounted the 10 longest chunks for each model: every count matched.
+Counted in 235 s.

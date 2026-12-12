@@ -21,11 +21,15 @@ embedded:
   embedding call.
 - `embedding_model.document_prefix` and `query_prefix` are the task prefixes the model expects before
   each chunk and each question. Either may be empty.
-- `target_chunk_tokens` is the chunk size to aim for inside that ceiling.
-- `chars_per_token` is measured for this corpus with this model's tokenizer, so measure it again
-  if either one changes.
+- `max_chunk_chars` is the chunk size: the most characters a chunk may hold.
+- `chars_per_token` is the embedding model's characters per token, measured for this corpus with its
+  tokenizer, so measure it again if either one changes. Ingestion checks that
+  `max_chunk_chars / chars_per_token` fits within the model's token limit.
 
-The maximum chunk size in characters is `target_chunk_tokens` x `chars_per_token`. The index
+[Choosing the chunk size](evaluation.md#choosing-the-chunk-size) explains both ratios and how they're
+measured. An older file that still sets `target_chunk_tokens` fails with a message saying
+`max_chunk_chars` replaced it: set `max_chunk_chars` to `target_chunk_tokens` x `chars_per_token`,
+1,760 for the old defaults, to keep the same chunks. The index
 records the configuration that built it, with the embedding model's digest and the number of
 dimensions of its vectors. A query embeds its question with the model and `query_prefix` the index
 records, not with anything in `query.toml`, so a question is always embedded as the chunks were. If
@@ -38,7 +42,10 @@ one, queries fail with a message saying to run `rfc-ingest` again.
 window, the answer length limit, the request timeout and how many passages to retrieve. The same
 Ollama address and timeout are used to embed each question, by `rfc-query`, `rfc-search` and the
 scoring scripts. A query fails
-before calling the model if those passages and the answer wouldn't fit in the context window. The
+before calling the model if those passages and the answer wouldn't fit in the context window. Each
+passage counts as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's
+characters per token, measured for this corpus with its tokenizer, so measure it again for another
+model. The
 index location isn't a setting: it's always `index.db` in the data directory.
 
 When the `OLLAMA_BASE_URL` environment variable is set and not empty, it replaces the Ollama address

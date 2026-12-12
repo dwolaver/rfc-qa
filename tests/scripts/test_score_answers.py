@@ -344,6 +344,7 @@ CONFIG = {
         "num_ctx": 8192,
         "max_answer_tokens": 512,
         "timeout_seconds": 120,
+        "chars_per_token": 1.6,
     },
 }
 DIGEST = "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
