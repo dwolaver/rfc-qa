@@ -95,12 +95,20 @@ with `--config-dir` or `RFC_QA_CONFIG_DIR`, as for `rfc-query`.
 
 ## Asking a question
 
-Answering needs [Ollama](https://ollama.com) running locally with the `llama3.2` model and the
-embedding model the index was built with, and an index built by `rfc-ingest`:
+Answering needs an index built by `rfc-ingest`, [Ollama](https://ollama.com) running locally with
+the embedding model the index was built with, and an Anthropic API key in `ANTHROPIC_API_KEY`:
+
+```
+export ANTHROPIC_API_KEY=...
+rfc-query "What does a 404 status code mean?"
+```
+
+Claude Haiku 5.5 answers, through Anthropic's API, so each question and the passages retrieved for
+it are sent to Anthropic. To answer with a local model instead, set `provider = "ollama"` in the
+[query settings](configuration.md#query-settings), and pull the model it names:
 
 ```
 ollama pull llama3.2
-rfc-query "What does a 404 status code mean?"
 ```
 
 The answer is printed with its sources:
@@ -114,9 +122,15 @@ Sources:
   RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0)
 ```
 
-When the indexed RFCs don't answer a question, it says so and exits normally. Ollama loads the model
-on the first question after it has been idle, which takes a few seconds, and the output notes when
-that happened.
+When the indexed RFCs don't answer a question, it says so and exits normally. With a local model,
+Ollama loads the model on the first question after it has been idle, which takes a few seconds, and
+the output notes when that happened.
+
+A query that can't be answered fails with a message saying why:
+
+- `ANTHROPIC_API_KEY` isn't set, or Anthropic refused it.
+- Anthropic was busy or couldn't be reached. Each question is tried three times before it fails.
+- The answer reached `llm.max_answer_tokens` and was cut off, or the model declined to answer.
 
 `rfc-query` chooses its configuration and data directories in the same way as `rfc-ingest`, as
 described in [Configuration](configuration.md). The model, the Ollama address and the other query
@@ -150,7 +164,8 @@ Indexed 59 RFCs into 5261 chunks. Largest chunk: 1760 characters.
 
 `rfc-query -v` shows how many passages were retrieved and how long that took, including embedding the
 question, and how long the model took. With `-vv` it also
-shows the configuration file, the index, the context budget and the model's token counts. A search
+shows the configuration file, the index, the prompt budget and the model's token counts. Neither
+shows Anthropic's key. A search
 only logs details, so `rfc-search` needs `-vv`. When a command fails, the error is still printed
 once, as the last line.
 

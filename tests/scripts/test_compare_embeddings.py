@@ -55,7 +55,7 @@ from scripts.compare_embeddings import (
     selected_entries,
 )
 from scripts.score_retrieval import Label, Question, Score, summarize
-from tests.conftest import write_toml
+from tests.conftest import query_config, write_toml
 
 CHUNK = Chunk("rfc9110-s15.5.5-p0", 9110, "HTTP Semantics", "http", "15.5.5", "404 Not Found", "No page.")
 QUESTION = Question("not-found", "direct", "What does a 404 mean?", (Label(9110, "15.5.5", "q"),), ())
@@ -964,17 +964,7 @@ def test_the_address_comes_from_the_query_configuration(ollama, data_dir, golden
     config_dir.mkdir()
     write_toml(
         config_dir / paths.QUERY_CONFIG_FILE,
-        {
-            "retrieval": {"limit": 5},
-            "llm": {
-                "model": "llama3.2",
-                "base_url": "http://configured:4321",
-                "num_ctx": 8192,
-                "max_answer_tokens": 512,
-                "timeout_seconds": 30,
-                "chars_per_token": 1.6,
-            },
-        },
+        query_config(limit=5, base_url="http://configured:4321", timeout_seconds=30),
     )
     monkeypatch.setenv(paths.CONFIG_DIR_ENV, str(config_dir))
     assert _run(data_dir, golden, "nomic-embed-text") == 0

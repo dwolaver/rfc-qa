@@ -112,8 +112,11 @@ Answer scoring asks every golden question through `query()`, as a user's questio
 and scores each answer by its citations and by whether it answered at all. It doesn't judge the
 answer's text: an answer that cites the right section can still say something wrong.
 
-It needs the index, Ollama and the configured model, so it runs locally on demand and isn't part of
-CI. From the repository root, with the project installed for development:
+It answers with the model `query.toml` configures, as `rfc-query` does. With the packaged default,
+Claude Haiku 5.5 through Anthropic's API, it needs `ANTHROPIC_API_KEY`, and a run of the golden set
+costs about $0.03. With `provider = "ollama"` it needs the local answer model instead. Either way it
+needs the index and Ollama, which embeds each question, so it runs on demand and isn't part of CI.
+From the repository root, with the project installed for development:
 
 ```
 python -m scripts.score_answers
@@ -121,12 +124,14 @@ python -m scripts.score_answers
 
 It runs as a module, with `-m`, because it reuses the retrieval scorer's code. `--data-dir`,
 `--golden` and `-v` work as they do for retrieval scoring, and `--config-dir` chooses the query
-configuration as `rfc-query` does. A run of 100 questions takes about a minute on an RTX 4090 once
-the model is loaded.
+configuration as `rfc-query` does. A run of 100 questions takes about a minute on an RTX 4090 with
+the Ollama model loaded.
 
-Before the first question it checks the golden set, checks every label against the index, and asks
-Ollama for the configured model. If any of these fails, it asks nothing and exits with status 1. A
-query whose model output is invalid is scored as an `error`, and the run goes on. If Ollama, the
+Before the first question it checks the golden set, checks every label against the index, and
+checks the configured model: it asks Ollama for an Ollama model's digest, and sends an Anthropic
+model the check request described under [Scoring a hosted candidate](#scoring-a-hosted-candidate).
+An Anthropic model's key must be set. If any of these fails, it asks nothing and exits with status
+1. A query whose model output is invalid is scored as an `error`, and the run goes on. If Ollama, the
 index or the configuration stops working partway, the run stops with status 1. Otherwise it exits
 with status 0, whatever the scores.
 
@@ -137,12 +142,13 @@ what it finished. By default it's a new file in `eval-runs/` in the data directo
 repository, named by the time it started, such as `answers-20261128T144235Z.jsonl`. `--output`
 names another file.
 
-The first line describes the run: the answer model's provider, `ollama` for the configured model,
-the model and its digest, the Ollama address, the retrieval method and the number of passages per
-query, the commit and whether the working tree had changes, the golden set and the index. Older runs,
-such as the v0.3.0 baseline's, don't record the retrieval method, which was then always keyword
-search, or the provider, and they're still read, as runs answered by an Ollama model. Each later line is one question, with its retrieval
-rank, the full response and its scores.
+The first line describes the run: the answer model's provider, the model and its digest, or for an
+Anthropic model its version and settings as for a hosted candidate, the Ollama address, the retrieval
+method and the number of passages per query, the commit and whether the working tree had changes, the
+golden set and the index. Older runs, such as the v0.3.0 baseline's, don't record the retrieval
+method, which was then always keyword search, or the provider, and they're still read, as runs
+answered by an Ollama model. Each later line is one question, with its retrieval rank, the full
+response and its scores.
 Paths are recorded without your home directory, so a run file can be committed: a file in the
 repository is relative to its root, such as `eval/golden.toml`, and one elsewhere in your home
 directory starts with `~`, such as `~/.local/share/rfc-qa/index.db`.
@@ -160,7 +166,7 @@ Each question still goes through `query()`, with the same retrieval, prompt, ans
 citation check, so the candidate is measured on the path a user's question takes. Only the model call
 changes. Ollama still embeds each question, so it must be running, but the configured answer model
 isn't asked. Each provider is called through its vendor's own SDK, which `requirements-dev.txt`
-installs. The package doesn't depend on any of them.
+installs. The package itself depends only on Anthropic's, for the configured model.
 
 | Provider | Key variable | Structured output |
 |---|---|---|
@@ -677,6 +683,29 @@ beats both other candidates, and it is also the cheapest per question.
 - **Reliability.** No hosted run had a rejected answer or an error. `llama3.2` had 2 rejected and 1
   error, in 100 questions.
 
+**Checked through the package.** Change 8 made Haiku 5.5 the package's answer model, and on
+2026-12-13 a default scoring run answered the 100 questions through `query.toml`'s configuration,
+judged again by `mistral-large-4-0`. Every question had the same retrieval rank and the same input
+tokens as the run above, so the request was the same.
+
+| Run | Facts stated | Cited an expected section | Out-of-corpus declined | Median ms | Errors |
+| --- | --- | --- | --- | --- | --- |
+| Change 7, `--answer-model` | 131/274 | 53/80 | 20/20 | 1,364 | 0 |
+| Change 8, configured | 147/274 | 55/80 | 20/20 | 1,334 | 0 |
+
+- **Haiku's answers vary from run to run.** 63 of the 100 answers differ from the earlier run's,
+  since Haiku 5.5 runs at its default temperature. The judge gave the same verdict to every fact of
+  the 37 answers that came back word for word the same, so the 16 more facts come from the answers.
+  They state more facts on 13 questions and fewer on none, a gap a sign test would call significant
+  (p = 0.0002), though nothing in the request changed.
+- **What it means.** One run of Haiku is one sample. Its win in this comparison was 35 and 54 facts,
+  confirmed by hand grades, so the choice stands. A decision that rests on one run per setting, such
+  as change 9's, should expect differences of this size between two runs of the same setting.
+- **Cost.** The run cost about $0.032 at list prices.
+
+The run and its judged file are in
+[`eval/experiments/switch-answer-model/`](../eval/experiments/switch-answer-model/).
+
 The runs, the judged files, the prices file and the graded sheets are in
 [`eval/experiments/compare-cloud-models/`](../eval/experiments/compare-cloud-models/). The comparison
 is in
@@ -1158,14 +1187,18 @@ limits bound it, each in a different model's tokens:
 - **The embedding model's token limit,** `embedding_model.max_tokens`. Ingestion checks that
   `max_chunk_chars / chars_per_token` fits within it, where `chars_per_token` in `ingest.toml` is the
   embedding model's ratio.
-- **The answer model's context window,** `llm.num_ctx`. A query checks, before calling the model, that
-  `retrieval.limit` passages of `ceil(max_chunk_chars / llm.chars_per_token)` tokens each, plus the
-  prompt and answer allowances, fit within it. `llm.chars_per_token` in `query.toml` is the answer
-  model's ratio.
+- **The answer model's prompt budget.** A query checks, before calling the model, that
+  `retrieval.limit` passages of `ceil(max_chunk_chars / chars_per_token)` tokens each, plus the
+  prompt and answer allowances, fit within the active provider's limit. For Ollama the limit is the
+  context window, `llm.ollama.num_ctx`, and `llm.ollama.chars_per_token` is the model's measured
+  ratio. For Anthropic it's `llm.anthropic.max_prompt_tokens`, 100,000, below which Claude Haiku 5.5
+  is billed at its lower rate, and `llm.anthropic.chars_per_token` is 1.0: a bound, not a
+  measurement, since a token is never shorter than one character of the mostly ASCII corpus.
 
 ### Counting tokens
 
-Each ratio is measured on the corpus with `scripts/count_tokens.py`:
+The embedding model's ratio and the Ollama answer model's are measured on the corpus with
+`scripts/count_tokens.py`:
 
 ```
 python -m scripts.count_tokens --data-dir DIR
@@ -1175,8 +1208,8 @@ It counts every chunk of the index twice:
 
 - **in the embedding model's tokens,** as ingestion embeds it, with the document prefix and heading
   setting the index records;
-- **in the answer model's tokens,** as the answer prompt shows the passage: its header line, naming
-  its label, RFC and section, and then its text.
+- **in the Ollama answer model's tokens,** in `[llm.ollama]`, as the answer prompt shows the
+  passage: its header line, naming its label, RFC and section, and then its text.
 
 Each count is one Ollama call with one text, because Ollama counts a whole call, not each text in it.
 For the answer model, each passage is counted after the blank line that comes before it in the
@@ -1190,8 +1223,8 @@ loads the model for one, and counts nothing.
   counts the same whether or not its beginning is cached.
 - **The recount:** the 10 longest chunks for each model are then counted again. If any count
   differs, the script stops with status 1 and reports no ratio.
-- **`--config-dir`** names the directory holding `query.toml`, for the answer model and Ollama's
-  address.
+- **`--config-dir`** names the directory holding `query.toml`, for the Ollama answer model and
+  Ollama's address.
 
 For each model, the script reports the chunk with the most tokens, its length in characters, and
 `max_chunk_chars` divided by its tokens, rounded down to two decimal places. That is the largest
@@ -1322,7 +1355,7 @@ and every recount matched:
 At every size, `embeddinggemma`'s longest chunk is in RFC 7541's Huffman code table (Appendix B),
 and `llama3.2`'s in RFC 5280's annotated dump of an example DSA certificate (Appendix C.3). The lowest ratios, both at 1,320
 characters, set the packaged values: `chars_per_token = 1.4` in `ingest.toml` and
-`llm.chars_per_token = 1.9` in `query.toml`. At 1,760 characters a chunk is at most 1,258 embedding
+`llm.ollama.chars_per_token = 1.9` in `query.toml`. At 1,760 characters a chunk is at most 1,258 embedding
 tokens, within 2,048, and a query's budget is 5,659 tokens, within 8,192.
 
 The index was rebuilt with the packaged configuration, and `score_retrieval.py` gives every

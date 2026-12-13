@@ -45,7 +45,7 @@ from scripts.judge_answers import (
     summarize,
 )
 from scripts.score_retrieval import GapFact, KeyFact, Label, Question, load_golden_set
-from tests.conftest import write_toml
+from tests.conftest import query_config, write_toml
 
 FACT_A = KeyFact("A 404 means the server found nothing", 9110, "15.5.5", "No representation.")
 FACT_B = KeyFact("The server may not say whether it's temporary", 9110, "15.5.5", "No representation.")
@@ -390,17 +390,7 @@ kind     = "out-of-corpus"
 question = "How does QUIC multiplex streams?"
 """
 
-CONFIG = {
-    "retrieval": {"limit": 3},
-    "llm": {
-        "model": "llama3.2",
-        "base_url": "http://localhost:11434",
-        "num_ctx": 8192,
-        "max_answer_tokens": 512,
-        "timeout_seconds": 120,
-        "chars_per_token": 1.6,
-    },
-}
+CONFIG = query_config()
 RUN_DIGEST = "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
 JUDGE_DIGEST = "7cdf5a0187d5c58cc5d369b255592f7841d1c4696d45a8c8a9489440385b22f6"
 MODEL_LIST = {

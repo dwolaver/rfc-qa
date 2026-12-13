@@ -87,7 +87,7 @@ def test_current_index_from_the_scenario(ollama, data_dir, capsys):
     assert "Embedding model, as ingestion embeds each chunk: embeddinggemma" in out
     assert f"longest chunk: rfc9110-s8.6-p0, {gemma} tokens, {len(longest.text)} characters" in out
     assert f"ratio: 1,760 / {gemma} = {count_tokens.ratio(1760, gemma):.2f}" in out
-    assert "Answer model, as the answer prompt shows each passage: llama3.2" in out
+    assert "Ollama answer model in [llm.ollama], as the answer prompt shows each passage: llama3.2" in out
     assert f"longest chunk: rfc9110-s8.6-p0, {llama} tokens" in out
     assert "every count matched" in out
 

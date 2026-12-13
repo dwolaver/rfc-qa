@@ -6,7 +6,7 @@ from rfc_qa import paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.retrieval import keyword_index, retriever
 from rfc_qa.retrieval.search_command import main
-from tests.conftest import TEST_SERVICE, build_vector_index, split_stderr, write_toml
+from tests.conftest import TEST_SERVICE, build_vector_index, query_config, split_stderr, write_toml
 
 
 def _chunk(number, section, title, text):
@@ -20,17 +20,7 @@ CHUNKS = [
     _chunk(9110, "1", "Introduction", "ECONNRESET appears only in this chunk of the index."),
 ]
 
-QUERY_CONFIG: dict[str, dict[str, object]] = {
-    "retrieval": {"limit": 5},
-    "llm": {
-        "model": "llama3.2",
-        "base_url": "http://ollama.test:11434",
-        "num_ctx": 8192,
-        "max_answer_tokens": 512,
-        "timeout_seconds": 30,
-        "chars_per_token": 1.6,
-    },
-}
+QUERY_CONFIG = query_config(limit=5, base_url="http://ollama.test:11434", timeout_seconds=30)
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +76,7 @@ def test_vector_search_without_ollama_prints_one_line_and_exits_1(index_path, fa
 def test_config_dir_selects_the_address(index_path, tmp_path, fake_ollama, capsys):
     other = tmp_path / "staging"
     other.mkdir()
-    staging = {**QUERY_CONFIG, "llm": {**QUERY_CONFIG["llm"], "base_url": "http://staging:11434"}}
+    staging = query_config(limit=5, base_url="http://staging:11434", timeout_seconds=30)
     write_toml(other / "query.toml", staging)
     fake_ollama.reachable = False
     assert main(["handshake", "--index", index_path, "--config-dir", str(other)]) == 1

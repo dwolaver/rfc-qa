@@ -4,11 +4,13 @@ Usage: python -m scripts.count_tokens [--data-dir DIR] [--config-dir DIR] [-v]
 
 Run it from the repository root. It counts each chunk of the index twice: as ingestion embeds it, with
 the embedding model and the document prefix and heading setting the index records, and as the answer
-prompt shows it, with the model in query.toml. Each count is one Ollama call with one text, because
-Ollama counts a whole call, not each text in it. For each model it reports the chunk with the most
-tokens, that chunk's length, and the index's maximum chunk size divided by the count: the largest
-characters-per-token ratio for which every chunk fits. It needs a built index and Ollama with both
-models, and never changes the index. docs/evaluation.md describes how the ratios are used.
+prompt shows it, with the Ollama answer model in query.toml's [llm.ollama], whatever llm.provider
+names: Claude's tokenizer can't be reached through Ollama, and its budget uses a bound instead. Each
+count is one Ollama call with one text, because Ollama counts a whole call, not each text in it. For
+each model it reports the chunk with the most tokens, that chunk's length, and the index's maximum
+chunk size divided by the count: the largest characters-per-token ratio for which every chunk fits. It
+needs a built index and Ollama with both models, and never changes the index. docs/evaluation.md
+describes how the ratios are used.
 """
 
 import argparse
@@ -153,7 +155,8 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--config-dir",
-        help=f"Directory holding {paths.QUERY_CONFIG_FILE}, for the answer model and Ollama's address. "
+        help=f"Directory holding {paths.QUERY_CONFIG_FILE}, for the Ollama answer model and Ollama's "
+        "address. "
         f"Defaults to ${paths.CONFIG_DIR_ENV}, then the packaged defaults.",
     )
     add_verbose_argument(parser)
@@ -172,7 +175,7 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], float] = time.pe
         chunks = read_chunks(index_path)
         max_chunk_chars = int(metadata["max_chunk_chars"])
         config = load_query_config(paths.resolve_config_dir(args.config_dir).file(paths.QUERY_CONFIG_FILE))
-        ollama = Ollama(config.model.base_url, config.model.timeout_seconds)
+        ollama = Ollama(config.ollama.base_url, config.ollama.timeout_seconds)
         embedder = model_info(ollama, metadata["embedding_model_name"])
         recorded_digest = metadata.get("embedding_model_digest")
         if recorded_digest is not None and recorded_digest != embedder.digest:
@@ -227,7 +230,10 @@ def main(argv: Sequence[str] | None = None, clock: Callable[[], float] = time.pe
     print()
     print(
         format_model(
-            "Answer model, as the answer prompt shows each passage", answerer, found[1], max_chunk_chars
+            "Ollama answer model in [llm.ollama], as the answer prompt shows each passage",
+            answerer,
+            found[1],
+            max_chunk_chars,
         )
     )
     print(f"  each counted after the separator between passages, less its {separator} token(s)")

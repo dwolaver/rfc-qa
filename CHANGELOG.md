@@ -109,6 +109,17 @@ All notable changes to this project are recorded here. The format follows
 - A run file records the answer model's provider in `answer_provider`, `ollama` for the configured
   model. A hosted candidate's run also records the version the provider reports, its reasoning
   setting, temperature and output limit, and has no digest. Runs written earlier read as Ollama runs.
+- **Breaking:** `rfc-query` and `query()` answer with Claude Haiku 5.5 through Anthropic's API by
+  default, which needs `ANTHROPIC_API_KEY` set. Set `llm.provider = "ollama"` in `query.toml` to
+  answer locally with `llama3.2`, as before. The `anthropic` package is now a dependency.
+- **Breaking:** `query.toml` has a new layout. Ollama's address and timeout move to an `[ollama]`
+  section, `[llm]` names the provider and the answer length limit, and each provider has its own
+  table, `[llm.anthropic]` and `[llm.ollama]`, both checked on every load. Copy the packaged file
+  and change what you need, as [Query settings](docs/configuration.md#query-settings) describes.
+- A default answer scoring run answers with the configured model, Claude Haiku 5.5 unless
+  `query.toml` says otherwise, and records its provider, version and settings as a hosted
+  candidate's run does. `scripts/count_tokens.py` counts with the Ollama answer model in
+  `[llm.ollama]`.
 
 ### Fixed
 

@@ -9,7 +9,12 @@ described in [CONTRIBUTING.md](../CONTRIBUTING.md).
 ## Asking a question
 
 `rfc_qa.query.query()` returns the same result as `rfc-query`, with timings and a `cold_start` flag,
-so that slow first answers can be left out of performance figures.
+so that slow first answers can be left out of performance figures. A cold start happens only when
+Ollama answers and has to load the model. An answer from Anthropic reports no load time and is never
+a cold start. Its token counts are the ones Anthropic bills.
+
+With the default provider, `query()` reads Anthropic's key from `ANTHROPIC_API_KEY` for each call,
+and returns `CONFIG_INVALID` without sending anything when it isn't set.
 
 `query(question, config_dir=..., data_dir=...)` takes either directory ahead of its variable, which
 otherwise chooses it as described in [Configuration](configuration.md).

@@ -870,7 +870,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
         obsolete = frozenset(obsolete_rfcs(index_path)) if status_aware else None
         config = load_query_config(paths.resolve_config_dir().file(paths.QUERY_CONFIG_FILE))
-        ollama = Ollama(config.model.base_url, config.model.timeout_seconds)
+        ollama = Ollama(config.ollama.base_url, config.ollama.timeout_seconds)
         index_sha256 = file_sha256(index_path)
         chunks = read_chunks(index_path)
         metadata = read_metadata(index_path)

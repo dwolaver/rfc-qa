@@ -34,12 +34,13 @@ from scripts.score_answers import (
     summarize,
 )
 from scripts.score_retrieval import SEARCH_DEPTH, Label, Question, Score
-from tests.conftest import TEST_SERVICE, build_vector_index, write_toml
+from tests.conftest import TEST_SERVICE, build_vector_index, query_config, write_toml
 from tests.scripts.test_answer_models import (
     GOOGLE,
     KEY,
     OPENAI,
     FakeClient,
+    _anthropic_reply,
     _google_reply,
     _openai_reply,
     _status_error,
@@ -346,17 +347,7 @@ kind     = "out-of-corpus"
 question = "How does QUIC multiplex streams?"
 """
 
-CONFIG = {
-    "retrieval": {"limit": 3},
-    "llm": {
-        "model": "llama3.2",
-        "base_url": "http://localhost:11434",
-        "num_ctx": 8192,
-        "max_answer_tokens": 512,
-        "timeout_seconds": 120,
-        "chars_per_token": 1.6,
-    },
-}
+CONFIG = query_config()
 DIGEST = "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
 MODEL_LIST = {"models": [{"name": "llama3.2:latest", "model": "llama3.2:latest", "digest": DIGEST}]}
 
@@ -879,3 +870,120 @@ def test_the_key_is_kept_out_of_the_output_and_the_run_file(run, hosted, capsys,
         saved = file.read()
     for text in (out, err, saved):
         assert KEY not in text
+
+
+# --- The configured Anthropic model (switch-answer-model) ---
+
+
+@pytest.fixture
+def configured(run, monkeypatch, tmp_path):
+    """``run`` with the configured provider set to Anthropic, the real answer path, and a fake SDK
+    client built in place of the package's. ``configured.outcomes`` is what it returns or raises in
+    turn, the check request first."""
+    from rfc_qa.generation import anthropic_model
+
+    write_toml(tmp_path / "config" / paths.QUERY_CONFIG_FILE, query_config(provider="anthropic"))
+    monkeypatch.setattr(rfc_query, "generate_answer", answer_generator.generate_answer)
+
+    def no_ollama_chat(url, body, timeout):
+        raise AssertionError("the Ollama answer model was called")
+
+    monkeypatch.setattr(answer_generator, "_post_chat", no_ollama_chat)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+
+    class Configured:
+        outcomes: ClassVar[list[object]] = []
+        clients: ClassVar[list[FakeClient]] = []
+
+        @staticmethod
+        def requests():
+            return [request for client in Configured.clients for request in client.requests]
+
+    Configured.outcomes = [_anthropic_reply(GOOD, model="claude-haiku-5-5") for _ in range(4)]
+    Configured.clients = []
+
+    def fake_client(api_key, timeout_seconds):
+        assert (api_key, timeout_seconds) == (KEY, 60)
+        client = FakeClient(Configured.outcomes)
+        Configured.clients.append(client)
+        return client
+
+    monkeypatch.setattr(anthropic_model, "_client", fake_client)
+    return Configured
+
+
+def test_configured_anthropic_model_from_the_scenario(run, configured, capsys):
+    """The check request goes first, then every question, through one client."""
+    assert run.main("--output", run.output) == 0
+    out, _ = capsys.readouterr()
+    assert out.splitlines()[0].startswith(
+        f"Answer scores for 3 questions, from {os.path.join(run.data_dir, paths.INDEX_FILE)}, with "
+        "anthropic:claude-haiku-5-5 (claude-haiku-5-5) and 3 passages per query"
+    )
+    assert len(configured.clients) == 1
+    requests_sent = configured.requests()
+    assert len(requests_sent) == 4
+    assert "What does a 404 status code mean?" in requests_sent[0]["messages"][0]["content"]
+    assert all(request["thinking"] == {"type": "disabled"} for request in requests_sent)
+    assert run.model_list_calls == 0
+    _, *questions = run.lines()
+    assert [q["outcome"] for q in questions] == ["correct", "correct", "answered"]
+
+
+def test_configured_anthropic_model_recorded_from_the_scenario(run, configured):
+    assert run.main("--output", run.output) == 0
+    header = run.lines()[0]
+    assert (header["model"], header["model_digest"]) == ("claude-haiku-5-5", None)
+    assert {key: header[key] for key in header if key.startswith("answer_")} == {
+        "answer_provider": "anthropic",
+        "answer_model_version": "claude-haiku-5-5",
+        "answer_reasoning": {"thinking": {"type": "disabled"}, "effort": "low"},
+        "answer_temperature": None,
+        "answer_max_tokens": 512,
+    }
+    assert header["ollama_base_url"] == "http://localhost:11434"
+
+
+def test_configured_settings_match_the_candidates(run, configured):
+    """The configured model records what change 7's run of the same model recorded."""
+    assert run.main("--output", run.output) == 0
+    header = run.lines()[0]
+    candidate = answer_models.candidate("anthropic", "claude-haiku-5-5")
+    assert header["answer_reasoning"] == dict(candidate.reasoning)
+    assert header["answer_max_tokens"] == candidate.max_tokens(512)
+
+
+def test_configured_models_key_rejected_from_the_scenario(run, configured, capsys):
+    import anthropic
+
+    configured.outcomes[:] = [_status_error(anthropic, "AuthenticationError", 401, "invalid x-api-key")]
+    assert run.main("--output", run.output) == 1
+    err = capsys.readouterr().err
+    assert "The check request failed: Anthropic refused the key in ANTHROPIC_API_KEY (HTTP 401)" in err
+    assert not os.path.exists(run.output)
+
+
+def test_configured_models_key_not_set_from_the_scenario(run, configured, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert run.main("--output", run.output) == 1
+    assert "Set ANTHROPIC_API_KEY to your Anthropic API key" in capsys.readouterr().err
+    assert configured.clients == []
+    assert not os.path.exists(run.output)
+    assert run.sent == {}
+
+
+def test_configured_models_tokens_recorded_from_the_scenario(run, configured):
+    configured.outcomes[:] = [
+        _anthropic_reply(GOOD, model="claude-haiku-5-5", input_tokens=2551, output_tokens=150)
+        for _ in range(4)
+    ]
+    assert run.main("--output", run.output) == 0
+    timings = run.lines()[1]["response"]["timings"]
+    assert (timings["prompt_tokens"], timings["answer_tokens"], timings["model_load_ms"]) == (2551, 150, None)
+    assert isinstance(timings["generation_ms"], int)
+
+
+def test_a_named_candidate_still_answers_when_anthropic_is_configured(run, configured, hosted):
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
+    assert configured.clients == []
+    assert run.lines()[0]["answer_provider"] == "openai"

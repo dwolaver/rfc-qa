@@ -141,12 +141,22 @@ in this order, because each depends on the ones before it:
    depended on change 1, so the choice was measured on the larger set; on change 5, because the
    chunk size sets how long each prompt is, which sets the cost; and on change 6, whose judge scored
    every candidate.
-8. **Switch the package to Claude Haiku 5.5**, so that `query()` answers with it in place of
-   `llama3.2`. Its backend moves into the package behind a provider setting in `query.toml`, with
-   the Anthropic SDK as a dependency, pinned to the version the comparison recorded where Anthropic
-   offers one. Its tokenizer needs its own `llm.chars_per_token`, measured with
-   `scripts/count_tokens.py`, and its own prompt budget. It has to work from both of step 8's cloud
-   providers. It depends on change 7, which chose it.
+8. **Switch the package to Claude Haiku 5.5** (complete), so that `query()` answers with it in
+   place of `llama3.2`. Its backend moved into the package behind `llm.provider` in `query.toml`,
+   `anthropic` by default, with `ollama` kept to answer locally. The Anthropic SDK is a dependency,
+   and the model ID is its own pin, since Anthropic offers no dated version of it.
+   - The key is read only from `ANTHROPIC_API_KEY`. The SDK's two retries handle a busy API, and a
+     declined answer fails as an invalid response.
+   - Its prompt budget isn't measured: `llm.anthropic.chars_per_token = 1.0` bounds every token at
+     one character or more, and `max_prompt_tokens = 100000` keeps each prompt within the model's
+     lower price tier. Five passages come to about 10,000 tokens.
+   - It works from any cloud through Anthropic's own API. Serving it through Bedrock or Vertex is
+     left to step 8.
+   - A default scoring run through the package matched change 7's request question for question
+     and [stated 147 of 274 facts](evaluation.md#choosing-claude-haiku-55), against 131, with all 20
+     out-of-corpus questions declined and no errors. 63 of the 100 answers differed from change 7's,
+     so a single run of Haiku is one sample of a noticeably varying result.
+   - It depended on change 7, which chose it.
 9. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
    out-of-corpus questions. It depends on change 8, because whether a model abstains depends on the
