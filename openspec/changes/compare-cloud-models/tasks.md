@@ -86,7 +86,7 @@
 Each step from here sends golden-set questions and public RFC passages to the providers. The owner
 sets the three keys in the shell. None goes in a file in the repository.
 
-- [ ] 6.1 From each vendor's docs on the day, fill in `CANDIDATES`: the small, fast model's ID, its
+- [x] 6.1 From each vendor's docs on the day, fill in `CANDIDATES`: the small, fast model's ID, its
   lowest reasoning setting, the temperature and the output limit (design Decision 3), with the date
   and the pages checked in a comment. Commit it before any candidate run.
 
@@ -95,19 +95,19 @@ sets the three keys in the shell. None goes in a file in the repository.
 
 ## 7. Run and compare
 
-- [ ] 7.1 Run `llama3.2` on the current index as the reference, then each candidate once, each with
+- [x] 7.1 Run `llama3.2` on the current index as the reference, then each candidate once, each with
   `--output` into `eval/experiments/compare-cloud-models/`. Verify that each run asked all 100
   questions and exited with status 0.
-- [ ] 7.2 Judge each run once with the default judge. Verify that each judged file names
+- [x] 7.2 Judge each run once with the default judge. Verify that each judged file names
   `mistral-large-4-0` with the calibrated version, and count any judge errors.
-- [ ] 7.3 Write the prices file from each vendor's price page on the day of the runs, with the pages
+- [x] 7.3 Write the prices file from each vendor's price page on the day of the runs, with the pages
   and the date. Verify that every candidate's model ID has a price.
-- [ ] 7.4 Run the comparison and save its output as
+- [x] 7.4 Run the comparison and save its output as
   `eval/experiments/compare-cloud-models-<date>.txt`. If the leader won on quality, write the limited
   sheets it names, have the owner grade them, and run the comparison again with `--hand-grades`,
   saving that output too. Verify that the saved output names the winner and whether it won on quality
   or on cost.
-- [ ] 7.5 Commit the runs, judged files, prices file and any sheets. Verify with `grep` that no
+- [x] 7.5 Commit the runs, judged files, prices file and any sheets. Verify with `grep` that no
   committed file names a home directory or contains a key.
 
 ## 8. Record the outcome

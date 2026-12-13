@@ -240,6 +240,29 @@ def test_the_leader_that_beats_both_wins_on_quality_and_asks_for_the_hand_check(
     assert "openai:model-a, 38 questions:" in out
 
 
+def test_the_hand_check_leaves_out_questions_a_run_didnt_answer(files, capsys):
+    # The leader declines q31-q34, where model-b states a fact; model-b declines q01-q02, and model-c
+    # declines everything.
+    a = files.run("model-a", [2] * 30 + [UNANSWERED] * 4 + [1] * 6)
+    b = files.run("model-b", [UNANSWERED] * 2 + [1] * 38)
+    c = files.run("model-c", [UNANSWERED] * 40)
+    prices = files.prices(model_a=(1, 4), model_b=(1, 4), model_c=(1, 4))
+    assert files.main(a, b, c, prices=prices) == 0
+    out = capsys.readouterr().out
+    assert "openai:model-a against openai:model-b: more facts on 30, fewer on 4" in out
+    assert "Decision: openai:model-a wins on quality: it beats every other candidate." in out
+    commands = [line.strip() for line in out.splitlines() if line.strip().startswith("python -m")]
+    # The test against model-c adds q35-q40 to the leader's deciding questions.
+    expected = [("model-a", ANSWERABLE[:30] + ANSWERABLE[34:]), ("model-b", ANSWERABLE[2:34])]
+    assert commands == [
+        f"python -m scripts.judge_answers sheet {recorded_path(str(files.tmp_path / f'{name}.jsonl'))} "
+        f"--output {recorded_path(str(files.tmp_path / f'{name}.hand-check.grades.toml'))} "
+        + " ".join(f"--question {question_id}" for question_id in questions)
+        for name, questions in expected
+    ]
+    assert "openai:model-c," not in out
+
+
 def test_the_leader_that_doesnt_beat_one_doesnt_win_on_quality(files, capsys):
     a_counts, b_counts = _against(20, 14)
     a = files.run("model-a", a_counts)

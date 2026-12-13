@@ -478,12 +478,19 @@ def hand_check_sheets(
     decision: Decision, entries: Mapping[str, Entry]
 ) -> list[tuple[Entry, tuple[str, ...]]]:
     """Each run to grade by hand and its deciding questions, in golden-set order: the winner's for every
-    test, then each other candidate's for its test."""
+    test, then each other candidate's for its test. A run's sheet leaves out the questions it didn't
+    answer: they state no facts with no verdict to check, and the sheet can't hold them. A run left with
+    none has no sheet."""
     tests = [test for test in decision.tests if test.leader == decision.winner]
     union = {question_id for test in tests for question_id in test.deciding}
     order = tests[0].answerable if tests else ()
     sheets = [(entries[decision.winner], tuple(question_id for question_id in order if question_id in union))]
-    return sheets + [(entries[test.other], test.deciding) for test in tests]
+    sheets += [(entries[test.other], test.deciding) for test in tests]
+    answered = [
+        (entry, tuple(question_id for question_id in questions if entry.verdicts.get(question_id)))
+        for entry, questions in sheets
+    ]
+    return [(entry, questions) for entry, questions in answered if questions]
 
 
 def hand_check_sheet_path(run_path: str) -> str:

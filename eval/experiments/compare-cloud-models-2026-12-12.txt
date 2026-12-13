@@ -1,0 +1,29 @@
+Answer models compared on 100 questions, 80 of them answerable with 274 facts, judged by mistral mistral-large-4-0 (mistral-large-4-0)
+Prices from eval/experiments/compare-cloud-models/prices.toml
+
+model                         role       facts stated      cited           declined      median ms  cost/question
+anthropic:claude-haiku-5-5    candidate  131/274 (0.48)    53/80 (0.66)    20/20 (1.00)       1364       $0.00031
+openai:gpt-5.4-mini           candidate  96/274 (0.35)     51/80 (0.64)    17/20 (0.85)        780       $0.00147
+google:gemini-3.5-flash-lite  candidate  77/274 (0.28)     41/80 (0.51)    20/20 (1.00)        720       $0.00063
+llama3.2                      reference  55/274 (0.20)     52/80 (0.65)    9/20 (0.45)         341              -
+
+Leader: anthropic:claude-haiku-5-5, with 131 facts stated
+
+Tests of the leader, a two-sided exact sign test on facts stated per answerable question, at
+p <= 0.05:
+  anthropic:claude-haiku-5-5 against openai:gpt-5.4-mini: more facts on 28, fewer on 7, p = 0.0005, beats
+  anthropic:claude-haiku-5-5 against google:gemini-3.5-flash-lite: more facts on 32, fewer on 3, p = 0.0000, beats
+
+Decision: anthropic:claude-haiku-5-5 wins on quality: it beats every other candidate.
+
+The hand check: write these sheets, grade every entry, then run this comparison again with
+--hand-grades SHEET for each of them.
+
+  anthropic:claude-haiku-5-5, 45 questions:
+    python -m scripts.judge_answers sheet eval/experiments/compare-cloud-models/anthropic-claude-haiku-5-5.jsonl --output eval/experiments/compare-cloud-models/anthropic-claude-haiku-5-5.hand-check.grades.toml --question api-error-details --question tcp-data-in-syn --question tls-application-protocol --question websocket-close --question http-header-format --question http-alt-services --question web-linking-resources --question http-status-code-429 --question tcp-explicit-congestion --question tcp-newreno-multiple-losses --question cookie-scope --question websocket-open-close --question tcp-selective-ack --question cookies-management --question patch-headers --question alpn-design-security --question tls-1-0-1-1-deprecated --question http3-qpack-head-of-line --question host-default-gateway-failure --question x509-ca-issuing-limits --question tls13-resumption --question http2-flow-control --question tcp-three-way-handshake --question http-encryption --question http1-status-codes --question http-valid-methods --question rfc5246-replaced --question rfc5681-slow-start --question rfc9325-tls-version-support --question tls12-first-message --question rfc4346-required-ciphers --question rfc-8312-congestion --question rfc-7540-client-upgrade --question rfc-6125-common-name-check --question cookies-cross-site-samesite --question cert-revocation-ocsp --question http3-discovery-https-records --question problem-details-multiple-errors --question dtls-voice-srtp --question tcp-syn-challenge-cookies --question tfo-socket-api-linux --question cert-hostname-match-ct --question cubic-window-growth-bbr --question link-relation-types-preload --question structured-field-definition-client-hints
+
+  openai:gpt-5.4-mini, 30 questions:
+    python -m scripts.judge_answers sheet eval/experiments/compare-cloud-models/openai-gpt-5.4-mini.jsonl --output eval/experiments/compare-cloud-models/openai-gpt-5.4-mini.hand-check.grades.toml --question api-error-details --question tcp-data-in-syn --question websocket-close --question http2-changes --question http3-control-stream-frames --question http-alt-services --question tcp-newreno-multiple-losses --question websocket-open-close --question tcp-selective-ack --question patch-headers --question alpn-design-security --question tls-1-0-1-1-deprecated --question http3-qpack-head-of-line --question host-default-gateway-failure --question x509-ca-issuing-limits --question tls13-resumption --question http2-flow-control --question http-encryption --question http1-status-codes --question http-valid-methods --question rfc9111-cached-response --question rfc5681-slow-start --question rfc4346-required-ciphers --question rfc-8312-congestion --question rfc-7540-client-upgrade --question rfc-6125-common-name-check --question http2-stream-grpc --question tcp-syn-challenge-cookies --question tfo-socket-api-linux --question structured-field-definition-client-hints
+
+  google:gemini-3.5-flash-lite, 24 questions:
+    python -m scripts.judge_answers sheet eval/experiments/compare-cloud-models/google-gemini-3.5-flash-lite.jsonl --output eval/experiments/compare-cloud-models/google-gemini-3.5-flash-lite.hand-check.grades.toml --question api-error-details --question tls-application-protocol --question http-header-format --question http2-changes --question http3-control-stream-frames --question http-status-code-429 --question tcp-explicit-congestion --question tcp-newreno-multiple-losses --question cookie-scope --question tcp-selective-ack --question cookies-management --question http3-qpack-head-of-line --question host-default-gateway-failure --question x509-ca-issuing-limits --question tcp-three-way-handshake --question http-encryption --question rfc5681-slow-start --question tls12-first-message --question rfc-8312-congestion --question rfc-6125-common-name-check --question cert-revocation-ocsp --question problem-details-multiple-errors --question dtls-voice-srtp --question tcp-syn-challenge-cookies
