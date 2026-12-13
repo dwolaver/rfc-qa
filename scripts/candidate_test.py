@@ -62,6 +62,12 @@ def sign_test_p(gained: int, lost: int) -> float:
     return sum(math.comb(n, k) for k in range(gained, n + 1)) / (1 << n)
 
 
+def two_sided_sign_test_p(more: int, fewer: int) -> float:
+    """The two-sided exact sign test: twice the chance of the larger count or more in more + fewer
+    tosses of a fair coin, at most 1. With no disagreements it is 1."""
+    return min(1.0, 2 * sign_test_p(max(more, fewer), min(more, fewer)))
+
+
 @dataclass(frozen=True)
 class GainsAndLosses:
     """The questions a candidate finds in the first :data:`NEAR_TOP` and the current choice doesn't

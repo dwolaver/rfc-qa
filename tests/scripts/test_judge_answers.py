@@ -13,7 +13,7 @@ from rfc_qa import paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.retrieval.keyword_index import build_index
-from scripts import hosted_judge, judge_answers, score_answers
+from scripts import hosted_judge, judge_answers, score_answers, score_retrieval
 from scripts.judge_answers import (
     CONTRADICTED,
     CORRECT,
@@ -563,6 +563,8 @@ def test_judge_prints_the_report_and_writes_the_judged_file(judging, capsys):
         "run": judging.run_path,
         "run_model": "llama3.2",
         "run_model_digest": RUN_DIGEST,
+        "run_answer_provider": "ollama",
+        "run_answer_model_version": None,
         "judge_provider": "ollama",
         "judge_model": "judge:14b",
         "judge_model_digest": JUDGE_DIGEST,
@@ -1790,3 +1792,147 @@ def test_judged_file_from_before_hosted_judges(judging, tmp_path, capsys):
     assert capsys.readouterr().out.startswith(
         f"Judge judge:14b (7cdf5a0187d5) against the hand grades in {sheet}"
     )
+
+
+# --- Runs answered by a hosted candidate (compare-cloud-models task 3.2) ---
+
+V040_RUN = os.path.join(score_retrieval.ROOT, "eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl")
+V040_SHEET = os.path.join(score_retrieval.ROOT, "eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml")
+
+
+@pytest.mark.parametrize(
+    ("header", "provider", "label"),
+    [
+        ({"model": "llama3.2"}, "ollama", "llama3.2"),
+        ({"model": "llama3.2", "answer_provider": "ollama"}, "ollama", "llama3.2"),
+        ({"model": "gpt-test", "answer_provider": "openai"}, "openai", "openai:gpt-test"),
+    ],
+)
+def test_a_run_without_a_provider_is_an_ollama_run(header, provider, label):
+    assert score_answers.answer_provider(header) == provider
+    assert score_answers.answer_model_label(header) == label
+
+
+def test_the_committed_v040_rescore_run_is_read_as_an_ollama_run(capsys):
+    with open(V040_RUN, encoding="utf-8") as file:
+        assert "answer_provider" not in json.loads(file.readline())
+    assert main(["grades", V040_SHEET, V040_RUN]) == 0
+    assert capsys.readouterr().out.startswith(
+        f"Answer correctness for {V040_RUN}, answered by llama3.2, from the hand grades in {V040_SHEET}"
+    )
+
+
+def test_a_hosted_run_is_named_by_its_provider(tmp_path, capsys):
+    with open(V040_RUN, encoding="utf-8") as file:
+        header, *rest = file.readlines()
+    hosted = {**json.loads(header), "model": "gpt-test", "model_digest": None, "answer_provider": "openai"}
+    run_path = tmp_path / "hosted.jsonl"
+    run_path.write_text(json.dumps(hosted) + "\n" + "".join(rest), encoding="utf-8")
+    assert main(["grades", V040_SHEET, str(run_path)]) == 0
+    assert "answered by openai:gpt-test," in capsys.readouterr().out.splitlines()[0]
+
+
+def test_a_hosted_runs_provider_and_version_are_in_the_judged_file(judging, capsys):
+    with open(judging.run_path, encoding="utf-8") as file:
+        header, *rest = file.readlines()
+    hosted = {
+        **json.loads(header),
+        "model": "gpt-test",
+        "model_digest": None,
+        "answer_provider": "openai",
+        "answer_model_version": "gpt-test-2026-12-01",
+    }
+    with open(judging.run_path, "w", encoding="utf-8") as file:
+        file.write(json.dumps(hosted) + "\n" + "".join(rest))
+    assert judging.main() == 0
+    assert "answered by openai:gpt-test," in capsys.readouterr().out.splitlines()[0]
+    judged = judging.lines()[0]
+    assert (judged["run_model"], judged["run_model_digest"]) == ("gpt-test", None)
+    assert (judged["run_answer_provider"], judged["run_answer_model_version"]) == (
+        "openai",
+        "gpt-test-2026-12-01",
+    )
+
+
+# --- Sheets for named questions (compare-cloud-models task 4.1) ---
+
+
+def _limited_sheet(judging, tmp_path, *ids, name="limited.toml"):
+    output = tmp_path / name
+    named = [arg for question_id in ids for arg in ("--question", question_id)]
+    code = main(
+        ["sheet", judging.run_path, "--golden", str(judging.golden_path), "--output", str(output), *named]
+    )
+    return code, output
+
+
+def test_a_sheet_for_named_questions_holds_only_their_entries(judging, tmp_path, capsys):
+    code, output = _limited_sheet(judging, tmp_path, "resumption")
+    assert code == 0
+    assert capsys.readouterr().out == f"Grading sheet with 1 facts to grade saved to {output}\n"
+    sheet = tomllib.loads(output.read_text(encoding="utf-8"))
+    assert sheet["questions"] == ["resumption"]
+    assert sheet["run_sha256"] == _sha256(judging.run_path)
+    assert [(entry["id"], entry["fact"]) for entry in sheet["grade"]] == [("resumption", 1)]
+
+
+def test_a_sheet_for_two_named_questions_keeps_the_runs_order(judging, tmp_path, capsys):
+    code, output = _limited_sheet(judging, tmp_path, "resumption", "not-found", "resumption")
+    assert code == 0
+    sheet = tomllib.loads(output.read_text(encoding="utf-8"))
+    assert sheet["questions"] == ["resumption", "not-found"]
+    assert [(entry["id"], entry["fact"]) for entry in sheet["grade"]] == [
+        ("not-found", 1),
+        ("not-found", 2),
+        ("resumption", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("question_id", "message"),
+    [
+        ("no-such-question", "Question 'no-such-question' isn't in the golden set."),
+        ("abstained", "Question 'abstained' wasn't answered in the run, so it has no facts to grade."),
+        ("quic", "Question 'quic' wasn't answered in the run, so it has no facts to grade."),
+    ],
+)
+def test_a_named_question_with_no_facts_to_grade_writes_no_sheet(
+    judging, tmp_path, capsys, question_id, message
+):
+    code, output = _limited_sheet(judging, tmp_path, "not-found", question_id)
+    assert code == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [message, "No sheet was written."]
+    assert not output.exists()
+
+
+def test_a_named_question_not_in_the_run_writes_no_sheet(judging, tmp_path, capsys):
+    lines = [line for line in RUN_LINES if line.get("id") != "resumption"]
+    with open(judging.run_path, "w", encoding="utf-8") as file:
+        file.write("".join(json.dumps(line) + "\n" for line in lines))
+    code, output = _limited_sheet(judging, tmp_path, "resumption")
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Question 'resumption' isn't in the run.",
+        "No sheet was written.",
+    ]
+    assert not output.exists()
+
+
+def test_grades_and_compare_refuse_a_limited_sheet(judging, tmp_path, capsys):
+    assert judging.main() == 0
+    _, sheet = _limited_sheet(judging, tmp_path, "resumption")
+    _grade(sheet, CONTRADICTED)
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        f"{str(sheet)!r} grades only the questions ['resumption'], but every fact of the run needs a grade "
+        "here. No correctness was reported."
+    ]
+    assert _compare(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.endswith("Nothing was compared.\n")

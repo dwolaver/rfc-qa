@@ -108,8 +108,8 @@ in this order, because each depends on the ones before it:
    [The rebuilt index reproduces the comparison](evaluation.md#switching-to-embeddinggemma) rank
    for rank: hit@5 60/80, MRR 0.52, trap rate 2/16. In one `llama3.2` answer run, 52/80 answers cite
    an expected section, against 44/80 in the v0.4.0 rescore, but only 9/20 out-of-corpus questions
-   are declined, against 14/20. Change 8 tunes abstention, after change 7 chooses the model that
-   serves answers.
+   are declined, against 14/20. Change 9 tunes abstention, on the model change 7 chose and change 8
+   switches to.
 5. **Choose the chunk size** (complete), comparing five sizes from 880 to 2,640 characters, each in
    its own index, with the exact sign test in a fixed order. [1,760 characters
    stays](evaluation.md#five-sizes-on-80-questions): 880, tested first, found 2 questions in the
@@ -129,20 +129,30 @@ in this order, because each depends on the ones before it:
    [Mistral's `mistral-large-4-0` passed](evaluation.md#calibration-results), first of three in a
    fixed order: agreement 224/259 and 227/259, contradiction recall 21/24 in both runs. It is now the
    default judge. 23 of the 259 verdicts changed between its two runs.
-7. **Choose the cloud model:** a hosted API. A GPU node is ruled out by cost, and a small CPU model
-   was dropped by choice, not measured. Three candidates, from Anthropic, OpenAI and Google, are each
-   called through their vendor's own SDK, so what is measured is what would be served, and only the
-   winner's backend stays in the package. The choice has to work from both of step 8's cloud
-   providers. It depends on change 1, so the choice is measured on the larger set; on change 5,
-   because the chunk size sets how long each prompt is, which sets the cost; and on change 6, whose
-   judge scores every candidate. Its tokenizer needs its own `llm.chars_per_token`, measured with
-   `scripts/count_tokens.py`.
-8. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
+7. **Compare the cloud models** (complete): a hosted API. A GPU node is ruled out by cost, and a
+   small CPU model was dropped by choice, not measured. Three candidates, each vendor's small, fast
+   tier at its lowest reasoning setting, were called through their vendor's own SDK, so what was
+   measured is what would be served. A rule fixed beforehand picked the candidate stating the most
+   facts if a two-sided exact sign test showed it beats the others, and otherwise the cheapest.
+   [Anthropic's Claude Haiku 5.5 wins on quality](evaluation.md#choosing-claude-haiku-55): 131 of 274
+   facts stated, against 96 for `gpt-5.4-mini` and 77 for `gemini-3.5-flash-lite` (p = 0.0005 and
+   p < 0.0001). The owner's hand grades of the deciding questions confirmed it. It is also the
+   cheapest, at about $0.0003 a question, and it declined all 20 out-of-corpus questions. It
+   depended on change 1, so the choice was measured on the larger set; on change 5, because the
+   chunk size sets how long each prompt is, which sets the cost; and on change 6, whose judge scored
+   every candidate.
+8. **Switch the package to Claude Haiku 5.5**, so that `query()` answers with it in place of
+   `llama3.2`. Its backend moves into the package behind a provider setting in `query.toml`, with
+   the Anthropic SDK as a dependency, pinned to the version the comparison recorded where Anthropic
+   offers one. Its tokenizer needs its own `llm.chars_per_token`, measured with
+   `scripts/count_tokens.py`, and its own prompt budget. It has to work from both of step 8's cloud
+   providers. It depends on change 7, which chose it.
+9. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
    passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 7, because whether a model abstains depends on the
-   model, so it is tuned on the one that will serve answers.
-9. **A release and its baseline.** It depends on changes 1 to 8, and it is where deep evaluation
-   starts.
+   out-of-corpus questions. It depends on change 8, because whether a model abstains depends on the
+   model, so it is tuned on the one that serves answers.
+10. **A release and its baseline.** It depends on changes 1 to 9, and it is where deep evaluation
+    starts.
 
 ## Steps 5 to 10: serving and deploying
 

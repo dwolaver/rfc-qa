@@ -1,0 +1,23 @@
+Answer models compared on 100 questions, 80 of them answerable with 274 facts, judged by mistral mistral-large-4-0 (mistral-large-4-0)
+Prices from eval/experiments/compare-cloud-models/prices.toml
+
+model                         role       facts stated      cited           declined      median ms  cost/question
+anthropic:claude-haiku-5-5    candidate  131/274 (0.48)    53/80 (0.66)    20/20 (1.00)       1364       $0.00031
+openai:gpt-5.4-mini           candidate  96/274 (0.35)     51/80 (0.64)    17/20 (0.85)        780       $0.00147
+google:gemini-3.5-flash-lite  candidate  77/274 (0.28)     41/80 (0.51)    20/20 (1.00)        720       $0.00063
+llama3.2                      reference  55/274 (0.20)     52/80 (0.65)    9/20 (0.45)         341              -
+
+Leader: anthropic:claude-haiku-5-5, with 131 facts stated
+
+Tests of the leader, a two-sided exact sign test on facts stated per answerable question, at
+p <= 0.05:
+  anthropic:claude-haiku-5-5 against openai:gpt-5.4-mini: more facts on 28, fewer on 7, p = 0.0005, beats
+  anthropic:claude-haiku-5-5 against google:gemini-3.5-flash-lite: more facts on 32, fewer on 3, p = 0.0000, beats
+
+Decision: anthropic:claude-haiku-5-5 wins on quality: it beats every other candidate.
+
+With the hand grades in place of the judge's verdicts on the deciding questions:
+  anthropic:claude-haiku-5-5 against openai:gpt-5.4-mini: more facts on 27, fewer on 4, p = 0.0000, beats
+  anthropic:claude-haiku-5-5 against google:gemini-3.5-flash-lite: more facts on 35, fewer on 4, p = 0.0000, beats
+
+Decision: anthropic:claude-haiku-5-5 wins on quality, and the hand grades confirmed it.

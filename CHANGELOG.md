@@ -42,6 +42,22 @@ All notable changes to this project are recorded here. The format follows
 - Calibration results on the v0.4.0 rescore's 259 hand-graded facts, in
   [Evaluation](docs/evaluation.md#calibration-results). Mistral's `mistral-large-4-0` passed in both
   of two runs, with agreement of 224 and 227 out of 259 and 21 of 24 contradictions caught in each.
+- `scripts.score_answers --answer-model PROVIDER:MODEL`, which has a hosted model, at `anthropic`,
+  `openai` or `google`, answer the golden set through `query()` in place of the configured model, as
+  [Scoring a hosted candidate](docs/evaluation.md#scoring-a-hosted-candidate) describes. Each provider
+  is called through its vendor's SDK, installed by `requirements-dev.txt` only, with the key from its
+  environment variable, and only the candidates fixed in `scripts/answer_models.py` are accepted.
+- `scripts/compare_answer_models.py`, which chooses among judged candidate runs by facts stated, with
+  cost as the tie-breaker, under a two-sided exact sign test, and checks a quality win against hand
+  grades, as [Comparing answer models](docs/evaluation.md#comparing-answer-models) describes.
+- `scripts.judge_answers sheet --question ID`, repeatable, which writes a grading sheet holding only
+  the named questions, for the hand check of a comparison of answer models.
+- The cloud answer model comparison, in
+  [Choosing Claude Haiku 5.5](docs/evaluation.md#choosing-claude-haiku-55). Anthropic's
+  `claude-haiku-5-5` stated 131 of 274 facts, against 96 for OpenAI's `gpt-5.4-mini` and 77 for
+  Google's `gemini-3.5-flash-lite`, and beat both by the test. The owner's hand grades of the
+  deciding questions confirmed it. It is also the cheapest per question. The package still answers
+  with `llama3.2` until the next change switches it.
 
 ### Changed
 
@@ -90,6 +106,9 @@ All notable changes to this project are recorded here. The format follows
 - `scripts.judge_answers judge` uses `mistral-large-4-0` at Mistral when neither `--judge-model` nor
   `--judge-provider` is given, which needs `MISTRAL_API_KEY` set. A local judge still runs with
   `--judge-model`.
+- A run file records the answer model's provider in `answer_provider`, `ollama` for the configured
+  model. A hosted candidate's run also records the version the provider reports, its reasoning
+  setting, temperature and output limit, and has no digest. Runs written earlier read as Ollama runs.
 
 ### Fixed
 

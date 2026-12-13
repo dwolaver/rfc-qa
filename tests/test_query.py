@@ -118,7 +118,7 @@ def setup(tmp_path, monkeypatch, data_dir):
             answer_tokens=49,
         )
 
-    def fake_generate(question, chunks, settings):
+    def fake_generate(question, chunks, settings, model=None):
         Setup.calls.append((question, [c.chunk_id for c in chunks], settings))
         if Setup.error is not None:
             raise Setup.error
@@ -198,7 +198,9 @@ def test_selected_directory_without_query_config_does_not_use_the_packaged_copy(
 def _spy_on_index_path(monkeypatch):
     """Record the index path a query is answered from, stopping the query there."""
     used = []
-    monkeypatch.setattr(query, "_answer", lambda user_query, config, index_path: used.append(index_path))
+    monkeypatch.setattr(
+        query, "_answer", lambda user_query, config, index_path, answer_model: used.append(index_path)
+    )
     return used
 
 
@@ -873,3 +875,118 @@ def test_main_v_failure_ends_with_the_error_once(setup, capsys):
     assert other == ["Can't reach Ollama. Start Ollama."]
     assert captured.err.endswith("Can't reach Ollama. Start Ollama.\n")
     assert captured.out == ""
+
+
+# --- A supplied answer model (compare-cloud-models task 1.2) ---
+
+
+class FakeAnswerModel:
+    """An answer model a program supplies, replying with ``reply`` or raising it."""
+
+    description = "'candidate' at a provider"
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def answer(self, messages, schema, max_tokens):
+        self.calls.append((messages, schema, max_tokens))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+@pytest.fixture
+def no_ollama_chat(monkeypatch):
+    """Fail the test if the configured Ollama model is asked."""
+
+    def fail(url, body, timeout):
+        raise AssertionError("the configured model was called")
+
+    monkeypatch.setattr(answer_generator, "_post_chat", fail)
+
+
+def _supplied(output, **counts):
+    return FakeAnswerModel(answer_generator.ModelReply(json.dumps(output), **counts))
+
+
+def test_supplied_model_answers_from_the_same_passages(tmp_path, monkeypatch, data_dir, no_ollama_chat):
+    retrieved: list[Chunk] = []
+    real_retrieve = retriever.retrieve
+
+    def spy(*args, **kwargs):
+        results = real_retrieve(*args, **kwargs)
+        retrieved.extend(result.chunk for result in results)
+        return results
+
+    monkeypatch.setattr(retriever, "retrieve", spy)
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    model = _supplied(
+        {"found": True, "answer": "Not found.", "citations": ["P1"]}, prompt_tokens=2400, answer_tokens=180
+    )
+    question = "What does a 404 status code mean?"
+    response = run_query(question, answer_model=model)
+    assert len(retrieved) == 2
+    assert model.calls == [
+        (answer_generator.build_messages(question, retrieved), answer_generator._ANSWER_SCHEMA, 512)
+    ]
+    assert (response.success, response.found, response.answer) == (True, True, "Not found.")
+    assert [c.chunk_id for c in response.citations] == [retrieved[0].chunk_id]
+    assert response.timings is not None
+    assert (response.timings.prompt_tokens, response.timings.answer_tokens) == (2400, 180)
+
+
+def test_supplied_models_answer_with_no_passage_sent_is_rejected(
+    tmp_path, monkeypatch, data_dir, no_ollama_chat
+):
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    model = _supplied({"found": True, "answer": "BGP.", "citations": ["P7"]})
+    response = run_query("What does a 404 status code mean?", answer_model=model)
+    assert (response.success, response.found, response.answer_rejected) == (True, False, True)
+    assert response.citations == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ModelUnavailableError("provider down"), QueryErrorCode.MODEL_UNAVAILABLE),
+        (ModelResponseError("not the answer"), QueryErrorCode.MODEL_INVALID_RESPONSE),
+    ],
+)
+def test_supplied_models_failures_are_model_failures(
+    tmp_path, monkeypatch, data_dir, no_ollama_chat, error, code
+):
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    response = run_query("What does a 404 status code mean?", answer_model=FakeAnswerModel(error))
+    assert (response.success, response.error_code, response.error_string) == (False, code, str(error))
+
+
+def test_supplied_models_reply_that_isnt_an_answer_is_an_invalid_response(
+    tmp_path, monkeypatch, data_dir, no_ollama_chat
+):
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    model = FakeAnswerModel(answer_generator.ModelReply("Sure! Here is the answer."))
+    response = run_query("What does a 404 status code mean?", answer_model=model)
+    assert (response.success, response.error_code) == (False, QueryErrorCode.MODEL_INVALID_RESPONSE)
+
+
+def test_without_a_supplied_model_ollama_answers(tmp_path, monkeypatch, data_dir):
+    sent = []
+
+    class OllamaReply:
+        status_code = 200
+
+        def json(self):
+            return {
+                "message": {"content": json.dumps({"found": True, "answer": "Gone.", "citations": ["P1"]})}
+            }
+
+    def fake_post(url, body, timeout):
+        sent.append((url, body["model"]))
+        return OllamaReply()
+
+    monkeypatch.setattr(answer_generator, "_post_chat", fake_post)
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    response = run_query("What does a 404 status code mean?")
+    assert sent == [("http://localhost:11434/api/chat", "llama3.2")]
+    assert (response.success, response.found, response.answer) == (True, True, "Gone.")

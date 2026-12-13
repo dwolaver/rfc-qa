@@ -25,7 +25,7 @@ import logging
 import os
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import IO, Any
@@ -40,7 +40,14 @@ from rfc_qa.query import load_query_config
 from scripts import hosted_judge
 from scripts.hosted_judge import HostedJudgeError, HostedSettings
 from scripts.score_answers import CORRECT as CITED_CORRECT
-from scripts.score_answers import WRONG_CITE, ScoringError, commit_state, model_digest
+from scripts.score_answers import (
+    WRONG_CITE,
+    ScoringError,
+    answer_model_label,
+    answer_provider,
+    commit_state,
+    model_digest,
+)
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
@@ -615,11 +622,13 @@ def format_sheet(
     run_sha256: str,
     selected: Sequence[tuple[RunAnswer, Question]],
     carried: CarriedGrades | None = None,
+    limited_to: Sequence[str] | None = None,
 ) -> str:
     """The grading sheet for a run: one entry per fact that ``judge`` would judge.
 
     Each verdict is empty, or with ``carried`` the earlier sheet's verdict for the same fact of the same
-    question when the run's answer is the same, word for word.
+    question when the run's answer is the same, word for word. ``limited_to`` names the questions a
+    sheet was limited to, which its header records.
     """
     grades: list[str] = []
     for answer, question in selected:
@@ -642,6 +651,11 @@ def format_sheet(
         f"run = {_toml_string(os.path.basename(run_path))}",
         f'run_sha256 = "{run_sha256}"',
     ]
+    if limited_to is not None:
+        lines += [
+            "# Limited to these questions, so `grades` and `compare` refuse it.",
+            f"questions = [{', '.join(_toml_string(question_id) for question_id in limited_to)}]",
+        ]
     if not grades:
         # With no facts to grade there are no [[grade]] entries, so say so, and the sheet still reads as one.
         lines.append("grade = []")
@@ -654,6 +668,40 @@ def format_sheet(
             f'sha256 = "{carried.sha256}"',
         ]
     return "\n".join(lines + grades) + "\n"
+
+
+def limit_questions(
+    selected: Sequence[tuple[RunAnswer, Question]],
+    answers: Sequence[RunAnswer],
+    golden_ids: Collection[str],
+    named: Sequence[str],
+) -> tuple[list[tuple[RunAnswer, Question]], list[str]]:
+    """The named questions' entries, in the run's order, or every named question that has no facts to
+    grade: one the golden set doesn't have, or one the run didn't answer."""
+    judged = {answer.id for answer, question in selected if is_judged(question, answer.outcome)}
+    in_run = {answer.id for answer in answers}
+    problems = []
+    for question_id in dict.fromkeys(named):
+        if question_id not in golden_ids:
+            problems.append(f"Question {question_id!r} isn't in the golden set.")
+        elif question_id not in in_run:
+            problems.append(f"Question {question_id!r} isn't in the run.")
+        elif question_id not in judged:
+            problems.append(
+                f"Question {question_id!r} wasn't answered in the run, so it has no facts to grade."
+            )
+    wanted = set(named)
+    return [(answer, question) for answer, question in selected if answer.id in wanted], problems
+
+
+def limited_sheet_error(path: str, sheet: dict[str, Any]) -> str | None:
+    """Why ``grades`` and ``compare`` refuse a sheet limited to some questions, or ``None``."""
+    if "questions" not in sheet:
+        return None
+    return (
+        f"{path!r} grades only the questions {sheet['questions']}, but every fact of the run needs a grade "
+        "here."
+    )
 
 
 def default_sheet_path(run_path: str) -> str:
@@ -937,6 +985,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="A fully graded sheet of an earlier run. Its verdicts are carried over for each answer that "
         "is the same, word for word, so only changed answers are left to grade.",
     )
+    sheet.add_argument(
+        "--question",
+        dest="questions",
+        action="append",
+        metavar="ID",
+        help="Limit the sheet to this question's facts. Repeat it for more questions. `grades` and "
+        "`compare` refuse a limited sheet.",
+    )
     _add_golden_argument(sheet)
     add_verbose_argument(sheet)
 
@@ -1067,6 +1123,8 @@ def run_judge(args: argparse.Namespace) -> int:
                 "run_sha256": file_sha256(args.run),
                 "run_model": run.get("model"),
                 "run_model_digest": run.get("model_digest"),
+                "run_answer_provider": answer_provider(run),
+                "run_answer_model_version": run.get("answer_model_version"),
                 **judge_fields,
                 "commit": commit,
                 "working_tree_changed": changed,
@@ -1075,7 +1133,7 @@ def run_judge(args: argparse.Namespace) -> int:
             },
         )
         print(
-            f"Answer correctness for {args.run}, answered by {run.get('model')}, "
+            f"Answer correctness for {args.run}, answered by {answer_model_label(run)}, "
             f"judged by {judge_label(provider, judge_model)} ({shown_version})"
         )
         print()
@@ -1117,7 +1175,16 @@ def run_sheet(args: argparse.Namespace) -> int:
     except (GoldenSetError, JudgingError) as exc:
         return report_error(exc)
     selected, _ = select_questions(answers, {question.id: question for question in questions})
-    text = format_sheet(args.run, run_sha256, selected, carried)
+    named = list(dict.fromkeys(args.questions)) if args.questions else None
+    if named is not None:
+        selected, problems = limit_questions(
+            selected, answers, {question.id for question in questions}, named
+        )
+        if problems:
+            for message in problems:
+                report_error(message)
+            return report_error("No sheet was written.")
+    text = format_sheet(args.run, run_sha256, selected, carried, named)
     entries = sum(len(q.graded_facts()) for answer, q in selected if is_judged(q, answer.outcome))
     filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
     try:
@@ -1144,6 +1211,9 @@ def run_compare(args: argparse.Namespace) -> int:
         header, verdicts = read_judged(args.judged)
     except (GoldenSetError, JudgingError) as exc:
         return report_error(exc)
+    limited = limited_sheet_error(args.sheet, sheet)
+    if limited is not None:
+        return report_error(f"{limited} Nothing was compared.")
     if header.get("run_sha256") != sheet["run_sha256"]:
         graded, judged = sheet.get("run"), header.get("run")
         return report_error(
@@ -1179,6 +1249,9 @@ def run_grades(args: argparse.Namespace) -> int:
         same_run = file_sha256(args.run) == sheet["run_sha256"]
     except (GoldenSetError, JudgingError) as exc:
         return report_error(exc)
+    limited = limited_sheet_error(args.sheet, sheet)
+    if limited is not None:
+        return report_error(f"{limited} No correctness was reported.")
     selected, out_of_corpus = select_questions(answers, {question.id: question for question in questions})
     graded, problems = grade_run(sheet, selected)
     if graded is None:
@@ -1187,7 +1260,7 @@ def run_grades(args: argparse.Namespace) -> int:
         return report_error("No correctness was reported.")
 
     print(
-        f"Answer correctness for {args.run}, answered by {run.get('model')}, "
+        f"Answer correctness for {args.run}, answered by {answer_model_label(run)}, "
         f"from the hand grades in {args.sheet}"
     )
     if same_run:

@@ -1,15 +1,19 @@
-"""Ask the local model to answer a question from retrieved RFC passages, and check its citations.
+"""Ask a model to answer a question from retrieved RFC passages, and check its citations.
 
 Passages are labeled ``P1``, ``P2`` and so on in the prompt, and cited labels are mapped back to
 chunks here. A citation check proves that a cited passage was retrieved. It can't prove that the
 passage supports the answer, which the golden question set measures separately.
+
+The model call is an :class:`AnswerModel` step. The package's one step is :class:`OllamaModel`, the
+configured local model. A program that evaluates another model, such as answer scoring, can supply
+its own step: it gets the same messages and answer schema, and its reply is checked the same way.
 """
 
 import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 import requests
 
@@ -47,6 +51,35 @@ class ModelSettings:
     num_ctx: int
     max_answer_tokens: int
     timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class ModelReply:
+    """What a model step returns: the reply's text, which should hold the structured answer, and what
+    the model reported about the call. Each count and time is ``None`` when it wasn't reported."""
+
+    text: str
+    prompt_tokens: int | None = None
+    answer_tokens: int | None = None
+    generation_ms: int | None = None
+    model_load_ms: int | None = None
+
+
+class AnswerModel(Protocol):
+    """One model call: send ``messages`` and get back a reply that follows ``schema``, of at most
+    ``max_tokens`` answer tokens.
+
+    A step raises :class:`ModelUnavailableError` when the model can't be reached or refuses the
+    request, and :class:`ModelResponseError` when its reply can't be used. ``description`` names the
+    model for the debug log.
+    """
+
+    @property
+    def description(self) -> str: ...
+
+    def answer(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int
+    ) -> ModelReply: ...
 
 
 @dataclass(frozen=True)
@@ -89,20 +122,6 @@ def build_messages(question: str, chunks: Sequence[Chunk]) -> list[dict[str, str
     ]
 
 
-def _request_body(question: str, chunks: Sequence[Chunk], settings: ModelSettings) -> dict[str, Any]:
-    return {
-        "model": settings.model,
-        "messages": build_messages(question, chunks),
-        "format": _ANSWER_SCHEMA,
-        "stream": False,
-        "options": {
-            "temperature": 0,
-            "num_ctx": settings.num_ctx,
-            "num_predict": settings.max_answer_tokens,
-        },
-    }
-
-
 def _post_chat(url: str, body: dict[str, Any], timeout: float) -> requests.Response:
     """Send one chat request to Ollama. This is the only network call, so tests replace it."""
     return requests.post(url, json=body, timeout=timeout)
@@ -117,41 +136,94 @@ def _ollama_error(response: requests.Response) -> str:
     return error if isinstance(error, str) else str(error)
 
 
-def _call_model(question: str, chunks: Sequence[Chunk], settings: ModelSettings) -> dict[str, Any]:
-    url = settings.base_url.rstrip("/") + "/api/chat"
-    logger.debug("Asking model %r at %s with %d passages", settings.model, url, len(chunks))
-    try:
-        response = _post_chat(url, _request_body(question, chunks, settings), settings.timeout_seconds)
-    except requests.Timeout as exc:
-        raise ModelUnavailableError(
-            f"Ollama didn't respond within {settings.timeout_seconds} seconds."
-        ) from exc
-    except requests.RequestException as exc:
-        raise ModelUnavailableError(
-            f"Can't reach Ollama at {settings.base_url}. Start Ollama, for example with `ollama serve`."
-        ) from exc
+def _int_or_none(value: object) -> int | None:
+    """Return ``value`` if it's an integer, otherwise ``None``. Ollama's counts are optional."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
-    if response.status_code == 404 and "not found" in _ollama_error(response):
-        raise ModelUnavailableError(
-            f"Model {settings.model!r} isn't installed in Ollama. Run `ollama pull {settings.model}`."
+
+def _to_ms(nanoseconds: int | None) -> int | None:
+    return None if nanoseconds is None else round(nanoseconds / _NANOSECONDS_PER_MS)
+
+
+@dataclass(frozen=True)
+class OllamaModel:
+    """The configured local model, asked through Ollama's chat API at temperature 0."""
+
+    settings: ModelSettings
+
+    @property
+    def url(self) -> str:
+        return self.settings.base_url.rstrip("/") + "/api/chat"
+
+    @property
+    def description(self) -> str:
+        return f"{self.settings.model!r} at {self.url}"
+
+    def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
+        payload = self._chat(messages, schema, max_tokens)
+        prompt_tokens = payload.get("prompt_eval_count")
+        if isinstance(prompt_tokens, int) and prompt_tokens >= self.settings.num_ctx:
+            raise ModelResponseError(
+                f"The prompt used {prompt_tokens} tokens, reaching the {self.settings.num_ctx}-token context "
+                "window, so it may have been cut short."
+            )
+        message = payload.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise ModelResponseError("The model's output isn't valid JSON.")
+        generation_ns = [payload.get("prompt_eval_duration"), payload.get("eval_duration")]
+        return ModelReply(
+            text=content,
+            prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+            answer_tokens=payload.get("eval_count") if isinstance(payload.get("eval_count"), int) else None,
+            generation_ms=_to_ms(sum(ns for ns in generation_ns if isinstance(ns, int)))
+            if any(isinstance(ns, int) for ns in generation_ns)
+            else None,
+            model_load_ms=_to_ms(_int_or_none(payload.get("load_duration"))),
         )
-    if response.status_code != 200:
-        raise ModelUnavailableError(f"Ollama returned HTTP {response.status_code}: {_ollama_error(response)}")
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise ModelResponseError("Ollama returned a response that isn't JSON.") from exc
-    if not isinstance(payload, dict):
-        raise ModelResponseError("Ollama returned a response that isn't a JSON object.")
-    return payload
+
+    def _chat(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int
+    ) -> dict[str, Any]:
+        settings = self.settings
+        body = {
+            "model": settings.model,
+            "messages": messages,
+            "format": schema,
+            "stream": False,
+            "options": {"temperature": 0, "num_ctx": settings.num_ctx, "num_predict": max_tokens},
+        }
+        try:
+            response = _post_chat(self.url, body, settings.timeout_seconds)
+        except requests.Timeout as exc:
+            raise ModelUnavailableError(
+                f"Ollama didn't respond within {settings.timeout_seconds} seconds."
+            ) from exc
+        except requests.RequestException as exc:
+            raise ModelUnavailableError(
+                f"Can't reach Ollama at {settings.base_url}. Start Ollama, for example with `ollama serve`."
+            ) from exc
+
+        if response.status_code == 404 and "not found" in _ollama_error(response):
+            raise ModelUnavailableError(
+                f"Model {settings.model!r} isn't installed in Ollama. Run `ollama pull {settings.model}`."
+            )
+        if response.status_code != 200:
+            raise ModelUnavailableError(
+                f"Ollama returned HTTP {response.status_code}: {_ollama_error(response)}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ModelResponseError("Ollama returned a response that isn't JSON.") from exc
+        if not isinstance(payload, dict):
+            raise ModelResponseError("Ollama returned a response that isn't a JSON object.")
+        return payload
 
 
-def _parse_answer(payload: dict[str, Any]) -> tuple[bool, str, list[str]]:
-    """Return (found, answer, labels) from the model's structured output, or raise."""
-    message = payload.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if not isinstance(content, str):
-        raise ModelResponseError("The model's output isn't valid JSON.")
+def parse_answer(content: str) -> tuple[bool, str, list[str]]:
+    """Return (found, answer, labels) from a model's structured output, or raise
+    :class:`ModelResponseError`."""
     try:
         output = json.loads(content)
     except ValueError as exc:
@@ -182,45 +254,34 @@ def _cited_chunks(labels: list[str], chunks: Sequence[Chunk]) -> list[Chunk]:
     return cited
 
 
-def _int_or_none(value: object) -> int | None:
-    """Return ``value`` if it's an integer, otherwise ``None``. Ollama's counts are optional."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _to_ms(nanoseconds: int | None) -> int | None:
-    return None if nanoseconds is None else round(nanoseconds / _NANOSECONDS_PER_MS)
-
-
-def generate_answer(question: str, chunks: Sequence[Chunk], settings: ModelSettings) -> GenerationResult:
+def generate_answer(
+    question: str, chunks: Sequence[Chunk], settings: ModelSettings, model: AnswerModel | None = None
+) -> GenerationResult:
     """Answer ``question`` from ``chunks`` and return a :class:`GenerationResult`.
+
+    ``model`` is the step that calls the model, by default :class:`OllamaModel` with ``settings``. It
+    is asked for at most ``settings.max_answer_tokens`` answer tokens.
 
     Raises :class:`ModelUnavailableError` or :class:`ModelResponseError` when no usable answer comes
     back. An answer with no valid citations, or a blank one, is returned as not found, without its
     text, and marked as rejected.
     """
-    payload = _call_model(question, chunks, settings)
-    prompt_tokens = payload.get("prompt_eval_count")
-    if isinstance(prompt_tokens, int) and prompt_tokens >= settings.num_ctx:
-        raise ModelResponseError(
-            f"The prompt used {prompt_tokens} tokens, reaching the {settings.num_ctx}-token context window, "
-            "so it may have been cut short."
-        )
-    found, answer, labels = _parse_answer(payload)
+    step = OllamaModel(settings) if model is None else model
+    logger.debug("Asking model %s with %d passages", step.description, len(chunks))
+    reply = step.answer(build_messages(question, chunks), _ANSWER_SCHEMA, settings.max_answer_tokens)
+    found, answer, labels = parse_answer(reply.text)
     cited = _cited_chunks(labels, chunks) if found else []
     is_answered = found and bool(cited) and bool(answer.strip())
 
-    generation_ns = [payload.get("prompt_eval_duration"), payload.get("eval_duration")]
     result = GenerationResult(
         found=is_answered,
         answer=answer.strip() if is_answered else None,
         cited=cited if is_answered else [],
         answer_rejected=found and not is_answered,
-        model_load_ms=_to_ms(_int_or_none(payload.get("load_duration"))),
-        generation_ms=_to_ms(sum(ns for ns in generation_ns if isinstance(ns, int)))
-        if any(isinstance(ns, int) for ns in generation_ns)
-        else None,
-        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
-        answer_tokens=payload.get("eval_count") if isinstance(payload.get("eval_count"), int) else None,
+        model_load_ms=reply.model_load_ms,
+        generation_ms=reply.generation_ms,
+        prompt_tokens=reply.prompt_tokens,
+        answer_tokens=reply.answer_tokens,
     )
     logger.debug(
         "Model reported %s prompt tokens and %s answer tokens, loaded in %s ms, generated in %s ms",

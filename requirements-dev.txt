@@ -5,3 +5,9 @@ ruff==0.17.6
 mypy==2.4.1
 types-requests==2.33.0.20261030
 pre-commit==4.7.0
+# Answer model candidates, for scripts/answer_models.py only. The package doesn't depend on them.
+anthropic==2.20.0
+openai==3.68.0
+google-genai==3.9.0
+# The SDKs' HTTP client. scripts/answer_models.py imports it to classify transport errors.
+httpx2==2.18.1
