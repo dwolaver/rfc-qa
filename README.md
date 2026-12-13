@@ -12,11 +12,15 @@ alternatives were rejected.
 
 ## How this was built
 
-I didn't write the code in this repository. AI coding assistants wrote it, along with the tests and
-the OpenSpec proposals, designs, task lists and specs: GitHub Copilot the first two components, and
-Claude, in Claude Code, everything since. My part was to direct the work and to decide what was
-accepted. I set the goals, the scope and the order of the roadmap, reviewed every proposal, design,
-task list and spec, and reviewed and merged every pull request myself.
+I directed the development of this RFC question-answering system, built with AI coding assistants. I
+defined the corpus and the evaluation criteria, hand-graded answers, reviewed every change, and used
+benchmark results to decide what shipped: the retrieval method, the embedding model, the chunk size
+and the answer model.
+
+The AI assistants wrote the code, the tests and the OpenSpec proposals, designs, task lists and
+specs: GitHub Copilot the first two components, and Claude, in Claude Code, everything since. I set
+the goals, the scope and the order of the roadmap, reviewed every proposal, design, task list and
+spec, and reviewed and merged every pull request myself.
 
 Some of the decisions that shaped the result:
 

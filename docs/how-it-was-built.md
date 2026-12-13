@@ -2,8 +2,13 @@
 
 [Back to README](../README.md)
 
-I didn't write the code in this repository. AI coding assistants wrote it, along with the tests and
-the OpenSpec proposals, designs, task lists and specs:
+I directed the development of this RFC question-answering system, built with AI coding assistants. I
+defined the corpus and the evaluation criteria, hand-graded answers, reviewed every change, and used
+benchmark results to decide what shipped: the retrieval method, the embedding model, the chunk size
+and the answer model.
+
+The AI assistants wrote the code, the tests and the OpenSpec proposals, designs, task lists and
+specs:
 
 - GitHub Copilot wrote the first two components, the RFC downloader and the query interface. I
   already used Copilot in my professional work.
@@ -12,7 +17,7 @@ the OpenSpec proposals, designs, task lists and specs:
   trade-offs, ran the measurements the designs rely on, and pointed out problems it found along the
   way.
 
-My part was to direct the work and to decide what was accepted:
+Directing the work meant deciding what was accepted:
 
 - I set the goals, the scope and the order of the roadmap.
 - I reviewed every proposal, design and task list before implementation started, and every resulting
@@ -82,6 +87,31 @@ These decisions were mine, and they shaped the result:
 - **Key decisions to revisit.** I asked for a table of key decisions, each with the assumption that
   could make it wrong, so that they can be reviewed as things change. Only I mark a decision as
   reviewed, and I reviewed and marked all 15 for v0.1.0.
+- **The evaluation criteria.** A golden set of questions measures each choice. Each question is
+  labeled with the RFC sections that answer it, and each answerable one lists the key facts a correct
+  answer states. The set includes stale-citation traps and questions the corpus can't answer. I review
+  every question, its labels, key facts and quotes, and wrote some of the questions myself. Each
+  comparison fixes its candidates and the rule that decides it before anything is measured.
+- **Hand grading.** I graded answers by hand for several runs: all 88 key facts of the v0.4.0
+  baseline, all 259 when v0.4.0 was rescored on the 100-question set, and the 346 deciding facts of
+  the answer model comparison. A hosted judge had to agree with my 259 grades to pass calibration, so
+  the judge that now scores every run was checked against them.
+- **The retrieval method.** Hybrid search, fusing keyword and vector rankings, had to beat vector
+  search alone by a margin set beforehand. Its best setting fell 2 questions short, so vector search
+  shipped as the default, and hybrid remains an option.
+- **The embedding model.** `embeddinggemma`, with each passage's heading in its title field, passed
+  an exact sign test against `nomic-embed-text`: it found an expected section in the first 5 passages
+  for 60 of 80 questions, against 53 (p = 0.020). It fell for one more stale-citation trap, 2 of 16
+  against 1, and I accepted that trade before it shipped.
+- **The chunk size.** Five sizes from 880 to 2,640 characters were compared, each in its own index.
+  880, tested first, found 2 questions that 1,760 missed and lost 6, which ended the test, so 1,760
+  characters stayed.
+- **The answer model.** Three hosted models, each vendor's small, fast tier from Anthropic, OpenAI
+  and Google, were compared under a rule fixed beforehand: the one stating the most key facts wins if
+  a sign test shows it beats the others, and otherwise the cheapest. Claude Haiku 5.5 stated 131 of
+  274 facts, against 96 and 77, and I hand-graded the 346 deciding facts to confirm the judge's
+  verdict. It is also the cheapest, and it replaced the local `llama3.2` as the default answer model,
+  with Ollama kept to answer locally.
 
 The record is public. The proposals and designs in [openspec/changes/archive/](../openspec/changes/archive/)
 show each decision with its reasons and the alternatives that were rejected, and the
