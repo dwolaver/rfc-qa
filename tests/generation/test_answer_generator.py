@@ -336,3 +336,90 @@ def test_model_failure_is_raised_not_logged(model, caplog):
     with pytest.raises(ModelUnavailableError) as excinfo:
         generate_answer("What does 404 mean?", CHUNKS, SETTINGS)
     assert all(str(excinfo.value) not in record.getMessage() for record in caplog.records)
+
+
+# --- A supplied model step (compare-cloud-models task 1.1) ---
+
+
+class FakeStep:
+    """A model step that records each call and replies with ``reply``, or raises it."""
+
+    description = "'fake' at nowhere"
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.calls = []
+
+    def answer(self, messages, schema, max_tokens):
+        self.calls.append((messages, schema, max_tokens))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def _reply(output, **counts):
+    return answer_generator.ModelReply(json.dumps(output), **counts)
+
+
+def test_supplied_step_gets_the_messages_schema_and_limit(model):
+    step = FakeStep(_reply({"found": True, "answer": "Gone.", "citations": ["P1"]}))
+    generate_answer("What does 404 mean?", CHUNKS, SETTINGS, step)
+    assert step.calls == [
+        (build_messages("What does 404 mean?", CHUNKS), answer_generator._ANSWER_SCHEMA, 512)
+    ]
+    assert model.requests == []
+
+
+def test_supplied_steps_citations_are_checked(model):
+    step = FakeStep(_reply({"found": True, "answer": " Gone. ", "citations": ["P3", "P9", "P3"]}))
+    result = generate_answer("q", CHUNKS, SETTINGS, step)
+    assert (result.found, result.answer) == (True, "Gone.")
+    assert [c.chunk_id for c in result.cited] == ["rfc2616-s10.4.5-p0"]
+
+
+def test_supplied_steps_answer_with_no_valid_citation_is_rejected(model):
+    step = FakeStep(_reply({"found": True, "answer": "BGP.", "citations": ["RFC4271"]}))
+    result = generate_answer("q", CHUNKS, SETTINGS, step)
+    assert (result.found, result.answer, result.cited, result.answer_rejected) == (False, None, [], True)
+
+
+def test_supplied_steps_counts_and_time_are_kept(model):
+    step = FakeStep(
+        _reply(
+            {"found": True, "answer": "a", "citations": ["P1"]},
+            prompt_tokens=2400,
+            answer_tokens=180,
+            generation_ms=900,
+        )
+    )
+    result = generate_answer("q", CHUNKS, SETTINGS, step)
+    assert (result.prompt_tokens, result.answer_tokens, result.generation_ms, result.model_load_ms) == (
+        2400,
+        180,
+        900,
+        None,
+    )
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", json.dumps({"found": True, "answer": "a"})])
+def test_supplied_steps_reply_that_isnt_an_answer_is_rejected(model, text):
+    with pytest.raises(ModelResponseError):
+        generate_answer("q", CHUNKS, SETTINGS, FakeStep(answer_generator.ModelReply(text)))
+
+
+@pytest.mark.parametrize("error", [ModelUnavailableError("down"), ModelResponseError("bad")])
+def test_supplied_steps_errors_are_raised(model, error):
+    with pytest.raises(type(error), match=str(error)):
+        generate_answer("q", CHUNKS, SETTINGS, FakeStep(error))
+
+
+def test_supplied_step_is_logged_by_its_description(model, caplog):
+    caplog.set_level(logging.DEBUG, logger="rfc_qa")
+    generate_answer("q", CHUNKS, SETTINGS, FakeStep(_reply({"found": False, "answer": "", "citations": []})))
+    assert "Asking model 'fake' at nowhere with 3 passages" in caplog.messages
+
+
+def test_ollama_is_the_default_step():
+    assert answer_generator.OllamaModel(SETTINGS).description == (
+        "'llama3.2' at http://localhost:11434/api/chat"
+    )

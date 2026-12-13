@@ -137,14 +137,66 @@ what it finished. By default it's a new file in `eval-runs/` in the data directo
 repository, named by the time it started, such as `answers-20261128T144235Z.jsonl`. `--output`
 names another file.
 
-The first line describes the run: the model and its digest, the Ollama address, the retrieval
-method and the number of passages per query, the commit and whether the working tree had changes,
-the golden set and the index. Older runs, such as the v0.3.0 baseline's, don't record the
-retrieval method, which was then always keyword search, and they're still read. Each later line is one question, with its retrieval
+The first line describes the run: the answer model's provider, `ollama` for the configured model,
+the model and its digest, the Ollama address, the retrieval method and the number of passages per
+query, the commit and whether the working tree had changes, the golden set and the index. Older runs,
+such as the v0.3.0 baseline's, don't record the retrieval method, which was then always keyword
+search, or the provider, and they're still read, as runs answered by an Ollama model. Each later line is one question, with its retrieval
 rank, the full response and its scores.
 Paths are recorded without your home directory, so a run file can be committed: a file in the
 repository is relative to its root, such as `eval/golden.toml`, and one elsewhere in your home
 directory starts with `~`, such as `~/.local/share/rfc-qa/index.db`.
+
+### Scoring a hosted candidate
+
+`--answer-model PROVIDER:MODEL` has a hosted model answer in place of the configured one, to compare
+candidates for the cloud model:
+
+```
+python -m scripts.score_answers --answer-model anthropic:MODEL --output FILE
+```
+
+Each question still goes through `query()`, with the same retrieval, prompt, answer schema and
+citation check, so the candidate is measured on the path a user's question takes. Only the model call
+changes. Ollama still embeds each question, so it must be running, but the configured answer model
+isn't asked. Each provider is called through its vendor's own SDK, which `requirements-dev.txt`
+installs. The package doesn't depend on any of them.
+
+| Provider | Key variable | Structured output |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | `output_config` with the answer's JSON Schema |
+| `openai` | `OPENAI_API_KEY` | `response_format` with the answer's JSON Schema, strict |
+| `google` | `GEMINI_API_KEY` | A JSON response with the answer's JSON Schema |
+
+- **The candidate table.** `MODEL` must be in `CANDIDATES` in `scripts/answer_models.py`, which fixes
+  each candidate's settings before any run: the lowest reasoning setting the model allows, the
+  temperature, and the output limit, `llm.max_answer_tokens` plus any reasoning allowance where the
+  vendor counts reasoning inside the limit. A model that isn't in the table, or whose entry isn't
+  marked fixed, is refused before anything is sent. So a run can't use a setting that wasn't chosen
+  beforehand.
+- **The key.** Set the provider's variable in the shell, never in a file in the repository. The key
+  goes only to the SDK client. It is never written to the run file, printed or logged, even with
+  `-v`, and it is taken out of any error message a provider sends back. A key that isn't set stops
+  answer scoring before anything is sent.
+- **The check request.** In place of the Ollama digest, the candidate is first asked one built-in
+  question with one built-in passage, RFC 9110's definition of 404. Any structured answer passes,
+  found or not, and the model the reply names is the version the run file records. A rejected key,
+  an unknown model, a refused request or a reply that isn't the structured answer stops answer
+  scoring with status 1 before the run file is written.
+- **Retries.** Each SDK's own retries are off. A rate limit, a request timeout (HTTP 408), a server
+  error (HTTP 500 or above, including Anthropic's 529 overloaded), no reply within `query.toml`'s
+  `timeout_seconds` or a dropped connection is tried again, up to 4 tries, after 5, 20 and 60
+  seconds, or after the provider's `Retry-After` when it's under 120 seconds. When the tries run
+  out, the query fails as `MODEL_UNAVAILABLE`, which stops the run with status 1 and keeps the
+  questions it finished. A reply that isn't the structured answer is that question's `error`
+  outcome, and the run goes on. With `-v`, each retry is logged.
+- **What's recorded.** The run file's first line records `answer_provider`, the candidate as
+  `model`, `answer_model_version` from the check request, `answer_reasoning`,
+  `answer_temperature` and `answer_max_tokens`, with `model_digest` `null`. Each question's
+  `timings` record the input tokens and the billed output tokens the provider reports, reasoning
+  tokens included, and the time the call took as `generation_ms`. Google reports thinking tokens
+  apart from the answer's, so they are added.
+- **Data.** The providers receive golden-set questions and passages of public RFCs.
 
 ### Reading the output
 
@@ -488,6 +540,93 @@ reworded since. The sheet's `[carried_from]` table names the earlier sheet and i
 command prints how many grades it carried over and how many are left. An earlier sheet with any
 ungraded or misspelled verdict, or with two entries for the same fact, is refused, with status 1. Once the rest are graded, `grades` reports
 from the new sheet as from any other.
+
+### A sheet for named questions
+
+When only some questions decide a result, such as the hand check of a comparison of answer models,
+the sheet can be limited to them:
+
+```
+python -m scripts.judge_answers sheet RUN --question ID --question ID
+```
+
+The sheet holds only the named questions' entries, in the run's order, and its `questions` line
+records which they were. A named question the golden set doesn't have, that isn't in the run, or
+that the run didn't answer, so that it has no facts to grade, is reported, and no sheet is written,
+with status 1. `--question` works with `--from`. `grades` and `compare` refuse a limited sheet,
+because they need every fact of the run graded. The comparison of answer models reads it.
+
+## Comparing answer models
+
+Step 4 chooses the model that answers in the cloud from three candidates, each vendor's small, fast
+tier at Anthropic, OpenAI and Google. Each candidate answers the 100 golden questions once with
+`score_answers --answer-model`, and the default judge, `mistral-large-4-0`, judges each run once.
+`scripts/compare_answer_models.py` then applies a rule fixed before the runs, with quality first and
+cost as the tie-breaker:
+
+1. **The leader** is the candidate whose answers state the most facts, key facts and gap facts, over
+   the 80 answerable questions. A question the candidate didn't answer states none. Candidates tied
+   for the most are each a leader.
+2. **A quality win.** The leader wins on quality only if it beats each other candidate. It beats one
+   when more of the questions where the two state a different number of facts favor the leader, by
+   a two-sided exact sign test at p ≤ 0.05. Questions where the two state the same number, or where
+   either has a judge error, are left out of that test.
+3. **Otherwise, cost.** The cheapest per question wins, among the leader and the candidates it
+   doesn't beat. A cost win means no measurable difference in quality, never a known loss.
+
+The test is two-sided because no candidate is named in advance, unlike the embedding and chunk-size
+comparisons, which test a challenger against the current choice. It has little power on 80
+questions: when the better candidate is ahead on 60% of the questions where the two differ, it
+passes about 20% of the time if 30 to 60 questions differ, and under 40% even if all 80 do. So cost
+will likely decide. The owner accepted this on 2026-12-13, and deep evaluation can test more on new
+questions.
+
+```
+python -m scripts.compare_answer_models \
+    --candidate JUDGED --candidate JUDGED --candidate JUDGED \
+    --reference JUDGED --prices PRICES
+```
+
+Each `JUDGED` is a judged run. The comparison reads the run file its first line names, and refuses,
+with status 1, a run whose SHA-256 has changed since it was judged, runs judged by different judge
+models or versions, or on another golden set than `--golden`'s, and a candidate whose model has no
+price. A `--reference` run, such as `llama3.2` on the current index, is reported beside the
+candidates and is never the leader or the winner.
+
+The report gives, for each run, the facts stated, the answerable questions that cite an expected
+section, the out-of-corpus questions declined, the median `generation_ms` and the cost per question.
+These are for information, apart from facts stated and cost. Then it names the leader, gives each
+test's counts and p-value, and states the decision and whether it was on quality or on cost.
+
+### The prices file
+
+Cost per question is each run's recorded input and output tokens, summed over every question asked,
+at the prices file's rates, divided by the questions asked. The prices file is TOML, with one table
+per model ID, in US dollars per million tokens, and the page and date they were read from:
+
+```toml
+[models."MODEL"]
+input_per_million = 1.0
+output_per_million = 5.0
+page = "https://vendor.example/pricing"
+date = "2026-12-14"
+```
+
+It is written from each vendor's price page on the day of the runs, and committed with them. List
+prices ignore discounts and caching, which a prompt this short doesn't use.
+
+### The hand check
+
+The judge was calibrated on `llama3.2`'s short answers, not on answers like the candidates'. So a
+quality win is checked by hand. When the leader wins on quality, the report prints a `sheet` command
+for each run, limited to the questions where the leader and that candidate differ: one for the
+leader, covering every test's questions, and one for each beaten candidate. Each sheet goes next to
+its run as `<run>.hand-check.grades.toml`. Grade every entry, then run the comparison again with
+`--hand-grades SHEET` for each sheet. The hand grades replace the judge's verdicts for those facts,
+and the tests run again. The leader's win stands only if it still beats every candidate. Otherwise
+the cheapest of the leader and the candidates it no longer beats wins, on cost. The comparison
+refuses, with status 1, hand grades that leave a deciding answer ungraded. Hand grades given when
+the leader didn't win on quality aren't used.
 
 ## Comparing embedding models
 

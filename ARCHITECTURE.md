@@ -56,7 +56,15 @@ most list key facts that a correct answer states:
   first five. It needs an index, and Ollama to embed the questions for every method but `keyword`,
   but no answer model.
 - `scripts/score_answers.py` asks each question through `query()`, scores the answer by its
-  citations and whether it abstained, and saves every response to a JSON Lines run file.
+  citations and whether it abstained, and saves every response to a JSON Lines run file. With
+  `--answer-model` a hosted candidate answers in place of the configured model.
+- `scripts/answer_models.py` holds the hosted candidates for the cloud model, from Anthropic, OpenAI
+  and Google, each called through its vendor's SDK, a development requirement only. `CANDIDATES`
+  fixes each one's settings before any run. Each backend is an `AnswerModel` that `query()` can be
+  given, with its key from the environment and retries on one schedule.
+- `scripts/compare_answer_models.py` chooses among the candidates' judged runs by facts stated, with
+  a two-sided exact sign test, and cost per question from a prices file as the tie-breaker, and
+  checks a quality win against hand grades of the deciding questions.
 - `scripts/judge_answers.py` asks a judge model, through Ollama or a hosted provider, whether each
   answer in a saved run states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
   carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
@@ -110,7 +118,9 @@ flowchart LR
     golden --> sa["scripts/score_answers.py"]
     sa -->|"read_section_texts"| kidx
     sa -->|"retrieve"| ret
-    sa -->|"query"| query
+    sa -->|"query, answer_model"| query
+    sa -->|"resolve, check request"| am["scripts/answer_models.py"]
+    am <-->|"vendor SDK"| vendors["Anthropic, OpenAI, Google"]
     sa --> run[("Run file: answers-*.jsonl")]
     run --> ja["scripts/judge_answers.py"]
     golden --> ja
@@ -241,7 +251,7 @@ sequenceDiagram
     alt no results
         Q-->>C: QueryResponse, found false
     else results
-        Q->>G: generate_answer(question, chunks, settings)
+        Q->>G: generate_answer(question, chunks, settings, answer_model)
         G->>G: build_messages labels passages P1 to Pn
         G->>O: POST /api/chat with JSON schema format
         O-->>G: found, answer, citations, token counts, durations
@@ -257,9 +267,9 @@ sequenceDiagram
     end
 ```
 
-1. `query(user_query, *, config_dir=None, data_dir=None)` raises `TypeError` if `user_query` isn't a
-   `str`, which is a bug in the caller. A string with no non-whitespace character returns
-   `QueryErrorCode.INVALID_QUERY`.
+1. `query(user_query, *, config_dir=None, data_dir=None, answer_model=None)` raises `TypeError` if
+   `user_query` isn't a `str`, which is a bug in the caller. A string with no non-whitespace
+   character returns `QueryErrorCode.INVALID_QUERY`.
 2. `resolve_config_dir(config_dir, explicit_source="config_dir argument")` and
    `load_query_config` read `query.toml` and return a `QueryConfig`. A `ConfigError` returns
    `CONFIG_INVALID`. Neither of these first failures carries timings. `load_query_config` replaces
@@ -294,23 +304,28 @@ sequenceDiagram
    An `IndexUnavailableError` returns `INDEX_UNAVAILABLE`, and a `ModelUnavailableError` from
    embedding returns `MODEL_UNAVAILABLE`. An empty list returns a successful not-found response
    without calling the model.
-7. `generate_answer(question, chunks, settings)` builds the messages with `build_messages`, which
-   sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order, each
-   with its RFC number, section number and section title, followed by the question. It posts one
-   non-streaming request to `<base_url>/api/chat` with `temperature` 0, `num_ctx`, `num_predict` set
-   to `max_answer_tokens`, and a JSON schema requiring `found`, `answer` and `citations`.
+7. `generate_answer(question, chunks, settings, model)` builds the messages with `build_messages`,
+   which sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order,
+   each with its RFC number, section number and section title, followed by the question. It hands
+   them, a JSON schema requiring `found`, `answer` and `citations`, and `max_answer_tokens` to the
+   model step: `query`'s `answer_model` when a program supplied one, otherwise `OllamaModel(settings)`.
+   The Ollama step posts one non-streaming request to `<base_url>/api/chat` with `temperature` 0,
+   `num_ctx`, `num_predict` set to `max_answer_tokens`, and the schema in `format`.
    - A timeout, a connection error, a missing model (HTTP 404 with "not found") or any other non-200
      status raises `ModelUnavailableError`, which returns `MODEL_UNAVAILABLE`.
    - A `prompt_eval_count` at or above `num_ctx`, a response that isn't a JSON object, or output
      without the expected fields raises `ModelResponseError`, which returns `MODEL_INVALID_RESPONSE`.
+   - A supplied step raises the same two errors, which return the same codes. Its reply is parsed
+     and its citations checked exactly as Ollama's are.
 8. Cited labels are matched exactly, ignoring surrounding whitespace, against the labels sent.
    Unknown labels and repeats are dropped, keeping the order first cited. The result counts as
    answered only if the model said `found`, the answer text is non-empty and at least one citation
    is valid. Otherwise the answer text is discarded. When the model said `found` but the result
    isn't answered, `GenerationResult.answer_rejected` is true.
-9. `query` builds `Timings` from the wall clock and Ollama's `load_duration`, `prompt_eval_duration`,
-   `eval_duration`, `prompt_eval_count` and `eval_count`. `cold_start` is true when the model load
-   took at least `COLD_START_THRESHOLD_MS` (500 ms).
+9. `query` builds `Timings` from the wall clock and the step's `ModelReply`. The Ollama step fills it
+   from `load_duration`, `prompt_eval_duration`, `eval_duration`, `prompt_eval_count` and
+   `eval_count`. `cold_start` is true when the model load took at least `COLD_START_THRESHOLD_MS`
+   (500 ms).
 10. A rejected result returns `success` true, `found` false, `NOT_FOUND_ANSWER` and
     `answer_rejected` true, and logs that the answer was rejected. Any other not-answered result
     returns the same with `answer_rejected` false. An answered result returns `success` true, `found`
@@ -414,11 +429,15 @@ sequenceDiagram
     S->>S: load_golden_set
     S->>K: check_labels with read_section_texts
     S->>S: load_query_config
-    S->>O: GET /api/tags (model_digest)
+    alt configured model
+        S->>O: GET /api/tags (model_digest)
+    else --answer-model
+        S->>S: answer_models.resolve, then the check request
+    end
     S->>F: run line
     loop each question
         S->>R: retrieve(index, question, 20, embedding_service), score_question
-        S->>Q: query(question, config_dir, data_dir)
+        S->>Q: query(question, config_dir, data_dir, answer_model)
         Q-->>S: QueryResponse
         S->>S: score_answer
         S->>F: question line
@@ -429,17 +448,24 @@ sequenceDiagram
 1. `main` is run from the repository root as `python -m scripts.score_answers`, because it imports
    from `scripts.score_retrieval`. It resolves `--data-dir` and `--config-dir`, loads and checks the
    golden set as retrieval scoring does, and loads `query.toml` with `load_query_config`.
-2. `model_digest(settings)` asks Ollama's `/api/tags` for the configured model, also matching
-   `<model>:latest` when no tag is given, and returns its digest. An unreachable Ollama or a missing
-   model raises `ScoringError`. Every failure so far exits with status 1 before a question is asked.
+2. Without `--answer-model`, `model_digest(settings)` asks Ollama's `/api/tags` for the configured
+   model, also matching `<model>:latest` when no tag is given, and returns its digest. An unreachable
+   Ollama or a missing model raises `ScoringError`. With `--answer-model PROVIDER:MODEL`,
+   `answer_models.resolve` checks the provider, takes the model's fixed entry from `CANDIDATES` and
+   its key from the provider's variable, and builds the backend without sending anything. Then
+   `check_answer_model` asks it `CHECK_QUESTION` with `CHECK_PASSAGE` through `generate_answer`, and
+   needs a structured answer; the backend then holds the version the provider reported. A refusal or
+   a reply that isn't an answer raises `ScoringError`, which shows the reply. Every failure so far
+   exits with status 1 before a question is asked.
 3. The run file, `--output` or `eval-runs/answers-<UTC time>.jsonl` in the data directory, gets a
-   first line with the run's metadata, including the default retrieval's name from
-   `retriever.method_name()`, the commit and whether the working tree had changes from
-   `commit_state`.
+   first line with the run's metadata, including `answer_provider` and, for a candidate,
+   `answer_models.recorded_settings`, the default retrieval's name from `retriever.method_name()`,
+   the commit and whether the working tree had changes from `commit_state`.
 4. For each question, an answerable one is first retrieved 20 deep with `retriever.retrieve`, by the
    default method and status-aware setting, as a query retrieves, and ranked with
-   `score_question`. Then `query()` is called with the same data directory, and with the
-   configuration directory only when it isn't the packaged defaults. A failure with
+   `score_question`. Then `query()` is called with the same data directory, with the configuration
+   directory only when it isn't the packaged defaults, and with the candidate's backend as
+   `answer_model` when there is one. A failure with
    `MODEL_UNAVAILABLE`, `INDEX_UNAVAILABLE` or `CONFIG_INVALID` (`STOPPING_ERRORS`) stops the run with
    status 1, keeping the lines already written.
 5. `score_answer(question, retrieval, response, retrieval_limit, obsolete_rfcs=...)` gives the outcome: `error` for a
@@ -525,8 +551,12 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   existing file. With `--from SHEET`, `read_carried_grades` reads an earlier, fully graded sheet, and
   each fact whose question ID, fact wording and answer text, word for word, match an entry there
   gets that entry's verdict. The sheet then records the earlier sheet and its SHA-256 in a
-  `[carried_from]` table, and the command prints how many grades were carried over.
-- **`compare SHEET JUDGED`** refuses when the sheet's and judged file's `run_sha256` differ.
+  `[carried_from]` table, and the command prints how many grades were carried over. With
+  `--question ID`, `limit_questions` keeps only the named questions' entries, in the run's order,
+  and reports each named question that isn't in the golden set or the run, or that the run didn't
+  answer; any such question writes no sheet. The sheet records the IDs in `questions`.
+- **`compare SHEET JUDGED`** refuses a sheet limited to named questions, by `limited_sheet_error`, and
+  refuses when the sheet's and judged file's `run_sha256` differ.
   `compare_grades` matches entries by question ID and fact position, and reports every entry that is
   ungraded, whose `key_fact` text no longer matches the golden set, or that has no verdict or a
   different wording in the judged file. With no problems, `format_comparison` prints agreement,
@@ -535,7 +565,7 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `RECALL_BAR` (0.80). A sheet with no contradicted facts fails. It exits 0 whether the judge passes
   or fails.
 - **`grades SHEET RUN`** reports a run's correctness from hand grades, with no Ollama, index or
-  configuration. `grade_run` requires a valid verdict, with the golden set's current wording, for
+  configuration. It refuses a sheet limited to named questions. `grade_run` requires a valid verdict, with the golden set's current wording, for
   every graded fact of every question `judge` would judge, and the same answer text, word for word, as
   the graded one. It reports every entry that is missing, ungraded, out of date, or for a question
   the run didn't answer, prints no report and exits 1. Otherwise it prints the same table and totals
@@ -625,9 +655,10 @@ Each module logs to `logging.getLogger(__name__)`:
   each search, the context budget, the model request and the model's token counts and durations.
 
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
-`rfc_qa.score_answers`, `rfc_qa.judge_answers` and `rfc_qa.compare_embeddings`, so the same handler
-shows them. With `-v`,
-retrieval scoring shows each question's top 5 results.
+`rfc_qa.score_answers`, `rfc_qa.judge_answers`, `rfc_qa.hosted_judge`, `rfc_qa.answer_models` and
+`rfc_qa.compare_embeddings`, so the same handler shows them. With `-v`, retrieval scoring shows each
+question's top 5 results, and a hosted judge or answer candidate logs each retry. The vendor SDKs'
+own loggers aren't under `rfc_qa`, so `-v` doesn't show them.
 
 ### Checking a pull request
 
@@ -674,9 +705,12 @@ Both workflows set `permissions: contents: read`.
 
 ### Query API (`rfc_qa.query`)
 
-`query(user_query, *, config_dir=None, data_dir=None) -> QueryResponse` answers one question.
-`config_dir` and `data_dir` are optional path strings. Expected failures are returned in the
-response, not raised. A `user_query` that isn't a `str` raises `TypeError`. It reads `query.toml`
+`query(user_query, *, config_dir=None, data_dir=None, answer_model=None) -> QueryResponse` answers
+one question. `config_dir` and `data_dir` are optional path strings. `answer_model`, an
+`AnswerModel` from `rfc_qa.generation.answer_generator`, is for programs that evaluate another model:
+it answers in place of the configured Ollama model, with the same retrieval, prompt, answer schema,
+citation check and error codes. The question is still embedded through Ollama, and the command line
+doesn't offer it. Expected failures are returned in the response, not raised. A `user_query` that isn't a `str` raises `TypeError`. It reads `query.toml`
 and opens the index on every call.
 
 `QueryResponse` (mutable dataclass):
@@ -698,7 +732,7 @@ and opens the index on every call.
 `Timings` (frozen dataclass): `total_ms: int`, then `retrieval_ms`, `model_load_ms`,
 `generation_ms`, `prompt_tokens` and `answer_tokens`, all `int | None` and `None` when that stage
 didn't run, and `cold_start: bool`. `generation_ms` is Ollama's prompt evaluation plus generation
-time.
+time, or the time a supplied answer model reports.
 
 `QueryErrorCode` (`IntEnum`). Its docstring says values may be renumbered until the first release,
 and that after it a removed value is retired and not reused.
@@ -742,11 +776,12 @@ show progress on standard error.
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
-| `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
+| `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory; `--answer-model PROVIDER:MODEL`, a hosted candidate from `CANDIDATES` at `anthropic`, `openai` or `google` | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
-| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written or the `--from` sheet isn't fully graded |
-| `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
-| `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
+| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--question ID`, repeatable, to limit the sheet to those questions; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written, the `--from` sheet isn't fully graded, or a named question has no facts to grade |
+| `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`, not limited to named questions; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
+| `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`, not limited to named questions; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
+| `python -m scripts.compare_answer_models` | `main` | `--candidate JUDGED`, repeatable, two or more; `--reference JUDGED`, repeatable, for information; `--prices`, the prices file; `--hand-grades SHEET`, repeatable, for the hand check; `--golden` | Prints each run's measures, the leader, each test and the decision, on quality or on cost, and the hand check's sheet commands after a quality win; exits 0 after a decision, or 1 when the runs can't be compared, a candidate has no price, or hand grades leave a deciding answer ungraded |
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 
 The `-m` scripts must be run from the repository root. The four evaluation scripts also take `-v`,
@@ -761,6 +796,7 @@ and `judge_answers` takes it after the subcommand. `argparse` errors exit with s
 | `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
 | `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY` | The API key of a hosted judge at `mistral`, `qwen` or `deepseek`, for `judge_answers judge`. Never written, printed or logged |
 | `RFC_QA_MISTRAL_BASE_URL`, `RFC_QA_DEEPSEEK_BASE_URL` | Replace the hosted judge's default address |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `anthropic`, `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
 | `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
@@ -866,14 +902,19 @@ obsolete section must have a chunk in the index, and every key fact's quote must
 section's text, whitespace aside.
 
 A **run file** from `score_answers` is JSON Lines. Its first line has `type` `"run"`, `started_at`,
-`model`, `model_digest`, `ollama_base_url`, `retrieval_limit`, `retrieval_method` (the default's
-name from `retriever.method_name`, such as `vector` or `vector+status`; older run files lack it),
-`commit`, `working_tree_changed`, `golden` and `index`. Each later line has `type` `"question"`, `id`, `kind`, `question`,
+`model`, `model_digest`, `answer_provider` (`ollama`, or a candidate's provider; older run files
+lack it and are read as `ollama` by `answer_provider`), `ollama_base_url`, `retrieval_limit`,
+`retrieval_method` (the default's name from `retriever.method_name`, such as `vector` or
+`vector+status`; older run files lack it), `commit`, `working_tree_changed`, `golden` and `index`. A
+candidate's run also has `answer_model_version`, `answer_reasoning`, `answer_temperature` and
+`answer_max_tokens`, with `model_digest` `null`, and its `timings` hold the provider's input and
+billed output tokens and the call's time. Each later line has `type` `"question"`, `id`, `kind`, `question`,
 `retrieval_rank`, `response` (every `QueryResponse` field, with `error_code` as its name),
 `outcome`, `cause`, `stale_citation`, `cited_expected` and `expected_sections`.
 
 A **judged file** from `judge_answers judge` is JSON Lines. Its first line has `type` `"judged"`,
-`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `judge_provider`, `judge_model`,
+`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `run_answer_provider`,
+`run_answer_model_version`, `judge_provider`, `judge_model`,
 `judge_model_digest`, `commit`, `working_tree_changed`, `golden` and `golden_sha256`. An Ollama
 judge's line also has `ollama_base_url`. A hosted judge's has `judge_model_version`, the version the
 check request reported, `judge_base_url` and `judge_reply_format`, `json_schema` or
@@ -883,7 +924,8 @@ and `facts`, a list of `{ fact, verdict, reason }`.
 
 A **grading sheet** is TOML with `run`, `run_sha256` and `[[grade]]` entries of `id`, `fact` (the
 fact's position, from 1), `question`, `answer`, `key_fact` and `verdict`. A sheet made with `--from`
-also has a `[carried_from]` table of `sheet` and `sha256`.
+also has a `[carried_from]` table of `sheet` and `sha256`, and a sheet made with `--question` has
+`questions`, the IDs it was limited to.
 
 Saved files record paths with `recorded_path`: relative to the repository root inside it, starting
 with `~` inside the home directory, and absolute otherwise, so committed files name no user.
@@ -1077,6 +1119,16 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 
 - `ModelSettings` (frozen dataclass): `model: str`, `base_url: str`, `num_ctx: int`,
   `max_answer_tokens: int`, `timeout_seconds: float`.
+- `ModelReply` (frozen dataclass): `text: str`, the reply that should hold the structured answer,
+  then `prompt_tokens`, `answer_tokens`, `generation_ms` and `model_load_ms`, each `int | None` and
+  `None` when the model didn't report it.
+- `AnswerModel` (`Protocol`): one model call. `description: str` names the model for the debug log,
+  and `answer(messages, schema, max_tokens) -> ModelReply` sends the messages and returns a reply
+  that should follow the schema. It raises `ModelUnavailableError` when the model can't be reached or
+  refuses the request, and `ModelResponseError` when its reply can't be used.
+- `OllamaModel(settings)` (frozen dataclass): the package's one `AnswerModel`, the configured model
+  through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`. `_post_chat` is its only
+  network call.
 - `GenerationResult` (frozen dataclass): `found: bool`, `answer: str | None`, `cited: list[Chunk]`
   of the cited chunks, `answer_rejected: bool`, then `model_load_ms`, `generation_ms`,
   `prompt_tokens` and `answer_tokens`, each `int | None`. When `found` is false, `answer` is `None`
@@ -1085,9 +1137,11 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 - `build_messages(question, chunks) -> list[dict[str, str]]`: the system and user chat messages.
 - `passage_text(position, chunk) -> str`: one passage as the user message shows it, a header line
   naming its label, RFC and section, then its text. `scripts/count_tokens.py` counts this text.
-- `generate_answer(question, chunks, settings) -> GenerationResult`: one model call, with checked
-  citations. Raises `ModelUnavailableError` or `ModelResponseError` when no usable answer comes
-  back.
+- `generate_answer(question, chunks, settings, model=None) -> GenerationResult`: one model call
+  through `model`, by default `OllamaModel(settings)`, with checked citations. Raises
+  `ModelUnavailableError` or `ModelResponseError` when no usable answer comes back.
+- `parse_answer(text) -> tuple[bool, str, list[str]]`: `found`, `answer` and the cited labels from a
+  reply's structured output, or `ModelResponseError`.
 - `SYSTEM_PROMPT` and `NOT_FOUND_ANSWER`.
 
 ### `rfc_qa.query`
@@ -1161,9 +1215,36 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `commit_state() -> tuple[str | None, bool | None]`: the commit and whether the working tree has
   changes, each `None` when `git` can't tell. `judge_answers` reuses it.
 - `default_run_path(data_dir, now) -> str` and `question_record(score) -> dict[str, Any]`.
+- `answer_provider(run) -> str` and `answer_model_label(run) -> str`: a run's provider from its first
+  line, `ollama` when it records none, and the model as reports name it, `PROVIDER:MODEL` for a
+  candidate. `judge_answers` reuses both.
+- `check_answer_model(model, settings)`: the check request, with `CHECK_QUESTION` and
+  `CHECK_PASSAGE`. Raises `ScoringError`.
 - `main(argv=None) -> int`: the command line.
 - Constants: the outcomes `CORRECT`, `WRONG_CITE`, `ABSTAINED`, `ANSWERED`, `REJECTED` and `ERROR`,
   the causes `RETRIEVAL` and `GENERATION`, `RUNS_FOLDER` (`eval-runs`) and `STOPPING_ERRORS`.
+
+### `scripts/answer_models.py`
+
+- `Provider` (frozen dataclass): `name`, `key_env` and `reasoning_keys`, the SDK settings a
+  candidate's reasoning may use. `PROVIDERS` holds `anthropic` (`ANTHROPIC_API_KEY`), `openai`
+  (`OPENAI_API_KEY`) and `google` (`GEMINI_API_KEY`).
+- `Candidate` (frozen dataclass): `provider`, `model`, `reasoning`, `temperature`,
+  `reasoning_allowance` and `fixed`, with `max_tokens(answer_tokens)`, the limit sent. `CANDIDATES`
+  maps `(provider, model)` to each one.
+- `CandidateError`: a candidate that can't be used as named, before anything is sent.
+- `parse_answer_model(value)`, `candidate(provider, model)` and `resolve(value, timeout_seconds,
+  environ=None) -> HostedModel`: `PROVIDER:MODEL` to a backend, refusing a provider not offered, a
+  model not in `CANDIDATES` or not fixed, a setting the provider doesn't take, and a key that isn't
+  set.
+- `HostedModel(entry, api_key, timeout_seconds)`: an `AnswerModel`. `answer` builds the request with
+  `anthropic_request`, `openai_request` or `google_request`, sends it through the client from
+  `_client`, the one way to a provider, which tests replace, and reads the text, the reported
+  version (kept as `version`), the input tokens and the billed output tokens. It retries on
+  `hosted_judge.RETRY_WAITS`, raises `ModelUnavailableError` for a refusal or when the tries run
+  out, with the key taken out by `hosted_judge.redact`, and `ModelResponseError` for a reply with no
+  text.
+- `recorded_settings(model, answer_tokens) -> dict[str, Any]`: the run file's `answer_*` fields.
 
 ### `scripts/judge_answers.py`
 
@@ -1187,7 +1268,10 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   question ID and fact wording, with `verdict(question_id, fact, answer) -> str`, empty unless
   the answer is the same. `read_carried_grades(path) -> CarriedGrades` raises `JudgingError` for a
   sheet that isn't fully graded.
-- `format_sheet(run_path, run_sha256, selected, carried=None) -> str`, `default_sheet_path(run_path)`,
+- `limit_questions(selected, answers, golden_ids, named)`: the named questions' entries and every
+  named question with no facts to grade. `limited_sheet_error(path, sheet) -> str | None`: why
+  `grades` and `compare` refuse a sheet limited to named questions.
+- `format_sheet(run_path, run_sha256, selected, carried=None, limited_to=None) -> str`, `default_sheet_path(run_path)`,
   `default_judged_path(run_path, judge_model)`, `file_sha256(path)` and `question_record(judged)`.
 - `grade_run(sheet, selected) -> tuple[list[JudgedQuestion] | None, list[str]]`: each selected
   question's outcome from the hand grades, or `None` and every problem.
@@ -1202,6 +1286,26 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   and `JUDGE_ERROR`, the outcomes `CORRECT`, `PARTIAL`, `INCOMPLETE`, `WRONG`, `NOT_ATTEMPTED` and
   `OUTCOMES`, `JUDGED_ANSWER_OUTCOMES`, `JUDGE_SYSTEM_PROMPT`, `JUDGE_MAX_TOKENS` (200),
   `JUDGE_NUM_CTX` (4096), `GAP_VERDICTS`, `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
+
+### `scripts/compare_answer_models.py`
+
+- `Entry` (dataclass): one judged run, with its label from `answer_model_label`, role (`candidate`
+  or `reference`), run path and SHA-256, judge, golden set hash, each answerable question's
+  verdicts, and the run's counts, median `generation_ms` and per-question tokens. `stated(id)`,
+  `judge_error(id)` and `total_stated()`.
+- `read_entry(path, role, questions) -> Entry` reads a judged file and the run it names, with
+  `stored_path` turning a recorded path back into one to open. `check_same_judging(entries,
+  golden_sha256)` refuses different judges or golden sets. Both raise `ComparisonError`.
+- `Price` and `read_prices(path)`, and `cost_per_question(entry, price)`.
+- `Test` (frozen dataclass): `leader`, `other`, the question IDs where the leader states `more` and
+  `fewer`, those `left_out` for a judge error, and `answerable`, with `p_value` from
+  `candidate_test.two_sided_sign_test_p`, `beats` and `deciding`. `sign_test(leader, other,
+  answerable)` builds one.
+- `leaders(candidates)` and `decide(candidates, costs, answerable, leading) -> Decision`: the
+  winner and its basis, `quality` or `cost`, with the pool a cost win was chosen from.
+- `apply_hand_grades(entries, sheets, questions)`, `ungraded_deciding(tests, entries, questions)`,
+  `hand_check_sheets(decision, entries)` and `hand_check_sheet_path(run_path)`: the hand check.
+- `format_measures`, `format_tests`, `format_decision` and `format_hand_check`: the report.
 
 ### `scripts/compare_embeddings.py`
 
@@ -1243,13 +1347,15 @@ It imports the golden set's loader and scoring from `scripts.score_retrieval`, t
 ### `scripts/candidate_test.py`
 
 The test both comparisons run against their current choice. `scripts.compare_embeddings` and
-`scripts.compare_chunk_sizes` import it, and it imports `Score` and `Summary` from
-`scripts.score_retrieval`.
+`scripts.compare_chunk_sizes` import it, and `scripts.compare_answer_models` imports its two-sided
+test and `ALPHA`. It imports `Score` and `Summary` from `scripts.score_retrieval`.
 
 - `CURRENT`, `TESTED` and `INFORMATION`: the roles. `PASS`, `FAIL` and `NOT_TESTED`: the verdicts.
 - `Ranking` (frozen dataclass): `name`, `scores`, `summary` and `ms_per_question`.
 - `sign_test_p(gained, lost)`, `GainsAndLosses` and `gains_and_losses(current, candidate)`: the
   one-sided exact sign test on the questions found in the first `NEAR_TOP`.
+- `two_sided_sign_test_p(more, fewer) -> float`: twice the one-sided p-value of the larger count, at
+  most 1, for `compare_answer_models`, which names no challenger in advance.
 - `in_sequence(declared, selected)`: the tested entries, in declared order, up to the first not
   selected. `out_of_sequence_note(noun)` says why a later one is for information.
 - `fixed_sequence(p_values, alpha=ALPHA)` and `guardrails(current, candidate)`: the sequence and

@@ -1,7 +1,7 @@
 """Score the answers that query() gives to the golden question set.
 
 Usage: python -m scripts.score_answers [--data-dir DIR] [--config-dir DIR] [--golden FILE]
-                                       [--output FILE] [-v]
+                                       [--output FILE] [--answer-model PROVIDER:MODEL] [-v]
 
 Run it from the repository root. It asks every golden question through rfc_qa.query.query(), and
 scores each answer by its citations: whether it cites a section that answers the question, whether a
@@ -9,6 +9,10 @@ stale-citation trap cites the obsolete RFC, and whether a question the corpus do
 declined. Each miss is put down to retrieval or to generation. It needs a built index, Ollama and the
 configured model, and writes every response to a JSON Lines run file. docs/evaluation.md describes
 how to read the output.
+
+With --answer-model, a hosted candidate from scripts/answer_models.py answers in place of the
+configured model, with its key from its provider's environment variable. Ollama still embeds each
+question.
 """
 
 import argparse
@@ -18,18 +22,21 @@ import logging
 import os
 import subprocess
 import sys
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import IO, Any
 
 import requests
 
 from rfc_qa import paths
+from rfc_qa.chunk import Chunk
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
-from rfc_qa.errors import RfcQaError
-from rfc_qa.generation.answer_generator import ModelSettings
-from rfc_qa.query import QueryErrorCode, QueryResponse, load_query_config, query
+from rfc_qa.errors import ModelResponseError, ModelUnavailableError, RfcQaError
+from rfc_qa.generation.answer_generator import AnswerModel, ModelReply, ModelSettings, generate_answer
+from rfc_qa.query import QueryConfig, QueryErrorCode, QueryResponse, load_query_config, query
 from rfc_qa.retrieval import keyword_index, retriever
+from scripts import answer_models
+from scripts.answer_models import CandidateError, HostedModel
 from scripts.score_retrieval import (
     DEFAULT_GOLDEN,
     KINDS,
@@ -291,6 +298,64 @@ def model_digest(settings: ModelSettings) -> str:
     )
 
 
+# The check request a hosted candidate must answer before the first question: RFC 9110's definition
+# of 404, as the index holds it. Any structured answer passes, found or not.
+CHECK_QUESTION = "What does a 404 status code mean?"
+CHECK_PASSAGE = Chunk(
+    "rfc9110-s15.5.5-p0",
+    9110,
+    "HTTP Semantics",
+    "http",
+    "15.5.5",
+    "404 Not Found",
+    "The 404 (Not Found) status code indicates that the origin server did not find a current "
+    "representation for the target resource or is not willing to disclose that one exists. A 404 status "
+    "code does not indicate whether this lack of representation is temporary or permanent; the 410 (Gone) "
+    "status code is preferred over 404 if the origin server knows, presumably through some configurable "
+    "means, that the condition is likely to be permanent.",
+)
+
+
+class _Recorded:
+    """An answer model that keeps the text of its last reply, so a check can show it."""
+
+    def __init__(self, model: AnswerModel) -> None:
+        self.model = model
+        self.text: str | None = None
+
+    @property
+    def description(self) -> str:
+        return self.model.description
+
+    def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
+        reply = self.model.answer(messages, schema, max_tokens)
+        self.text = reply.text
+        return reply
+
+
+def check_answer_model(model: HostedModel, settings: ModelSettings) -> None:
+    """Ask the candidate the check request, raising :class:`ScoringError` unless it gives a structured
+    answer. The version it reports is then ``model.version``."""
+    recorded = _Recorded(model)
+    try:
+        generate_answer(CHECK_QUESTION, [CHECK_PASSAGE], settings, recorded)
+    except ModelUnavailableError as exc:
+        raise ScoringError(f"The check request failed: {exc}") from None
+    except ModelResponseError as exc:
+        shown = "" if recorded.text is None else f" The reply: {' '.join(recorded.text.split())[:300]!r}"
+        raise ScoringError(f"The check request's reply isn't an answer: {exc}{shown}") from None
+    logger.info("%s passed the check request, reporting the version %s", model.description, model.version)
+
+
+def _hosted_model(value: str, config: QueryConfig) -> HostedModel:
+    try:
+        model = answer_models.resolve(value, config.model.timeout_seconds)
+    except CandidateError as exc:
+        raise ScoringError(str(exc)) from None
+    check_answer_model(model, config.model)
+    return model
+
+
 # --- The run file ---
 
 
@@ -309,6 +374,20 @@ def commit_state() -> tuple[str | None, bool | None]:
         return None, None
     status = _git("status", "--porcelain")
     return commit.strip(), None if status is None else bool(status.strip())
+
+
+def answer_provider(run: Mapping[str, Any]) -> str:
+    """The provider that answered a run, from its first line. A run file saved before the provider was
+    recorded was answered by an Ollama model."""
+    provider = run.get("answer_provider")
+    return provider if isinstance(provider, str) and provider else "ollama"
+
+
+def answer_model_label(run: Mapping[str, Any]) -> str:
+    """The answer model as reports name it: the model for an Ollama run, ``PROVIDER:MODEL`` otherwise."""
+    provider = answer_provider(run)
+    model = run.get("model")
+    return str(model) if provider == "ollama" else f"{provider}:{model}"
 
 
 def default_run_path(data_dir: str, now: datetime.datetime) -> str:
@@ -369,6 +448,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--output",
         help=f"The run file to write. Defaults to a new file in {RUNS_FOLDER}/ in the data directory.",
     )
+    parser.add_argument(
+        "--answer-model",
+        metavar="PROVIDER:MODEL",
+        help=f"Answer with a hosted candidate instead of the configured model. The providers are "
+        f"{answer_models.offered()}, and the model must be in scripts/answer_models.py's CANDIDATES.",
+    )
     add_verbose_argument(parser)
     return parser.parse_args(argv)
 
@@ -391,7 +476,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
         obsolete = frozenset(keyword_index.obsolete_rfcs(index_path))
         config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
-        digest = model_digest(config.model)
+        if args.answer_model is None:
+            hosted = None
+            digest: str | None = model_digest(config.model)
+            answer_settings: dict[str, Any] = {"answer_provider": "ollama"}
+            model_name, model_shown = config.model.model, f"{config.model.model} ({(digest or '')[:12]})"
+        else:
+            hosted = _hosted_model(args.answer_model, config)
+            digest = None
+            answer_settings = answer_models.recorded_settings(hosted, config.model.max_answer_tokens)
+            model_name = hosted.entry.model
+            model_shown = f"{hosted.entry.provider}:{model_name} ({hosted.version})"
     except (GoldenSetError, RfcQaError, ScoringError) as exc:
         return report_error(exc)
 
@@ -413,8 +508,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             {
                 "type": "run",
                 "started_at": started.isoformat(timespec="seconds"),
-                "model": config.model.model,
+                "model": model_name,
                 "model_digest": digest,
+                **answer_settings,
                 "ollama_base_url": config.model.base_url,
                 "retrieval_method": retriever.method_name(),
                 "retrieval_limit": config.retrieval_limit,
@@ -425,9 +521,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
         )
         print(
-            f"Answer scores for {len(questions)} questions, from {index_path}, with {config.model.model} "
-            f"({digest[:12]}) and {config.retrieval_limit} passages per query from {retriever.method_name()} "
-            "retrieval"
+            f"Answer scores for {len(questions)} questions, from {index_path}, with {model_shown} "
+            f"and {config.retrieval_limit} passages per query from {retriever.method_name()} retrieval"
         )
         print()
         print(format_header(width), flush=True)
@@ -438,7 +533,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     index_path, question.question, SEARCH_DEPTH, config.embedding_service
                 )
                 retrieval = score_question(question, results)
-            response = query(question.question, config_dir=selected_config_dir, data_dir=data_dir.path)
+            response = query(
+                question.question, config_dir=selected_config_dir, data_dir=data_dir.path, answer_model=hosted
+            )
             if not response.success and response.error_code in STOPPING_ERRORS:
                 raise ScoringError(f"Stopped at question {question.id!r}: {response.error_string}")
             score = score_answer(

@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+import pytest
+
 from scripts.candidate_test import (
     CURRENT,
     INFORMATION,
@@ -9,6 +11,8 @@ from scripts.candidate_test import (
     format_test,
     in_sequence,
     out_of_sequence_note,
+    sign_test_p,
+    two_sided_sign_test_p,
 )
 from scripts.score_retrieval import Label, Question, Score, summarize
 
@@ -88,3 +92,22 @@ def test_format_test_hands_the_passing_entries_to_the_outcome():
     report = format_test(current, tested, [], [], noun="size", outcome=outcome)
     assert report.endswith("Outcome: chosen")
     assert seen == [Passed("880", tested[0][1], False)]
+
+
+# --- The two-sided test (compare-cloud-models task 5.1) ---
+
+
+@pytest.mark.parametrize(
+    ("more", "fewer", "p"),
+    [(28, 8, 0.0012), (8, 28, 0.0012), (30, 7, 0.0002), (20, 14, 0.3915), (14, 20, 0.3915), (5, 5, 1.0)],
+)
+def test_the_two_sided_sign_test(more, fewer, p):
+    assert round(two_sided_sign_test_p(more, fewer), 4) == p
+
+
+def test_the_two_sided_test_with_no_disagreements_is_1():
+    assert two_sided_sign_test_p(0, 0) == 1
+
+
+def test_the_two_sided_test_is_twice_the_one_sided_when_below_1():
+    assert two_sided_sign_test_p(28, 8) == 2 * sign_test_p(28, 8)

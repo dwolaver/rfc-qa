@@ -5,6 +5,7 @@ import subprocess
 import textwrap
 from typing import ClassVar
 
+import openai
 import pytest
 import requests
 
@@ -16,7 +17,7 @@ from rfc_qa.generation import answer_generator
 from rfc_qa.query import Citation, QueryErrorCode, QueryResponse
 from rfc_qa.retrieval import retriever
 from rfc_qa.retrieval.keyword_index import SearchResult
-from scripts import score_answers, score_retrieval
+from scripts import answer_models, score_answers, score_retrieval
 from scripts.score_answers import (
     ABSTAINED,
     ANSWERED,
@@ -34,6 +35,15 @@ from scripts.score_answers import (
 )
 from scripts.score_retrieval import SEARCH_DEPTH, Label, Question, Score
 from tests.conftest import TEST_SERVICE, build_vector_index, write_toml
+from tests.scripts.test_answer_models import (
+    GOOGLE,
+    KEY,
+    OPENAI,
+    FakeClient,
+    _google_reply,
+    _openai_reply,
+    _status_error,
+)
 
 LIMIT = 5
 
@@ -403,7 +413,7 @@ def run(tmp_path, monkeypatch):
     }
     Run.sent = {}
 
-    def fake_generate(question, chunks, settings):
+    def fake_generate(question, chunks, settings, model=None):
         Run.sent[question] = [chunk.chunk_id for chunk in chunks]
         answer = Run.answers[question]
         if isinstance(answer, Exception):
@@ -682,3 +692,190 @@ def test_commit_is_unknown_without_git(run, monkeypatch):
 def test_commit_is_unknown_outside_a_repository(monkeypatch, tmp_path):
     monkeypatch.setattr(score_answers, "ROOT", str(tmp_path))
     assert commit_state() == (None, None)
+
+
+# --- A hosted candidate (compare-cloud-models task 3.1) ---
+
+
+GOOD = json.dumps({"found": True, "answer": "An answer.", "citations": ["P1"]})
+
+
+@pytest.fixture
+def hosted(run, monkeypatch):
+    """``run`` with the real answer path and a fake SDK client for two fixed candidates.
+
+    ``hosted.outcomes`` is what the client returns or raises in turn, the check request first.
+    """
+    monkeypatch.setattr(rfc_query, "generate_answer", answer_generator.generate_answer)
+
+    def no_ollama_chat(url, body, timeout):
+        raise AssertionError("the configured model was called")
+
+    monkeypatch.setattr(answer_generator, "_post_chat", no_ollama_chat)
+    monkeypatch.setattr(answer_models, "CANDIDATES", {(e.provider, e.model): e for e in (OPENAI, GOOGLE)})
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    waits: list[float] = []
+    monkeypatch.setattr(answer_models, "_sleep", waits.append)
+
+    class Hosted:
+        outcomes: ClassVar[list[object]] = [_openai_reply(GOOD) for _ in range(4)]
+        clients: ClassVar[list[FakeClient]] = []
+        waited = waits
+        sdk = openai
+
+        @staticmethod
+        def requests():
+            return [request for client in Hosted.clients for request in client.requests]
+
+    Hosted.outcomes = [_openai_reply(GOOD) for _ in range(4)]
+    Hosted.clients = []
+
+    def fake_client(provider, api_key, timeout_seconds):
+        assert (api_key, timeout_seconds) == (KEY, 120)
+        client = FakeClient(Hosted.outcomes)
+        Hosted.clients.append(client)
+        return client
+
+    monkeypatch.setattr(answer_models, "_client", fake_client)
+    return Hosted
+
+
+def test_a_hosted_candidate_answers_every_question(run, hosted, capsys):
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
+    out, err = capsys.readouterr()
+    assert out.splitlines()[0].startswith(
+        f"Answer scores for 3 questions, from {os.path.join(run.data_dir, paths.INDEX_FILE)}, with "
+        "openai:gpt-test (gpt-test-2026-12-01) and 3 passages per query"
+    )
+    assert err == ""
+    requests_sent = hosted.requests()
+    assert len(requests_sent) == 4
+    assert "What does a 404 status code mean?" in requests_sent[0]["messages"][1]["content"]
+    assert "What does 404 not found mean?" in requests_sent[1]["messages"][1]["content"]
+    assert run.model_list_calls == 0
+    _, *questions = run.lines()
+    assert [q["outcome"] for q in questions] == ["correct", "correct", "answered"]
+
+
+def test_a_hosted_candidates_run_file_records_it(run, hosted):
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
+    header = run.lines()[0]
+    assert (header["model"], header["model_digest"]) == ("gpt-test", None)
+    assert {key: header[key] for key in header if key.startswith("answer_")} == {
+        "answer_provider": "openai",
+        "answer_model_version": "gpt-test-2026-12-01",
+        "answer_reasoning": {"reasoning_effort": "none"},
+        "answer_temperature": 0.0,
+        "answer_max_tokens": 512,
+    }
+    assert header["ollama_base_url"] == "http://localhost:11434"
+
+
+def test_an_ollama_run_records_its_provider(run):
+    assert run.main("--output", run.output) == 0
+    header = run.lines()[0]
+    assert header["answer_provider"] == "ollama"
+    assert not {"answer_model_version", "answer_reasoning"} & set(header)
+
+
+def test_a_hosted_candidates_tokens_are_recorded(run, hosted):
+    hosted.outcomes[:] = [_google_reply(GOOD, thoughts=40) for _ in range(4)]
+    assert run.main("--output", run.output, "--answer-model", "google:gemini-test") == 0
+    timings = run.lines()[1]["response"]["timings"]
+    assert (timings["prompt_tokens"], timings["answer_tokens"], timings["model_load_ms"]) == (2400, 180, None)
+    assert isinstance(timings["generation_ms"], int)
+
+
+@pytest.mark.parametrize("value", ["mistral:mistral-large-4-0", "anthropic", "openai:"])
+def test_a_provider_not_offered_stops_before_any_question(run, hosted, capsys, value):
+    assert run.main("--output", run.output, "--answer-model", value) == 1
+    assert "one of the providers anthropic, openai, google" in capsys.readouterr().err
+    assert (hosted.requests(), run.model_list_calls) == ([], 0)
+    assert not os.path.exists(run.output)
+
+
+def test_a_model_not_in_the_table_stops_before_any_question(run, hosted, capsys):
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-other") == 1
+    assert "openai:gpt-other isn't a candidate" in capsys.readouterr().err
+    assert hosted.requests() == []
+
+
+def test_a_key_not_set_stops_before_any_question(run, hosted, monkeypatch, capsys):
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 1
+    assert capsys.readouterr().err.splitlines() == ["Set OPENAI_API_KEY to your openai API key."]
+    assert hosted.requests() == []
+    assert not os.path.exists(run.output)
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            lambda sdk: _status_error(sdk, "AuthenticationError", 401, "Incorrect API key provided"),
+            "The check request failed: openai refused access with the key in OPENAI_API_KEY (HTTP 401)",
+        ),
+        (
+            lambda sdk: _status_error(sdk, "NotFoundError", 404, "The model `gpt-test` does not exist"),
+            "The check request failed: openai doesn't have the model 'gpt-test' (HTTP 404)",
+        ),
+    ],
+)
+def test_a_refused_check_request_stops_before_the_run_file(run, hosted, capsys, error, message):
+    hosted.outcomes[:] = [error(hosted.sdk)]
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(message)
+    assert len(hosted.requests()) == 1
+    assert not os.path.exists(run.output)
+
+
+def test_a_check_reply_that_isnt_an_answer_stops_before_the_run_file(run, hosted, capsys):
+    hosted.outcomes[:] = [_openai_reply("Sure! A 404 means not found.")]
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "The check request's reply isn't an answer: The model's output isn't valid JSON. "
+        "The reply: 'Sure! A 404 means not found.'"
+    ]
+    assert not os.path.exists(run.output)
+
+
+def test_a_check_reply_that_declines_passes(run, hosted):
+    hosted.outcomes[0] = _openai_reply(json.dumps({"found": False, "answer": "", "citations": []}))
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
+
+
+def test_a_rate_limit_once_is_retried_and_the_run_goes_on(run, hosted):
+    hosted.outcomes.insert(2, _status_error(hosted.sdk, "RateLimitError", 429, "slow down"))
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
+    assert hosted.waited == [5]
+    assert [q["outcome"] for q in run.lines()[1:]] == ["correct", "correct", "answered"]
+
+
+def test_a_provider_that_keeps_failing_stops_the_run_and_keeps_earlier_questions(run, hosted, capsys):
+    hosted.outcomes[2:] = [
+        _status_error(hosted.sdk, "InternalServerError", 500, "server error") for _ in range(4)
+    ]
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "Stopped at question 'resumption': openai didn't answer after 4 tries. The last problem: HTTP 500: "
+        "server error.",
+        f"The run file keeps the 1 questions scored before it: {run.output}",
+    ]
+    assert [line["type"] for line in run.lines()] == ["run", "question"]
+    assert hosted.waited == [5, 20, 60]
+
+
+@pytest.mark.parametrize("verbose", ["-v", "-vv"])
+def test_the_key_is_kept_out_of_the_output_and_the_run_file(run, hosted, capsys, verbose):
+    hosted.outcomes.insert(2, _status_error(hosted.sdk, "RateLimitError", 429, f"slow down, {KEY}"))
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test", verbose) == 0
+    out, err = capsys.readouterr()
+    assert "Trying again in 5 seconds" in err
+    assert "***" in err
+    with open(run.output, encoding="utf-8") as file:
+        saved = file.read()
+    for text in (out, err, saved):
+        assert KEY not in text

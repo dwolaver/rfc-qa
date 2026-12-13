@@ -29,6 +29,7 @@ from rfc_qa.errors import (
 )
 from rfc_qa.generation.answer_generator import (
     NOT_FOUND_ANSWER,
+    AnswerModel,
     GenerationResult,
     ModelSettings,
     generate_answer,
@@ -262,7 +263,9 @@ def _retrieve(clock: _Clock, index_path: str, user_query: str, config: QueryConf
     return chunks
 
 
-def _answer(user_query: str, config: QueryConfig, index_path: str) -> QueryResponse:
+def _answer(
+    user_query: str, config: QueryConfig, index_path: str, answer_model: AnswerModel | None
+) -> QueryResponse:
     clock = _Clock()
     try:
         budget_error = _budget_error(
@@ -274,7 +277,7 @@ def _answer(user_query: str, config: QueryConfig, index_path: str) -> QueryRespo
         if not chunks:
             return _not_found(clock.timings())
         model_start = time.perf_counter()
-        generation = generate_answer(user_query, chunks, config.model)
+        generation = generate_answer(user_query, chunks, config.model, answer_model)
     except IndexUnavailableError as exc:
         return _failure(QueryErrorCode.INDEX_UNAVAILABLE, str(exc), clock.timings())
     except ModelUnavailableError as exc:
@@ -305,13 +308,24 @@ def _answer(user_query: str, config: QueryConfig, index_path: str) -> QueryRespo
     )
 
 
-def query(user_query: str, *, config_dir: str | None = None, data_dir: str | None = None) -> QueryResponse:
+def query(
+    user_query: str,
+    *,
+    config_dir: str | None = None,
+    data_dir: str | None = None,
+    answer_model: AnswerModel | None = None,
+) -> QueryResponse:
     """Answer a natural-language query about RFCs.
 
     The query configuration is read from ``config_dir`` if given, then from the directory named by
     ``RFC_QA_CONFIG_DIR``, then from the defaults installed with the package. The index is
     ``index.db`` in ``data_dir`` if given, then in the directory named by ``RFC_QA_DATA_DIR``, then in
     the user's data directory for rfc-qa, such as ``~/.local/share/rfc-qa`` on Linux.
+
+    ``answer_model``, for programs that evaluate another model, answers in place of the configured
+    Ollama model, which is then not called. Retrieval, the prompt, the answer schema, the citation
+    check and the response stay the same, and its errors are reported as the configured model's are.
+    The question is still embedded through the configured Ollama.
 
     Returns a :class:`QueryResponse`. Expected failures, such as an empty query, invalid
     configuration, a missing index or an unavailable model, are reported through the response
@@ -335,7 +349,7 @@ def query(user_query: str, *, config_dir: str | None = None, data_dir: str | Non
     selected_data_dir = paths.resolve_data_dir(data_dir, explicit_source="data_dir argument")
     index_path = selected_data_dir.file(paths.INDEX_FILE)
     logger.debug("Index %r", index_path)
-    return _answer(user_query, config, index_path)
+    return _answer(user_query, config, index_path, answer_model)
 
 
 def _print_success(response: QueryResponse) -> None:
