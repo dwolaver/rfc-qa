@@ -112,22 +112,22 @@ sets the three keys in the shell. None goes in a file in the repository.
 
 ## 8. Record the outcome
 
-- [ ] 8.1 In `docs/evaluation.md`, add the results: each candidate's and the reference's measures,
+- [x] 8.1 In `docs/evaluation.md`, add the results: each candidate's and the reference's measures,
   each test, the decision and, where there was one, the hand check. Verify with
   `pytest tests/test_docs.py`.
-- [ ] 8.2 In `docs/roadmap.md`, mark change 7 complete with its outcome, add change 8, switching the
+- [x] 8.2 In `docs/roadmap.md`, mark change 7 complete with its outcome, add change 8, switching the
   package to the winner, and renumber abstention and grounding to 9 and the release to 10, with their
   dependencies. Verify with `pytest tests/test_docs.py` and by reading step 4 through.
-- [ ] 8.3 In ARCHITECTURE.md's key decisions, add a decision with status New: the winner, chosen by
+- [x] 8.3 In ARCHITECTURE.md's key decisions, add a decision with status New: the winner, chosen by
   facts stated with cost as the tie-breaker under the two-sided sign test, with its evidence and
   assumptions, linking this change's design. Verify with `pytest tests/test_docs.py`.
-- [ ] 8.4 Add entries to `CHANGELOG.md` under `[Unreleased]`: under Added, `--answer-model`, the
+- [x] 8.4 Add entries to `CHANGELOG.md` under `[Unreleased]`: under Added, `--answer-model`, the
   comparison script, `sheet --question` and the comparison's result; under Changed, the run file's
   `answer_provider`. Verify that they sit under the existing headings.
 
 ## 9. Final checks
 
-- [ ] 9.1 Run `RFC_QA_INSTALL_TESTS=1 pytest`, `pre-commit run --all-files` with the venv on `PATH`,
+- [x] 9.1 Run `RFC_QA_INSTALL_TESTS=1 pytest`, `pre-commit run --all-files` with the venv on `PATH`,
   and `openspec validate compare-cloud-models --strict`. Verify that all pass, that CI makes no
   provider call, and that no committed file names a home directory or holds a key.
 

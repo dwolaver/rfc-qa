@@ -620,13 +620,69 @@ prices ignore discounts and caching, which a prompt this short doesn't use.
 The judge was calibrated on `llama3.2`'s short answers, not on answers like the candidates'. So a
 quality win is checked by hand. When the leader wins on quality, the report prints a `sheet` command
 for each run, limited to the questions where the leader and that candidate differ: one for the
-leader, covering every test's questions, and one for each beaten candidate. Each sheet goes next to
-its run as `<run>.hand-check.grades.toml`. Grade every entry, then run the comparison again with
-`--hand-grades SHEET` for each sheet. The hand grades replace the judge's verdicts for those facts,
-and the tests run again. The leader's win stands only if it still beats every candidate. Otherwise
-the cheapest of the leader and the candidates it no longer beats wins, on cost. The comparison
-refuses, with status 1, hand grades that leave a deciding answer ungraded. Hand grades given when
-the leader didn't win on quality aren't used.
+leader, covering every test's questions, and one for each beaten candidate. A run's sheet leaves out
+the questions it didn't answer: they state no facts, so there is no verdict to check, and a run left
+with none gets no sheet. Each sheet goes next to its run as `<run>.hand-check.grades.toml`. Grade
+every entry, then run the comparison again with `--hand-grades SHEET` for each sheet. The hand grades
+replace the judge's verdicts for those facts, and the tests run again. The leader's win stands only
+if it still beats every candidate. Otherwise the cheapest of the leader and the candidates it no
+longer beats wins, on cost. The comparison refuses, with status 1, hand grades that leave a deciding
+answer ungraded. Hand grades given when the leader didn't win on quality aren't used.
+
+### Choosing Claude Haiku 5.5
+
+Step 4's seventh change compared three candidates, fixed from each vendor's docs on 2026-12-12
+before any run, and answered the 100 questions with each that day, from the current index:
+
+| Candidate | Version reported | Reasoning | Temperature | Output limit |
+| --- | --- | --- | --- | --- |
+| `anthropic:claude-haiku-5-5` | `claude-haiku-5-5` | thinking disabled, effort low | default | 512 |
+| `openai:gpt-5.4-mini` | `gpt-5.4-mini-2026-03-17` | reasoning effort none | 0 | 512 |
+| `google:gemini-3.5-flash-lite` | `gemini-3.5-flash-lite` | thinking level minimal | default | 1,536 |
+
+Haiku 5.5 doesn't accept a temperature other than the default, nor does Gemini 3.5 Flash-Lite.
+Gemini's thinking can't be turned off and counts inside its output limit, so its limit is 512 plus
+a 1,024-token allowance. `llama3.2`, the reference, answered from the same index. `mistral-large-4-0`
+judged each run once, with no judge errors.
+
+**Claude Haiku 5.5 wins on quality, and the hand check confirmed it.** It states the most facts and
+beats both other candidates, and it is also the cheapest per question.
+
+| Model | Role | Facts stated | Cited an expected section | Out-of-corpus declined | Median ms | Cost per question |
+| --- | --- | --- | --- | --- | --- | --- |
+| `anthropic:claude-haiku-5-5` | leader | 131/274 | 53/80 | 20/20 | 1,364 | $0.00031 |
+| `openai:gpt-5.4-mini` | candidate | 96/274 | 51/80 | 17/20 | 780 | $0.00147 |
+| `google:gemini-3.5-flash-lite` | candidate | 77/274 | 41/80 | 20/20 | 720 | $0.00063 |
+| `llama3.2` | reference | 55/274 | 52/80 | 9/20 | 341 | - |
+
+| Haiku 5.5 against | More facts on | Fewer on | p | With hand grades: more | Fewer | p |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gpt-5.4-mini` | 28 | 7 | 0.0005 | 27 | 4 | < 0.0001 |
+| `gemini-3.5-flash-lite` | 32 | 3 | < 0.0001 | 35 | 4 | < 0.0001 |
+
+- **The win isn't close.** The test was expected to find no difference, since it has little power
+  on 80 questions, yet each comparison favors Haiku on four questions or more for every one it
+  loses.
+- **The hand check.** The owner graded 346 facts on the three sheets, the deciding questions of each
+  test. The hand grades agree with the judge on 313 of them, 90%. Of the 33 that differ, the judge
+  called 22 facts the answer states `missing`, and 5 `contradicted` that the answer only leaves out.
+  It called 6 facts `stated` that the answer doesn't state. With the hand grades in place, Haiku
+  states 138 facts, `gpt-5.4-mini` 103 and `gemini-3.5-flash-lite` 79.
+- **Cost.** At list prices on 2026-12-12, $0.10 and $0.50 per million input and output tokens for
+  Haiku 5.5, it costs about a fifth of `gpt-5.4-mini` per question. For the same prompts it reports
+  more input tokens, a median of 2,551 against about 1,600 for the others. Its longest answer is 393
+  tokens, within the 512 limit.
+- **Declining.** Haiku and Gemini declined all 20 out-of-corpus questions, against 9/20 for
+  `llama3.2`. This isn't part of the rule. Change 9 tunes abstention on the winner.
+- **Reliability.** No hosted run had a rejected answer or an error. `llama3.2` had 2 rejected and 1
+  error, in 100 questions.
+
+The runs, the judged files, the prices file and the graded sheets are in
+[`eval/experiments/compare-cloud-models/`](../eval/experiments/compare-cloud-models/). The comparison
+is in
+[`eval/experiments/compare-cloud-models-2026-12-12.txt`](../eval/experiments/compare-cloud-models-2026-12-12.txt),
+and with the hand grades in
+[`eval/experiments/compare-cloud-models-2026-12-12-hand-grades.txt`](../eval/experiments/compare-cloud-models-2026-12-12-hand-grades.txt).
 
 ## Comparing embedding models
 
