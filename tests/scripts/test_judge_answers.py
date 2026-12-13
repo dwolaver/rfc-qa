@@ -13,7 +13,7 @@ from rfc_qa import paths
 from rfc_qa.chunk import Chunk
 from rfc_qa.generation.answer_generator import ModelSettings
 from rfc_qa.retrieval.keyword_index import build_index
-from scripts import judge_answers, score_answers
+from scripts import hosted_judge, judge_answers, score_answers
 from scripts.judge_answers import (
     CONTRADICTED,
     CORRECT,
@@ -44,7 +44,7 @@ from scripts.judge_answers import (
     question_outcome,
     summarize,
 )
-from scripts.score_retrieval import GapFact, KeyFact, Label, Question
+from scripts.score_retrieval import GapFact, KeyFact, Label, Question, load_golden_set
 from tests.conftest import write_toml
 
 FACT_A = KeyFact("A 404 means the server found nothing", 9110, "15.5.5", "No representation.")
@@ -563,6 +563,7 @@ def test_judge_prints_the_report_and_writes_the_judged_file(judging, capsys):
         "run": judging.run_path,
         "run_model": "llama3.2",
         "run_model_digest": RUN_DIGEST,
+        "judge_provider": "ollama",
         "judge_model": "judge:14b",
         "judge_model_digest": JUDGE_DIGEST,
         "ollama_base_url": "http://localhost:11434",
@@ -670,7 +671,26 @@ def test_an_answered_question_without_key_facts_is_reported_and_left_out(judging
     assert "A ticket resumes it" not in judging.asked
 
 
-def test_without_a_judge_model_nothing_is_judged(judging, capsys):
+def test_the_calibrated_judge_is_the_default():
+    default = judge_answers.DEFAULT_JUDGE
+    assert default is not None
+    assert (default.provider, default.model, default.version) == (
+        "mistral",
+        "mistral-large-4-0",
+        "mistral-large-4-0",
+    )
+
+
+def test_the_calibrated_default_is_used_without_flags(judging, hosted, capsys):
+    assert hosted.main(provider=None, model=None) == 0
+    out, err = capsys.readouterr()
+    assert err == ""
+    assert "judged by mistral mistral-large-4-0 (mistral-large-4-0)" in out
+    assert hosted.bodies[0]["model"] == "mistral-large-4-0"
+
+
+def test_without_a_judge_model_nothing_is_judged(judging, monkeypatch, capsys):
+    monkeypatch.setattr(judge_answers, "DEFAULT_JUDGE", None)
     assert judging.main(model=None) == 1
     assert capsys.readouterr().err == "No judge has passed calibration yet, so name one with --judge-model.\n"
     assert (judging.asked, judging.model_list_calls) == ([], 0)
@@ -1486,3 +1506,287 @@ def test_a_gap_facts_grade_carries_over_with_its_answer(partial, tmp_path, capsy
     status, carried = _carry(partial, earlier, run, tmp_path)
     assert status == 0
     assert _verdicts(carried)[("partial-resume", 2)] == CONTRADICTED
+
+
+# --- Hosted judges ---
+
+HOSTED_KEY = "sk-test-NEVER-SHOWN"
+
+
+class HostedResponse(FakeResponse):
+    headers: ClassVar[dict[str, str]] = {}
+
+
+def _hosted_reply(content, version="mistral-large-4-0"):
+    return HostedResponse(body={"model": version, "choices": [{"message": {"content": content}}]})
+
+
+@pytest.fixture
+def hosted(judging, monkeypatch):
+    """``judging`` with a hosted provider in place of Ollama's chat. ``hosted.version`` is the model the
+    provider reports, ``hosted.check`` the reply to the check request, and ``hosted.bodies`` each request's
+    body. The facts' verdicts come from ``judging.verdicts`` as for Ollama."""
+    monkeypatch.setenv("MISTRAL_API_KEY", HOSTED_KEY)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", HOSTED_KEY)
+    monkeypatch.delenv("RFC_QA_MISTRAL_BASE_URL", raising=False)
+    monkeypatch.delenv("RFC_QA_DEEPSEEK_BASE_URL", raising=False)
+
+    class Hosted:
+        version = "mistral-large-4-0"
+        check: ClassVar[object] = None
+        bodies: ClassVar[list[dict[str, object]]] = []
+        urls: ClassVar[list[str]] = []
+        default_output = judging.default_output.replace("judge-14b", "mistral-large-4-0")
+
+        @classmethod
+        def main(cls, *extra, provider="mistral", model="mistral-large-4-0"):
+            args = ["--judge-provider", provider] if provider else []
+            return judging.main(*args, *extra, model=model)
+
+    Hosted.bodies, Hosted.urls = [], []
+
+    def fake_post(url, headers, body, timeout):
+        assert headers["Authorization"] == f"Bearer {HOSTED_KEY}"
+        Hosted.bodies.append(body)
+        Hosted.urls.append(url)
+        fact = body["messages"][-1]["content"].split("Key fact: ")[1].split("\n")[0]
+        if fact == judge_answers.CHECK_FACT.fact:
+            return Hosted.check or _hosted_reply(_reply(STATED), Hosted.version)
+        judging.asked.append(fact)
+        verdict = judging.verdicts[fact]
+        if isinstance(verdict, Exception):
+            raise verdict
+        if isinstance(verdict, FakeResponse):
+            return verdict
+        return _hosted_reply(_reply(verdict, f"Judged {fact.lower()}."), Hosted.version)
+
+    monkeypatch.setattr(hosted_judge, "_post", fake_post)
+    monkeypatch.setattr(hosted_judge, "_sleep", lambda seconds: None)
+    return Hosted
+
+
+def test_a_hosted_judge_judges_the_run(judging, hosted, capsys):
+    assert hosted.main() == 0
+    out, err = capsys.readouterr()
+    assert out.startswith(
+        f"Answer correctness for {judging.run_path}, answered by llama3.2, "
+        "judged by mistral mistral-large-4-0 (mistral-large-4-0)\n"
+    )
+    assert "not-found   direct            correct     partial        1/2" in out
+    assert err == ""
+    assert judging.asked == ["The server found nothing", "It may be temporary", "A ticket resumes it"]
+    assert judging.model_list_calls == 0
+    assert hosted.urls[0] == "https://api.mistral.ai/v1/chat/completions"
+    assert len(hosted.urls) == 4
+
+
+def test_hosted_judge_recorded(judging, hosted):
+    hosted.version = "mistral-large-4-0-2610"
+    assert hosted.main() == 0
+    header = judging.lines(hosted.default_output)[0]
+    assert {key: header[key] for key in header if key.startswith("judge_")} == {
+        "judge_provider": "mistral",
+        "judge_model": "mistral-large-4-0",
+        "judge_model_version": "mistral-large-4-0-2610",
+        "judge_model_digest": None,
+        "judge_base_url": "https://api.mistral.ai/v1",
+        "judge_reply_format": "json_schema",
+    }
+    assert "ollama_base_url" not in header
+
+
+def test_same_request_as_an_ollama_judge(judging, hosted):
+    assert hosted.main() == 0
+    question = {q.id: q for q in load_golden_set(str(judging.golden_path))}["not-found"]
+    answer = RUN_LINES[1]["response"]["answer"]
+    assert hosted.bodies[1]["messages"] == judge_answers.build_messages(
+        question.question, answer, question.graded_facts()[0]
+    )
+
+
+def test_provider_without_json_schema(judging, hosted):
+    assert hosted.main(provider="deepseek", model="deepseek-v4-pro") == 0
+    body = hosted.bodies[1]
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["messages"][0]["content"] == JUDGE_SYSTEM_PROMPT
+    assert body["messages"][1] == {"role": "system", "content": hosted_judge.FORMAT_LINE}
+    output = judging.default_output.replace("judge-14b", "deepseek-v4-pro")
+    assert judging.lines(output)[0]["judge_reply_format"] == "json_object+format-line"
+
+
+def test_judge_model_named_without_a_provider(judging, hosted, monkeypatch, capsys):
+    monkeypatch.setattr(judge_answers, "DEFAULT_JUDGE", judge_answers.Judge("mistral", "m", "v"))
+    assert hosted.main(provider=None, model="judge:14b") == 0
+    assert judging.lines()[0]["judge_provider"] == "ollama"
+    assert hosted.bodies == []
+
+
+def test_provider_named_without_a_model(judging, hosted, capsys):
+    assert hosted.main(model=None) == 1
+    assert (
+        capsys.readouterr().err
+        == "--judge-provider needs --judge-model to name the model. Nothing was judged.\n"
+    )
+    assert (hosted.bodies, judging.asked) == ([], [])
+
+
+def test_a_provider_that_isnt_offered_is_refused(judging, hosted, capsys):
+    assert hosted.main(provider="openrouter") == 1
+    assert "The providers are ollama, mistral, qwen, deepseek." in capsys.readouterr().err
+    assert hosted.bodies == []
+
+
+def test_a_hosted_key_not_set_stops_before_any_call(judging, hosted, monkeypatch, capsys):
+    monkeypatch.delenv("MISTRAL_API_KEY")
+    assert hosted.main() == 1
+    assert capsys.readouterr().err == "Set MISTRAL_API_KEY to your mistral API key.\n"
+    assert hosted.bodies == []
+    assert not os.path.exists(hosted.default_output)
+
+
+@pytest.mark.parametrize(
+    ("check", "message"),
+    [
+        (
+            HostedResponse(401, {"message": "Unauthorized"}),
+            "mistral refused access with the key in MISTRAL_API_KEY (HTTP 401): Unauthorized",
+        ),
+        (
+            HostedResponse(404, {"error": {"message": "No such model."}}),
+            "mistral doesn't have the model 'mistral-large-4-0' (HTTP 404): No such model.",
+        ),
+        (
+            _hosted_reply("   "),
+            "The mistral judge 'mistral-large-4-0' didn't reply with a verdict to the check request: "
+            "The judge's reply isn't JSON. Its reply:",
+        ),
+    ],
+    ids=["key rejected", "model unknown", "check reply isn't a verdict"],
+)
+def test_a_failed_check_writes_no_judged_file(judging, hosted, capsys, check, message):
+    hosted.check = check
+    assert hosted.main() == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(message)
+    assert judging.asked == []
+    assert not os.path.exists(hosted.default_output)
+
+
+def test_a_check_reply_that_repeats_the_key_has_it_taken_out(judging, hosted, capsys):
+    hosted.check = _hosted_reply(f"Your key is {HOSTED_KEY}.")
+    assert hosted.main() == 1
+    err = capsys.readouterr().err
+    assert HOSTED_KEY not in err
+    assert err.endswith("Its reply: Your key is ***.\n")
+
+
+@pytest.mark.parametrize(
+    ("header", "other"),
+    [({"judge_provider": "ollama"}, "ollama"), ({"judge_model": "mistral-large-4-0"}, "ollama")],
+    ids=["another provider", "a file from before providers"],
+)
+def test_another_providers_default_judged_file_isnt_replaced(judging, hosted, capsys, header, other):
+    os.makedirs(os.path.dirname(hosted.default_output), exist_ok=True)
+    with open(hosted.default_output, "w", encoding="utf-8") as file:
+        file.write(json.dumps(header) + "\n")
+    assert hosted.main() == 1
+    assert capsys.readouterr().err == (
+        f"{hosted.default_output} holds the {other} judge's verdicts, so it isn't replaced. Name another "
+        "file with --output. Nothing was judged.\n"
+    )
+    assert hosted.bodies == []
+    assert judging.lines(hosted.default_output) == [header]
+
+
+def test_the_same_providers_default_judged_file_is_replaced(judging, hosted):
+    os.makedirs(os.path.dirname(hosted.default_output), exist_ok=True)
+    with open(hosted.default_output, "w", encoding="utf-8") as file:
+        file.write(json.dumps({"judge_provider": "mistral"}) + "\n")
+    assert hosted.main() == 0
+    assert judging.lines(hosted.default_output)[0]["judge_model_version"] == "mistral-large-4-0"
+
+
+def test_a_judged_file_named_with_output_is_replaced(judging, hosted, tmp_path):
+    output = tmp_path / "named.jsonl"
+    output.write_text(json.dumps({"judge_provider": "ollama"}) + "\n")
+    assert hosted.main("--output", str(output)) == 0
+    assert judging.lines(str(output))[0]["judge_provider"] == "mistral"
+
+
+def test_a_hosted_judge_that_stops_answering_keeps_the_questions_judged(judging, hosted, capsys):
+    judging.verdicts["A ticket resumes it"] = requests.ConnectionError("reset")
+    assert hosted.main() == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Stopped at question 'resumption': mistral didn't answer after 4 tries.")
+    assert [line["id"] for line in judging.lines(hosted.default_output)[1:]] == ["not-found"]
+
+
+def test_key_kept_out_of_the_output(judging, hosted, capsys, caplog):
+    caplog.set_level("DEBUG")
+    judging.verdicts["It may be temporary"] = HostedResponse(429, {"error": f"Slow down, {HOSTED_KEY}."})
+    assert hosted.main("-v", "-v") == 1
+    out, err = capsys.readouterr()
+    with open(hosted.default_output, encoding="utf-8") as file:
+        judged = file.read()
+    for text in (out, err, caplog.text, judged):
+        assert HOSTED_KEY not in text
+    assert "Asking mistral judge" in caplog.text
+    assert "Slow down, ***." in err
+
+
+def test_the_default_judge_is_used_without_flags(judging, hosted, monkeypatch, capsys):
+    monkeypatch.setattr(
+        judge_answers,
+        "DEFAULT_JUDGE",
+        judge_answers.Judge("mistral", "mistral-large-4-0", "mistral-large-4-0"),
+    )
+    assert hosted.main(provider=None, model=None) == 0
+    out, err = capsys.readouterr()
+    assert err == ""
+    assert "judged by mistral mistral-large-4-0 (mistral-large-4-0)" in out
+
+
+def test_provider_updated_the_model(judging, hosted, monkeypatch, capsys):
+    monkeypatch.setattr(
+        judge_answers,
+        "DEFAULT_JUDGE",
+        judge_answers.Judge("mistral", "mistral-large-4-0", "mistral-large-4-0"),
+    )
+    hosted.version = "mistral-large-4-1"
+    assert hosted.main(provider=None, model=None) == 0
+    assert capsys.readouterr().err == (
+        "The default judge's version changed from mistral-large-4-0 to mistral-large-4-1, so its verdicts "
+        "aren't calibrated. Judging goes on.\n"
+    )
+    assert judging.lines(hosted.default_output)[0]["judge_model_version"] == "mistral-large-4-1"
+
+
+def test_compare_names_a_hosted_judge_by_its_version(judging, hosted, tmp_path, capsys):
+    assert hosted.main() == 0
+    sheet = _sheet(judging, tmp_path)
+    _grade(sheet, STATED, MISSING, CONTRADICTED)
+    capsys.readouterr()
+    assert _compare(judging, sheet, hosted.default_output) == 0
+    assert capsys.readouterr().out.startswith(
+        f"Judge mistral mistral-large-4-0 (mistral-large-4-0) against the hand grades in {sheet}, for 3 facts"
+    )
+
+
+def test_judged_file_from_before_hosted_judges(judging, tmp_path, capsys):
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    committed = os.path.join(root, "eval", "calibration", "answers-20261128T144235Z.judged-qwen2.5-14b.jsonl")
+    header, _ = judge_answers.read_judged(committed)
+    assert "judge_provider" not in header
+    assert judging.main() == 0
+    lines = judging.lines()
+    del lines[0]["judge_provider"]
+    with open(judging.default_output, "w", encoding="utf-8") as file:
+        file.writelines(json.dumps(line) + "\n" for line in lines)
+    sheet = _sheet(judging, tmp_path)
+    _grade(sheet, STATED, MISSING, CONTRADICTED)
+    capsys.readouterr()
+    assert _compare(judging, sheet) == 0
+    assert capsys.readouterr().out.startswith(
+        f"Judge judge:14b (7cdf5a0187d5) against the hand grades in {sheet}"
+    )

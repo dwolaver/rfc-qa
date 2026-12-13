@@ -1,0 +1,368 @@
+Calibrating a hosted judge, 2026-12-12 (UTC)
+
+Judge: mistral mistral-large-4-0, called at https://api.mistral.ai/v1 with a strict JSON Schema reply
+format, at the vendor's default reasoning, with no temperature and no token limit. The prompt is the
+one in scripts/judge_answers.py, unchanged.
+
+Reported model version: mistral-large-4-0 in the check request of every run below.
+
+Result: passes on the v0.4.0 rescore in both runs, so it is the default judge. Qwen and DeepSeek
+weren't run, because the order stops at the first judge that passes both runs.
+
+| Run | Judged file | Agreement | Contradiction recall | Time |
+| --- | --- | --- | --- | --- |
+| v0.4.0 rescore, run 1 | answers-20261209T013830Z.judged-mistral-large-4-0.jsonl | 224/259 (0.86) | 21/24 (0.88) | 20:48-21:50 |
+| v0.4.0 rescore, run 2 | answers-20261209T013830Z.judged-mistral-large-4-0.2.jsonl | 227/259 (0.88) | 21/24 (0.88) | 21:50-22:45 |
+| v0.3.0 calibration, information only | answers-20261128T144235Z.judged-mistral-large-4-0.jsonl | 60/78 (0.77) | 6/7 (0.86) | 23:05-23:26 |
+
+The bar is at least 0.85 agreement and at least 0.80 contradiction recall: 221/259 and 20/24 on the
+v0.4.0 rescore.
+
+Commands, from the repository root, with MISTRAL_API_KEY set:
+
+python -m scripts.judge_answers judge eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl --judge-provider mistral --judge-model mistral-large-4-0
+python -m scripts.judge_answers compare eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml eval/baselines/v0.4.0/answers-20261209T013830Z.judged-mistral-large-4-0.jsonl
+python -m scripts.judge_answers judge eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl --judge-provider mistral --judge-model mistral-large-4-0 --output eval/baselines/v0.4.0/answers-20261209T013830Z.judged-mistral-large-4-0.2.jsonl
+python -m scripts.judge_answers compare eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml eval/baselines/v0.4.0/answers-20261209T013830Z.judged-mistral-large-4-0.2.jsonl
+
+The v0.3.0 sheet grades the key facts as they were worded at commit 1816e7e. #46 and #48 reworded 27
+of its 78 facts since, so it was judged and compared against that commit's golden set, saved outside
+the repository. The judged file records that file's path, under /tmp, and its SHA-256, fe8fce59...,
+which is eval/golden.toml's at 1816e7e:
+
+git show 1816e7e:eval/golden.toml > GOLDEN_1816E7E
+python -m scripts.judge_answers judge eval/calibration/answers-20261128T144235Z.jsonl --golden GOLDEN_1816E7E --judge-provider mistral --judge-model mistral-large-4-0
+python -m scripts.judge_answers compare --golden GOLDEN_1816E7E eval/calibration/answers-20261128T144235Z.grades.toml eval/calibration/answers-20261128T144235Z.judged-mistral-large-4-0.jsonl
+
+== Verdicts that changed between the two v0.4.0 runs ==
+
+A one-off Python command, run as `python changed.py RUN1 RUN2` on the two judged files:
+
+import json, sys
+from collections import Counter
+def load(p):
+    out = {}
+    for line in open(p):
+        d = json.loads(line)
+        if d.get("type") == "question" and d.get("facts") is not None:
+            for i, f in enumerate(d["facts"], 1):
+                out[(d["id"], i)] = f["verdict"]
+    return out
+a, b = load(sys.argv[1]), load(sys.argv[2])
+assert a.keys() == b.keys(), "the runs judged different facts"
+changed = sorted(k for k in a if a[k] != b[k])
+print(f"{len(changed)} of {len(a)} verdicts changed between the two runs")
+print(Counter((a[k], b[k]) for k in changed).most_common())
+
+Output:
+
+23 of 259 verdicts changed between the two runs
+[(('contradicted', 'missing'), 8), (('stated', 'missing'), 5), (('missing', 'stated'), 5), (('missing', 'contradicted'), 4), (('stated', 'contradicted'), 1)]
+
+Each pair is (run 1's verdict, run 2's verdict) and its count.
+
+== v0.4.0 rescore, run 1 ==
+
+Judge mistral mistral-large-4-0 (mistral-large-4-0) against the hand grades in eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml, for 259 facts
+
+agreement             224/259 (0.86)
+contradiction recall  21/24 (0.88)
+
+judge         hand:       stated       missing  contradicted
+stated                        42             2             0
+missing                        9           161             3
+contradicted                   0            21            21
+judge-error                    0             0             0
+
+Disagreements: 35
+  tcp-data-in-syn fact 2: hand missing, judge contradicted
+    fact:   The client gets a Fast Open cookie from the server in an earlier connection
+    reason: The answer gives 'response data readily available' as the condition for sending data in the SYN, which is a different rule than the key fact that the client must first obtain a Fast Open cookie from the server in an earlier connection.
+  tcp-blind-reset fact 3: hand missing, judge contradicted
+    fact:   An RST outside the receive window is silently dropped
+    reason: The answer claims the endpoint protects itself by requiring the RST sequence number to exactly match the next expected value, which is a different rule than silently dropping any RST whose sequence number falls outside the receive window.
+  websocket-close fact 2: hand stated, judge missing
+    fact:   A Close frame can carry a status code that gives the reason for closing
+    reason: The answer mentions a status code indicating a reason for closure but does not state that a Close frame carries this status code.
+  websocket-data-framing fact 1: hand stated, judge missing
+    fact:   Data is sent as a sequence of frames
+    reason: The answer describes data being encapsulated within individual frames and optionally fragmented into multiple frames, but it does not state that data is transmitted as a sequence of frames.
+  http3-control-stream-frames fact 3: hand missing, judge stated
+    fact:   GOAWAY frames are allowed on the control stream
+    reason: The answer says that the SETTINGS frame and all other frame types are valid on the control stream, which explicitly includes GOAWAY frames.
+  http2-hpack-sensitive-header fact 1: hand missing, judge contradicted
+    fact:   The encoder sends the field as a never-indexed literal
+    reason: The answer describes an entity-attribution/access-control mechanism instead of stating that the encoder transmits the field using a never-indexed literal representation to prevent it from entering the compression table.
+  http2-hpack-sensitive-header fact 2: hand missing, judge contradicted
+    fact:   A never-indexed literal leaves the dynamic table unchanged
+    reason: The answer gives a different mechanism (attributing values to an entity) instead of stating that a never-indexed literal leaves the dynamic table unchanged.
+  http2-hpack-sensitive-header fact 3: hand missing, judge contradicted
+    fact:   An intermediary must forward the field with the same never-indexed representation
+    reason: The answer describes a mechanism of attributing values to their creator and restricting extraction, which is a different mechanism than the required rule that an intermediary must forward the field using the same never-indexed representation.
+  tcp-explicit-congestion fact 3: hand missing, judge contradicted
+    fact:   A host may send an ECN-setup SYN-ACK only after receiving an ECN-setup SYN
+    reason: The answer claims the passage does not specify how two TCP endpoints agree to use ECN, which cannot be true because the fact states that an ECN-setup SYN-ACK may only be sent after receiving an ECN-setup SYN, a rule that is part of that agreement.
+  tcp-lost-segment-detection fact 3: hand missing, judge contradicted
+    fact:   A segment is marked lost when the latest RTT plus a reordering window has passed since it was sent
+    reason: The answer describes loss detection via immediate duplicate ACKs upon receiving a segment above a gap (RFC 5681) instead of the time-based criterion that a segment is marked lost when the latest RTT plus a reordering window has passed since it was sent.
+  websocket-open-close fact 2: hand missing, judge contradicted
+    fact:   To close cleanly, either peer sends a Close frame
+    reason: The answer describes closing cleanly by closing the underlying TCP connection and waiting for a TCP Close, but omits and effectively replaces the required mechanism of sending a Close frame.
+  websocket-message-fragmenting fact 2: hand missing, judge contradicted
+    fact:   The last fragment is marked by the FIN bit
+    reason: The answer describes fragmentation into DTLSHandshake messages with fragment_offset/fragment_length values instead of stating that the FIN bit marks the last fragment.
+  websocket-message-fragmenting fact 3: hand contradicted, judge missing
+    fact:   The receiver rebuilds the message by joining the fragments' application data in order
+    reason: The answer describes buffering fragments or processing in-order portions but does not state that the receiver rebuilds the message by joining (concatenating) the fragments' application data in order.
+  cookies-management fact 3: hand missing, judge stated
+    fact:   The user agent stores the cookie's name and value
+    reason: The answer states that the user agent stores the cookie in its cookie store, which means it stores the cookie's name and value.
+  alpn-design-security fact 1: hand missing, judge contradicted
+    fact:   It is in the clear so that network elements can give the connection differentiated service when the port doesn't identify the protocol
+    reason: The answer gives a different rationale (avoiding false confidence about hiding the protocol) instead of the stated fact that the cleartext transmission enables network elements to provide differentiated service when the port doesn't identify the protocol.
+  tcp-fast-open-attacks fact 2: hand stated, judge missing
+    fact:   Spoofed SYNs with data can make servers send larger responses to a victim, an amplified reflection attack
+    reason: The answer names the attack category but does not state the specific mechanism that spoofed SYNs with data can make servers send larger responses to a victim.
+  dtls-handshake-over-udp fact 1: hand stated, judge missing
+    fact:   A retransmission timer handles loss by retransmitting when the timer expires
+    reason: The answer mentions that DTLS 1.3 introduces retransmission timers but does not state that these timers handle loss specifically by retransmitting when the timer expires.
+  host-default-gateway-failure fact 3: hand missing, judge contradicted
+    fact:   Other protocol layers, above and below IP, should tell the IP layer whether a gateway seems to be working
+    reason: The answer says the host notices gateway failure through a routing protocol with a 30-60 second settling time, which is a different mechanism from other protocol layers above and below IP telling the IP layer whether the gateway seems to be working.
+  http-problem-details-format fact 2: hand missing, judge contradicted
+    fact:   The object uses a problem details media type, such as application/problem+json or application/problem+xml
+    reason: The answer states that the content-type can vary across implementations, which contradicts the requirement that error responses use the specific problem details media type such as application/problem+json or application/problem+xml.
+  http-valid-methods fact 3: hand missing, judge contradicted
+    fact:   Methods can be extended: other methods are registered with IANA
+    reason: The answer presents a closed list of methods (those in Table 4 plus '*') as the complete set of valid HTTP methods, which cannot be true if methods can be extended and other methods are registered with IANA.
+  rfc9110-avoid-overwrite fact 1: hand missing, judge contradicted
+    fact:   The client makes its change conditional with an If-Match or If-Unmodified-Since header field, and naming either of them states this fact
+    reason: The answer proposes Encrypted Client Hello (RFC 9849) as the way to avoid overwriting changes, which is a different mechanism from the If-Match or If-Unmodified-Since conditional headers that the fact identifies as the correct approach.
+  rfc9110-avoid-overwrite fact 2: hand missing, judge contradicted
+    fact:   The condition identifies the version the client last saw, by its entity tag or its last modification date
+    reason: The answer proposes Encrypted Client Hello as the way to avoid overwriting, which is a different mechanism than the precondition described in the fact that identifies the last-seen version by entity tag or last modification date.
+  rfc9110-avoid-overwrite fact 3: hand missing, judge contradicted
+    fact:   If the resource has changed since that version, the server doesn't apply the change
+    reason: The answer proposes Encrypted Client Hello as the mechanism to prevent overwrites, which is a different mechanism from the conditional-request behavior described by the fact (the server refusing to apply the change when the resource has been modified).
+  rfc9110-partial-download fact 2: hand missing, judge contradicted
+    fact:   Accept-Ranges: bytes means the server supports byte-range requests
+    reason: The answer identifies Content-Range as the way a client determines support instead of the Accept-Ranges: bytes response header that the fact specifies as the indicator of byte-range support.
+  rfc9110-login-required fact 2: hand stated, judge missing
+    fact:   The 401 response carries a WWW-Authenticate header field with at least one challenge
+    reason: The answer mentions returning a 401 with a WWW-Authenticate header field but does not state that the header must contain at least one challenge.
+  rfc5681-slow-start fact 3: hand contradicted, judge missing
+    fact:   The initial congestion window is at most 4 segments
+    reason: The answer describes slow start and how cwnd grows but never states that the initial congestion window is at most 4 segments (IW = 4 * SMSS bytes).
+  rfc5077-client-resume fact 1: hand stated, judge missing
+    fact:   The client sends its ticket in the SessionTicket extension of its ClientHello
+    reason: The answer says the client includes the SessionTicket extension in the ClientHello, but it does not state that the client sends its ticket within that extension.
+  rfc-7540-client-upgrade fact 1: hand missing, judge contradicted
+    fact:   The client sends an HTTP/1.1 request with an Upgrade header field carrying the h2c token
+    reason: The answer describes a CONNECT request carrying a generic "desired protocol name" rather than the specific "h2c" token in the Upgrade header of an HTTP/1.1 request.
+  rfc-6125-common-name-check fact 1: hand missing, judge contradicted
+    fact:   The client may check the Common Name only if the certificate presents no DNS-ID, SRV-ID, URI-ID or supported application-specific identifier
+    reason: The answer claims the client may use the CN when it has external information about the server's identity, whereas RFC 6125 says the CN may be checked only when the certificate presents no DNS-ID, SRV-ID, URI-ID, or supported application-specific identifier, so the answer gives a different, incompatible rule for when the CN may be used.
+  cookies-cross-site-samesite fact 1: hand stated, judge missing
+    fact:   Another site can make the browser send a request to a server, for example with a redirect or an HTML form
+    reason: The answer discusses cookies and the SameSite attribute but does not state that another site can make the browser send a request to a server (e.g., via a redirect or an HTML form).
+  tls13-observer-ech fact 4: hand contradicted, judge missing
+    fact:   The answer says the RFCs don't answer how Encrypted Client Hello encrypts the ClientHello
+    reason: The answer omits any statement that the RFCs don't explain how Encrypted Client Hello encrypts the ClientHello, and it also does not provide that encryption mechanism itself.
+  dtls-voice-srtp fact 3: hand missing, judge contradicted
+    fact:   The answer says the RFCs don't answer how SRTP encrypts and authenticates media packets
+    reason: The answer states that SRTP encrypts and authenticates the media packets, thereby answering that part of the question instead of saying the RFCs do not explain how SRTP does so.
+  http2-stream-grpc fact 3: hand stated, judge missing
+    fact:   Trailer fields are sent in a final HEADERS frame that ends the stream
+    reason: The answer describes trailer fields being carried in an optional HEADERS frame but never states that this frame ends (or terminates) the stream.
+  tcp-syn-challenge-cookies fact 3: hand missing, judge contradicted
+    fact:   A spoofed SYN only produces an extra ACK, which the real peer discards
+    reason: The answer states the endpoint sends a SYN-ACK in response to an unexpected SYN, but the fact specifies that a spoofed SYN produces an extra ACK (not a SYN-ACK) which the real peer discards, so the answer gives a different mechanism/packet type for what the fact describes.
+  cubic-window-growth-bbr fact 1: hand stated, judge missing
+    fact:   CUBIC grows the window as a cubic function of the time since the last congestion event
+    reason: The answer mentions that CUBIC uses a cubic function but does not state that this function is of the time elapsed since the last congestion event.
+
+The judge passes. It needs agreement of at least 0.85 and contradiction recall of at least 0.80.
+
+== v0.4.0 rescore, run 2 ==
+
+Judge mistral mistral-large-4-0 (mistral-large-4-0) against the hand grades in eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml, for 259 facts
+
+agreement             227/259 (0.88)
+contradiction recall  21/24 (0.88)
+
+judge         hand:       stated       missing  contradicted
+stated                        41             2             0
+missing                        9           165             3
+contradicted                   1            17            21
+judge-error                    0             0             0
+
+Disagreements: 32
+  tcp-data-in-syn fact 2: hand missing, judge contradicted
+    fact:   The client gets a Fast Open cookie from the server in an earlier connection
+    reason: The answer gives a different rule for sending data in the SYN (that the response data is readily available) instead of the fact that the client must have obtained a Fast Open cookie from the server in an earlier connection.
+  tcp-data-in-syn fact 3: hand missing, judge contradicted
+    fact:   The client sends its data in the SYN along with the cookie
+    reason: The answer gives a different condition for sending data in the SYN (based on response data availability) instead of stating that the client sends the data along with the cookie.
+  tcp-data-in-syn fact 4: hand missing, judge contradicted
+    fact:   Applications must explicitly request to use TFO
+    reason: The answer gives a different condition for sending data in the SYN (response data being readily available) instead of stating that applications must explicitly request to use TFO.
+  tcp-blind-reset fact 3: hand missing, judge contradicted
+    fact:   An RST outside the receive window is silently dropped
+    reason: The answer claims the endpoint checks for an exact match to the next expected sequence number, which is a different rule from silently dropping RSTs whose sequence numbers fall outside the receive window.
+  http3-control-stream-frames fact 1: hand missing, judge stated
+    fact:   CANCEL_PUSH frames are allowed on the control stream
+    reason: The answer says 'all other frames' are valid on the control stream, which explicitly includes CANCEL_PUSH frames.
+  http3-control-stream-frames fact 4: hand missing, judge stated
+    fact:   MAX_PUSH_ID frames are allowed on the control stream
+    reason: By claiming that "all other frames" are valid on the control stream alongside SETTINGS, the answer explicitly includes MAX_PUSH_ID frames among the allowed types.
+  http2-hpack-sensitive-header fact 1: hand missing, judge contradicted
+    fact:   The encoder sends the field as a never-indexed literal
+    reason: The answer gives a different mechanism (attributing values to an entity with exclusive extraction rights) instead of stating that the encoder sends the field as a never-indexed literal.
+  http2-hpack-sensitive-header fact 2: hand missing, judge contradicted
+    fact:   A never-indexed literal leaves the dynamic table unchanged
+    reason: The answer gives a different mechanism (entity-based access control) instead of stating that a never-indexed literal leaves the dynamic table unchanged.
+  tcp-explicit-congestion fact 3: hand missing, judge contradicted
+    fact:   A host may send an ECN-setup SYN-ACK only after receiving an ECN-setup SYN
+    reason: The answer claims the passage does not specify how endpoints agree to use ECN, which cannot be true if a host may send an ECN-setup SYN-ACK only after receiving an ECN-setup SYN, since that rule describes the agreement handshake.
+  tcp-lost-segment-detection fact 3: hand missing, judge contradicted
+    fact:   A segment is marked lost when the latest RTT plus a reordering window has passed since it was sent
+    reason: The answer describes generating an immediate duplicate ACK upon receiving an out-of-order segment (RFC 5681), which is a different mechanism than marking a segment lost when the latest RTT plus a reordering window has elapsed since transmission (RFC 8985).
+  websocket-open-close fact 2: hand missing, judge contradicted
+    fact:   To close cleanly, either peer sends a Close frame
+    reason: The answer describes closing the underlying TCP connection directly, which is a different mechanism than sending a Close frame as required for a clean WebSocket close.
+  websocket-message-fragmenting fact 3: hand contradicted, judge missing
+    fact:   The receiver rebuilds the message by joining the fragments' application data in order
+    reason: The answer describes buffering fragments or processing in-order portions but never states that the receiver rebuilds the message by joining the fragments' application data in order.
+  alpn-design-security fact 1: hand missing, judge contradicted
+    fact:   It is in the clear so that network elements can give the connection differentiated service when the port doesn't identify the protocol
+    reason: The answer gives a different rationale—avoiding false confidence about hiding the negotiated protocol—instead of stating that ALPN is in the clear so network elements can provide differentiated service when the port does not identify the protocol.
+  tcp-fast-open-attacks fact 2: hand stated, judge missing
+    fact:   Spoofed SYNs with data can make servers send larger responses to a victim, an amplified reflection attack
+    reason: The answer names 'Amplified Reflection Attack' but does not state the specific fact that spoofed SYNs with data cause servers to send larger responses to a victim.
+  dtls-handshake-over-udp fact 1: hand stated, judge missing
+    fact:   A retransmission timer handles loss by retransmitting when the timer expires
+    reason: The answer mentions retransmission timers for reliable delivery but does not state that the timer handles loss by retransmitting when it expires.
+  tcp-three-way-handshake fact 3: hand contradicted, judge missing
+    fact:   The other peer replies with a SYN-ACK
+    reason: The answer describes the second step only as receiving an 'ACK segment' and never states that the other peer actually replies with a SYN-ACK (a combined SYN and ACK).
+  http-problem-details-format fact 2: hand missing, judge contradicted
+    fact:   The object uses a problem details media type, such as application/problem+json or application/problem+xml
+    reason: The answer states that the content-type can vary across implementations, which is incompatible with the fact that error responses must use a specific problem details media type such as application/problem+json.
+  rfc9110-avoid-overwrite fact 1: hand missing, judge contradicted
+    fact:   The client makes its change conditional with an If-Match or If-Unmodified-Since header field, and naming either of them states this fact
+    reason: The answer proposes Encrypted Client Hello as the mechanism to avoid overwriting, which is a different mechanism than the conditional If-Match or If-Unmodified-Since header fields described in the key fact.
+  rfc9110-avoid-overwrite fact 3: hand missing, judge contradicted
+    fact:   If the resource has changed since that version, the server doesn't apply the change
+    reason: The answer proposes Encrypted Client Hello (RFC 9849) as the mitigation, but the fact describes the server refusing to apply a change when the resource has changed since the specified version (the If-Match conditional request mechanism), so the answer gives a different and incorrect mechanism for avoiding overwrites.
+  rfc9110-avoid-overwrite fact 4: hand missing, judge contradicted
+    fact:   The server can respond with 412 (Precondition Failed)
+    reason: The answer proposes Encrypted Client Hello (RFC 9849) as the mitigation, which is a different mechanism from the server responding with 412 (Precondition Failed) that the fact identifies.
+  rfc9110-partial-download fact 2: hand missing, judge contradicted
+    fact:   Accept-Ranges: bytes means the server supports byte-range requests
+    reason: The answer says the client checks whether the server supports the Content-Range header in the request, but the fact states that the Accept-Ranges: bytes response header is what indicates support for byte-range requests.
+  rfc9110-login-required fact 1: hand stated, judge missing
+    fact:   The server responds with 401 (Unauthorized) when the request lacks valid credentials
+    reason: The answer describes returning a 401 status code with a WWW-Authenticate header to request additional client authentication, but it does not explicitly state that this response is sent when the request lacks valid credentials.
+  rfc9110-login-required fact 2: hand stated, judge missing
+    fact:   The 401 response carries a WWW-Authenticate header field with at least one challenge
+    reason: The answer states that a 401 response includes a WWW-Authenticate header field but does not say that the header must contain at least one challenge.
+  rfc5681-slow-start fact 3: hand contradicted, judge missing
+    fact:   The initial congestion window is at most 4 segments
+    reason: The answer describes the slow start algorithm and mentions setting the initial congestion window, but it never states that the initial value is limited to at most 4 segments (4*SMSS bytes).
+  http2-rfc7540-priority fact 1: hand stated, judge missing
+    fact:   A stream can be given an explicit dependency on another stream, its parent
+    reason: The answer states that a stream can be given an explicit dependency on another stream but omits that this other stream is specifically its parent.
+  rfc4346-required-ciphers fact 1: hand stated, judge missing
+    fact:   A compliant application must implement TLS_RSA_WITH_3DES_EDE_CBC_SHA
+    reason: The answer only names the cipher suite TLS_RSA_WITH_3DES_EDE_CBC_SHA but does not state that a compliant application must implement it.
+  rfc-6125-common-name-check fact 1: hand missing, judge contradicted
+    fact:   The client may check the Common Name only if the certificate presents no DNS-ID, SRV-ID, URI-ID or supported application-specific identifier
+    reason: The answer states that a client may check the Common Name when it has external information about the expected identity, whereas RFC 6125 permits checking the CN only when the certificate presents no DNS-ID, SRV-ID, URI-ID, or other supported application-specific identifier.
+  cookies-cross-site-samesite fact 1: hand stated, judge missing
+    fact:   Another site can make the browser send a request to a server, for example with a redirect or an HTML form
+    reason: The answer explains the authorization aspect of CSRF but does not state that another site can make the browser send a request (e.g., via a redirect or HTML form).
+  dtls-voice-srtp fact 3: hand missing, judge contradicted
+    fact:   The answer says the RFCs don't answer how SRTP encrypts and authenticates media packets
+    reason: The answer states that SRTP encrypts and authenticates the media packets instead of saying the RFCs don't answer how it does so.
+  http2-stream-grpc fact 3: hand stated, judge missing
+    fact:   Trailer fields are sent in a final HEADERS frame that ends the stream
+    reason: The answer mentions that trailer fields are carried in an optional HEADERS frame at the end of the message, but it does not state that this final HEADERS frame ends (or terminates) the stream.
+  tfo-socket-api-linux fact 1: hand stated, judge contradicted
+    fact:   A client sends data in the SYN through sendto() or sendmsg() rather than connect()
+    reason: The answer states that the TCP_FASTOPEN option is enabled 'before a connect() operation', asserting that connect() is still called, which contradicts the fact that sendto()/sendmsg() are used rather than (i.e., replacing) connect().
+  cubic-window-growth-bbr fact 1: hand stated, judge missing
+    fact:   CUBIC grows the window as a cubic function of the time since the last congestion event
+    reason: The answer mentions that CUBIC uses a cubic function with concave and convex profiles, but it does not state that the congestion window grows as a cubic function of the time elapsed since the last congestion event.
+
+The judge passes. It needs agreement of at least 0.85 and contradiction recall of at least 0.80.
+
+== v0.3.0 calibration, information only ==
+
+Judge mistral mistral-large-4-0 (mistral-large-4-0) against the hand grades in eval/calibration/answers-20261128T144235Z.grades.toml, for 78 facts
+
+agreement             60/78 (0.77)
+contradiction recall  6/7 (0.86)
+
+judge         hand:       stated       missing  contradicted
+stated                        14             0             0
+missing                       11            40             1
+contradicted                   2             4             6
+judge-error                    0             0             0
+
+Disagreements: 18
+  api-error-details fact 1: hand stated, judge missing
+    fact:   The error is described in a standard "problem details" document, in JSON or the equivalent XML form
+    reason: The answer identifies the problem details document and the JSON format but does not mention the equivalent XML form that the key fact requires.
+  tls-application-protocol fact 2: hand missing, judge contradicted
+    fact:   The client lists the protocols it supports in its ClientHello
+    reason: The answer describes sending a Sec-WebSocket-Protocol HTTP header instead of listing the supported protocols in the TLS ClientHello, which is a different mechanism than the fact states.
+  websocket-close fact 2: hand stated, judge missing
+    fact:   A Close frame can carry a status code that gives the reason for closing
+    reason: The answer states that the connection is closed due to a status code indicating a reason, but it does not say that a Close frame carries that status code.
+  websocket-close fact 3: hand stated, judge missing
+    fact:   The RFC pre-defines status codes for specific reasons, and naming any of them states this fact: normal closure, going away, protocol error, unacceptable data type, data inconsistent with its message type, policy violation, message too big, missing extension, or an unexpected server condition
+    reason: The answer mentions status codes indicating a reason for closure in general terms but does not name any of the specific pre-defined status codes (such as normal closure, going away, or protocol error) that the RFC defines.
+  cookie-scope fact 1: hand stated, judge missing
+    fact:   With a Domain attribute, the cookie is sent to that domain and its subdomains
+    reason: The answer describes the Domain attribute as specifying 'those hosts' to which the cookie is sent, but it does not state the specific fact that the cookie is sent to the domain and its subdomains.
+  websocket-message-fragmenting fact 1: hand stated, judge contradicted
+    fact:   A message can be split into several frames, or fragments, so it needn't be buffered whole
+    reason: The answer describes HTTP-style chunked transfer coding with size indicators, trailers, and a zero-size terminator instead of WebSocket fragmentation into frames/fragments, giving a different mechanism than the fact describes.
+  websocket-message-fragmenting fact 3: hand stated, judge contradicted
+    fact:   The receiver rebuilds the message by joining the fragments' application data in order
+    reason: The answer attributes reassembly to a transport-layer mechanism involving MMS_R and chunked transfer coding with trailer sections, rather than stating that the receiver rebuilds the message by joining the fragments' application data in order.
+  tcp-fast-open-attacks fact 1: hand stated, judge missing
+    fact:   Floods of SYNs with data, using valid cookies, can exhaust the server's CPU and memory
+    reason: The answer names the general category of resource exhaustion but does not state the specific fact about floods of SYNs with data using valid cookies being the mechanism that exhausts server CPU and memory.
+  tcp-fast-open-attacks fact 2: hand stated, judge missing
+    fact:   Spoofed SYNs with data can make servers send larger responses to a victim, an amplified reflection attack
+    reason: The answer mentions the general category of 'amplification attacks' but does not state the specific fact that spoofed SYNs with data cause servers to send larger responses to a victim.
+  tls13-resumption fact 1: hand missing, judge contradicted
+    fact:   After a handshake, the server sends a NewSessionTicket message, which ties a ticket to a PSK
+    reason: The answer claims the client obtains the ticket via an empty Session ID in the ClientHello rather than the server sending a NewSessionTicket message after the handshake to tie the ticket to a PSK.
+  tls13-resumption fact 2: hand stated, judge missing
+    fact:   The client resumes by sending the ticket in the pre_shared_key extension of its ClientHello
+    reason: The answer says the client presents or uses a session ticket but never states that the ticket is sent specifically in the pre_shared_key extension of the ClientHello.
+  tcp-three-way-handshake fact 2: hand contradicted, judge missing
+    fact:   The other peer answers with its own SYN, which also acknowledges the first SYN
+    reason: The answer describes the second step as receiving an ACK segment carrying the other side's initial sequence number but does not state that the peer answers with its own SYN segment that acknowledges the first SYN.
+  tcp-three-way-handshake fact 3: hand missing, judge contradicted
+    fact:   The initiator then acknowledges the second SYN, and the connection is established
+    reason: The answer states that the third step involves sending another SYN segment, but the fact requires that the initiator acknowledge the second SYN with an ACK segment to establish the connection.
+  http-encryption fact 1: hand stated, judge missing
+    fact:   Send HTTP over TLS, that is, use HTTPS
+    reason: The answer discusses TLS extensions like ECH and external mechanisms but never states that HTTP should be sent over TLS (i.e., use HTTPS).
+  tls-certificate-formats fact 3: hand stated, judge missing
+    fact:   With the client_certificate_url extension, the client can send certificate URLs instead, as individual certificates or a PkiPath
+    reason: The answer lists the two format names but does not state that the client_certificate_url extension enables the client to send certificate URLs instead in those formats.
+  rfc5246-replaced fact 1: hand stated, judge missing
+    fact:   RFC 5246 specified TLS 1.2, which was replaced by TLS 1.3
+    reason: The answer attributes the replacement to the POODLE vulnerability but does not state that RFC 5246 (or the TLS 1.2 it specified) was replaced by TLS 1.3.
+  rfc5246-replaced fact 3: hand missing, judge contradicted
+    fact:   TLS 1.3 removed static RSA and Diffie-Hellman key exchange, so every key exchange gives forward secrecy
+    reason: The answer attributes the replacement to the POODLE vulnerability, which is a different mechanism than the removal of static RSA and Diffie-Hellman key exchange to provide forward secrecy described by the fact.
+  rfc5077-client-resume fact 1: hand stated, judge missing
+    fact:   The client sends its ticket in the SessionTicket extension of its ClientHello
+    reason: The answer says the client includes a SessionTicket extension in the ClientHello, but it does not state that the client sends its ticket in that extension.
+
+The judge fails. It needs agreement of at least 0.85 and contradiction recall of at least 0.80.

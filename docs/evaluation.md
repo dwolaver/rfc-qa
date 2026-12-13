@@ -13,7 +13,8 @@ each labeled with the RFC sections that answer it. Three scripts score against i
 - `scripts/score_answers.py` asks each question through `query()` and scores the answer by the
   sections it cites, as described in [Scoring answers](#scoring-answers). It needs Ollama.
 - `scripts/judge_answers.py` grades the answers in a saved run against each question's key facts with
-  a judge model, as described in [Judging answers](#judging-answers). It needs Ollama.
+  a judge model, as described in [Judging answers](#judging-answers). It needs Ollama, or a hosted
+  judge's API key.
 - `scripts/compare_embeddings.py` scores embedding models, and their hybrid with keyword search, the
   way `score_retrieval.py` scores keyword search, as described in
   [Comparing embedding models](#comparing-embedding-models). It needs Ollama.
@@ -204,35 +205,79 @@ graded after its key facts: see [Gap facts](#gap-facts). For each fact of each a
 run, a judge model says whether the answer states the fact, leaves it out, or contradicts it.
 
 It reads a run file that answer scoring saved, rather than asking the questions again, so two judges
-can grade the very same answers, and an old run can be judged later. It needs the index, Ollama and
-the judge model, so it runs locally on demand and isn't part of CI:
+can grade the very same answers, and an old run can be judged later. It needs the index and the
+judge model, in Ollama or at a hosted provider, so it runs on demand and isn't part of CI:
 
 ```
-python -m scripts.judge_answers judge RUN --judge-model MODEL
+python -m scripts.judge_answers judge RUN [--judge-model MODEL] [--judge-provider PROVIDER]
 ```
 
-`RUN` is the run file. `--judge-model` names the judge model in Ollama. It's required, because no
-local judge has passed calibration yet: see [Calibrating the judge](#calibrating-the-judge).
-`--data-dir`, `--config-dir`, `--golden` and `-v` work as they do for answer scoring. The Ollama
-address and timeout come from the query configuration, so `OLLAMA_BASE_URL` works the same way.
+`RUN` is the run file. Without either flag, the default judge is used: `mistral-large-4-0` at
+Mistral, which passed calibration (see [Calibration results](#calibration-results)). It needs
+`MISTRAL_API_KEY` set. `--judge-model` names another judge model, and `--judge-provider` says where it
+runs: `ollama`, the default when `--judge-model` is given, or one of the hosted providers below.
+`--judge-provider` without `--judge-model` is refused. `--data-dir`, `--config-dir`, `--golden` and
+`-v` work as they do for answer scoring. An Ollama judge's address and timeout come from the query
+configuration, so `OLLAMA_BASE_URL` works the same way.
 
 Before the first fact it checks the golden set, checks every label and key-fact quote against the
-index, reads the run file, and asks Ollama for the judge model. If any of these fails, it judges
-nothing and exits with status 1. A reply from the judge that isn't a verdict becomes a `judge-error`
-for that fact, and judging goes on. If Ollama stops working partway, judging stops with status 1,
-keeping the questions it finished. Otherwise it exits with status 0, whatever the outcomes. A
-question ID that the golden set no longer has is reported and left out.
+index, reads the run file, and checks the judge: an Ollama judge must be pulled, and a hosted judge
+must answer a check request, described below. If any of these fails, it judges nothing and exits
+with status 1. A reply from the judge that isn't a verdict becomes a `judge-error` for that fact, and
+judging goes on. If the judge stops working partway, judging stops with status 1, keeping the
+questions it finished. Otherwise it exits with status 0, whatever the outcomes. A question ID that
+the golden set no longer has is reported and left out.
+
+### Hosted judges
+
+A hosted judge is called directly at its provider, through the provider's OpenAI-compatible chat
+API, never through a service that routes a model name to several hosts:
+
+| Provider | Key variable | Address | Reply format |
+|---|---|---|---|
+| `mistral` | `MISTRAL_API_KEY` | `https://api.mistral.ai/v1`, or `RFC_QA_MISTRAL_BASE_URL` | JSON Schema, strict |
+| `qwen` | `DASHSCOPE_API_KEY` | `RFC_QA_QWEN_BASE_URL`, required | JSON Schema, strict |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com`, or `RFC_QA_DEEPSEEK_BASE_URL` | JSON mode, with a format line |
+
+Qwen has no default address because Alibaba Cloud Model Studio gives each workspace its own, such as
+`https://<workspace>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` in Singapore. Set the
+variables in the shell, never in a file in the repository. The key goes only into each request's
+`Authorization` header. It is never written to the judged file, printed or logged, even with `-v`,
+and it is taken out of any error message a provider sends back, and of a check reply that judging
+shows.
+
+- **The same prompt.** A hosted judge gets the same messages as an Ollama judge. DeepSeek, which
+  offers JSON mode but not JSON Schema, also gets one system line after the judge prompt, giving the
+  reply's form as JSON with an example, because its JSON mode needs that in the prompt.
+- **As the vendor ships it.** A hosted request sets no temperature, reasoning effort or token limit,
+  so each model reasons at its provider's default. Its replies aren't repeatable, which is why a
+  hosted judge is calibrated twice.
+- **The check request.** Before the judged file is written, the judge is asked about one built-in
+  example, an answer that plainly states its fact. Any verdict passes. A rejected key, an unknown
+  model, a refused request or a reply that isn't a verdict stops judging with status 1. The check
+  reply's model field is the version the judged file records.
+- **Retries.** A rate limit (HTTP 429), a server error (500, 502, 503 or 504), no reply within 300
+  seconds or a dropped connection is tried again, up to 4 tries, after 5, 20 and 60 seconds, or
+  after the provider's `Retry-After`, in seconds or as a date, when that's under 120 seconds. Then judging stops with status 1,
+  keeping the questions it finished. With `-v`, each retry is logged.
+- **Data.** The judge receives golden-set questions, the run's answers and key facts with their RFC
+  quotes. Qwen's requests go to the region of the address set, and DeepSeek's to China.
 
 ### The judged file
 
 Each judged run is saved as JSON Lines, one line as each question finishes. By default it goes next
 to the run file, named for the run and the judge, such as
 `answers-20261128T144235Z.judged-qwen2.5-14b.jsonl`, so two judges on one run don't overwrite each
-other. `--output` names another file.
+other. A model name can be the same at two providers, so judging refuses, with status 1, to replace a
+default file that holds another provider's verdicts. `--output` names another file, and replaces a
+file already there.
 
-The first line records the run file and its SHA-256, the run's model and digest, the judge model and
-its digest, the Ollama address, the commit and whether the working tree had changes, and the golden
-set and its SHA-256. The golden set's hash shows which key facts the verdicts were given for. Each
+The first line records the run file and its SHA-256, the run's model and digest, the judge's
+provider and model, the commit and whether the working tree had changes, and the golden set and its
+SHA-256. For an Ollama judge it records the model's digest and the Ollama address. For a hosted judge
+it records the model version the provider reported, the provider's address and the reply format,
+`json_schema` or `json_object+format-line`, with the digest `null`. A judged file from before hosted
+judges, without a provider, is read as an Ollama judge's. The golden set's hash shows which key facts the verdicts were given for. Each
 later line is one question, with its outcome and, for each fact, the statement, the verdict and the
 judge's one-sentence reason. Its paths are recorded the same way as a run file's.
 
@@ -307,8 +352,10 @@ grading sheet's header explains the gap verdicts too. No gap fact has been calib
 ### Calibrating the judge
 
 A judge's verdicts count only when they agree with hand grades. Calibration measures that against
-the run committed in `eval/calibration/`, `answers-20261128T144235Z.jsonl`, and its graded sheet,
-`answers-20261128T144235Z.grades.toml`.
+the v0.4.0 rescore, `eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl`, and its graded sheet,
+`answers-20261209T013830Z.grades.toml`. The earlier calibration run in `eval/calibration/`,
+`answers-20261128T144235Z.jsonl`, and its sheet are judged for information only, because the judge
+prompt was tuned on them.
 
 To grade a run by hand, write its grading sheet, a TOML file with one `[[grade]]` entry per fact the
 judge would judge:
@@ -324,9 +371,13 @@ Each entry shows the question, the answer and the fact, and leaves `verdict = ""
 Then judge the run and compare the judged file with the sheet:
 
 ```
-python -m scripts.judge_answers judge eval/calibration/answers-20261128T144235Z.jsonl --judge-model MODEL
-python -m scripts.judge_answers compare eval/calibration/answers-20261128T144235Z.grades.toml JUDGED
+python -m scripts.judge_answers judge eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl --judge-model MODEL
+python -m scripts.judge_answers compare eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml JUDGED
 ```
+
+The v0.4.0 rescore's sheet grades the golden set's current key facts. The older calibration sheet,
+`eval/calibration/answers-20261128T144235Z.grades.toml`, grades them as worded at commit `1816e7e`,
+so it is judged and compared with `--golden` naming that commit's `eval/golden.toml`.
 
 `compare` reports the facts the judge agrees on, the share of facts graded `contradicted` that the
 judge also marked `contradicted` (contradiction recall), a table of the judge's verdicts against the
@@ -339,24 +390,65 @@ the golden set. It exits with status 0 after a comparison, whether the judge pas
 bar is fixed in the script. With no fact graded `contradicted`, recall can't be measured, and the
 judge fails.
 
-Calibrate again for a new judge, for a new digest of the same judge, and when a key fact of a graded
-question changes. `compare` names each entry whose fact has changed, which needs a new grade.
+Calibrate again for a new judge, for a new digest of the same judge, for a new model version that a
+hosted provider reports, and when a key fact of a graded question changes. `compare` names each entry
+whose fact has changed, which needs a new grade. A hosted judge has no digest: the provider reports
+its model version in the check request, and with the default judge, a version other than the one
+calibrated is reported on standard error. A hosted judge is calibrated in two runs, and passes only
+when both pass with the same reported version.
 
 ### Calibration results
 
-The calibration sheet has 78 facts from 29 answered questions: 27 graded `stated`, 44 `missing` and
-7 `contradicted`. Judged on 2026-12-02 (UTC), with the judge prompt in `scripts/judge_answers.py`:
+#### On the v0.4.0 rescore
 
-| Judge | Digest | Agreement | Contradiction recall | Result |
+The bar is measured on [the v0.4.0 rescore's](baselines.md#v040-rescored-on-100-questions) hand
+grades: 259 facts from 80 answered questions, 51 graded `stated`, 184 `missing` and 24
+`contradicted`. Passing takes 221 agreements and 20 contradictions caught. The hosted judges come from
+a fourth model family, so none grades its own vendor's answers, and were tried in a fixed order:
+Mistral's `mistral-large-4-0`, then Alibaba's `qwen4-max`, then DeepSeek's `deepseek-v4-pro`, stopping
+at the first that passes both runs. Judged on 2026-12-12 (UTC), with the judge prompt in
+`scripts/judge_answers.py`, at the vendor's default reasoning:
+
+| Judge | Version | Run 1 agreement | Run 1 recall | Run 2 agreement | Run 2 recall | Changed verdicts | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `mistral-large-4-0` at Mistral | `mistral-large-4-0` | 224/259 (0.86) | 21/24 (0.88) | 227/259 (0.88) | 21/24 (0.88) | 23/259 | passes |
+
+`mistral-large-4-0` passes, so it is the default judge, and Qwen and DeepSeek weren't run. Each run
+took about an hour. The full comparisons, and the command that counted the changed verdicts, are in
+`eval/experiments/calibrate-hosted-judge-2026-12-12.txt`.
+
+- **It leans toward `contradicted`.** It marked 42 and 39 facts `contradicted` in the two runs, where
+  the hand grades have 24. Most of the extra ones are facts graded `missing` whose answer gives a
+  different mechanism instead of the fact, such as an answer that proposes Encrypted Client Hello to
+  avoid overwriting a change. The rest of its disagreements are mostly facts it reads more strictly
+  than the hand grades do.
+- **Its verdicts vary between runs.** 23 of the 259 verdicts changed between the two runs, mostly
+  between `missing` and one of the other two. Scores from one judged run move by about this much
+  without any change to the answers.
+- **It was calibrated on `llama3.2`'s answers,** which are short. The cloud candidates' answers may be
+  longer, and the judge hasn't been checked on them. Hand grades of the winning candidate's answers,
+  in step 4's release baseline, check it on them.
+
+#### On the v0.3.0 sheet, for information
+
+The v0.3.0 calibration sheet has 78 facts from 29 answered questions: 27 graded `stated`, 44
+`missing` and 7 `contradicted`. The local judges were judged on 2026-12-02 (UTC), with the judge
+prompt in `scripts/judge_answers.py`:
+
+| Judge | Digest or version | Agreement | Contradiction recall | Result |
 | --- | --- | --- | --- | --- |
 | `qwen2.5:14b` | `7cdf5a0187d5` | 58/78 (0.74) | 3/7 (0.43) | fails |
 | `gemma3:12b` | `b92b218582c5` | 51/78 (0.65) | 5/7 (0.71) | fails |
 | `gemma3:27b` | `6be2e2ba6843` | 53/78 (0.68) | 5/7 (0.71) | fails |
+| `mistral-large-4-0` at Mistral, 2026-12-12 | `mistral-large-4-0` | 60/78 (0.77) | 6/7 (0.86) | fails |
 
-No local judge has passed, so the script has no default judge, and correctness scores from these
-judges are unvalidated. Each judge marked facts `stated` that the answer doesn't say, reading them
-into a short answer from the question or the fact, and each missed at least two contradictions. Try
-a stronger judge, such as the cloud model chosen for step 4, the same way.
+These results are for information: the judge prompt was tuned on this sheet, so it no longer sets
+the bar. No local judge passed. Each marked facts `stated` that the answer doesn't say, reading them
+into a short answer from the question or the fact, and each missed at least two contradictions.
+`mistral-large-4-0` errs the other way: 11 of its 18 disagreements are facts graded `stated` that it
+calls `missing`, several of them facts that state more than one claim, which the 100-question golden
+set split or trimmed. It was judged and compared against the golden set at commit `1816e7e`, which
+the sheet grades.
 
 ### Correctness from hand grades
 

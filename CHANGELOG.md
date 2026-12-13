@@ -35,6 +35,13 @@ All notable changes to this project are recorded here. The format follows
   it.
 - `scripts/count_tokens.py`, which counts every passage in the embedding model's tokens and in the
   answer model's, to measure each model's characters per token on the corpus.
+- Hosted answer judges: `scripts.judge_answers judge` takes `--judge-provider`, `mistral`, `qwen` or
+  `deepseek`, besides the default `ollama`, and calls the provider directly with the key from its
+  environment variable, as [Hosted judges](docs/evaluation.md#hosted-judges) describes. A check
+  request before the first fact confirms the key, the model and the reply.
+- Calibration results on the v0.4.0 rescore's 259 hand-graded facts, in
+  [Evaluation](docs/evaluation.md#calibration-results). Mistral's `mistral-large-4-0` passed in both
+  of two runs, with agreement of 224 and 227 out of 259 and 21 of 24 contradictions caught in each.
 
 ### Changed
 
@@ -77,6 +84,12 @@ All notable changes to this project are recorded here. The format follows
 - **Breaking:** a custom `query.toml` needs the new `llm.chars_per_token`, the answer model's
   characters per token, which the check that the passages fit the context window now uses. Copy the
   packaged value for `llama3.2`. An index built before this change keeps working.
+- A judged file records the judge's provider in `judge_provider`. A hosted judge's file also records
+  the model version the provider reports, its address and its reply format, and has no digest.
+  Judged files written earlier read as Ollama judges.
+- `scripts.judge_answers judge` uses `mistral-large-4-0` at Mistral when neither `--judge-model` nor
+  `--judge-provider` is given, which needs `MISTRAL_API_KEY` set. A local judge still runs with
+  `--judge-model`.
 
 ### Fixed
 

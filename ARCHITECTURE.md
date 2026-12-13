@@ -57,11 +57,13 @@ most list key facts that a correct answer states:
   but no answer model.
 - `scripts/score_answers.py` asks each question through `query()`, scores the answer by its
   citations and whether it abstained, and saves every response to a JSON Lines run file.
-- `scripts/judge_answers.py` asks a judge model, through Ollama, whether each answer in a saved run
-  states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
+- `scripts/judge_answers.py` asks a judge model, through Ollama or a hosted provider, whether each
+  answer in a saved run states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
   carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
   run's correctness from hand grades alone. The calibration run, its hand grades and three judged
   files are committed in `eval/calibration/`, and the v0.3.0 baseline run in `eval/baselines/`.
+- `scripts/hosted_judge.py` sends `judge_answers.py`'s judge requests to Mistral, Qwen or DeepSeek,
+  each at its own OpenAI-compatible address, with retries and the key from the environment.
 - `scripts/compare_embeddings.py` scores Ollama embedding models, each one's fusion with keyword
   search, and fusions of two models, on the golden set with status-aware ranking, and tests candidates
   against the current model, without changing the index. Its saved outputs, with those of the later
@@ -458,8 +460,13 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["judge_answers.main"] --> B{"Subcommand"}
-    B -- "judge RUN" --> J1["load_golden_set, check_labels, read_run, load_query_config, model_digest"]
-    J1 --> J2["select_questions"]
+    B -- "judge RUN" --> J0["_chosen_judge; hosted_judge.resolve for a hosted provider"]
+    J0 --> J1["load_golden_set, check_labels, read_run"]
+    J1 --> JO{"Provider"}
+    JO -- "ollama" --> JL["load_query_config, model_digest"]
+    JO -- "hosted" --> JH["check_hosted_judge: one check request, reported version"]
+    JL --> J2["select_questions"]
+    JH --> J2
     J2 --> J3["judge_question for each: judge_fact per graded fact"]
     J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals"]
     B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, format_sheet"]
@@ -475,20 +482,40 @@ flowchart TD
 `Question.graded_facts()`: its key facts, then, for a `partial` question, its gap fact, a `GapFact`
 whose statement is `GAP_FACT_PREFIX` followed by the gap.
 
-- **`judge RUN`** needs `--judge-model`, because `DEFAULT_JUDGE` is `None` until a judge passes
-  calibration. It checks the golden set and labels as the other scripts do, reads the run with
-  `read_run`, and takes the Ollama address and timeout from `query.toml`, with the model replaced by
-  the judge. `model_digest` confirms the judge is installed. `select_questions` leaves out
+- **`judge RUN`** uses `DEFAULT_JUDGE`, a `Judge` of provider, model and calibrated version, when
+  neither judge flag is given: Mistral's `mistral-large-4-0`, which passed calibration on the v0.4.0
+  rescore. If `DEFAULT_JUDGE` were `None`, `--judge-model` would be required. `_chosen_judge` takes
+  the default judge with neither flag, Ollama with `--judge-model` alone, and refuses
+  `--judge-provider` alone. Without `--output`, `_other_provider` refuses a default judged file whose
+  first line names another provider, since a model name can be the same at two. A
+  hosted provider's address and key come from `hosted_judge.resolve` before anything else. It checks
+  the golden set and labels as the other scripts do and reads the run with `read_run`. For an Ollama
+  judge it takes the Ollama address and timeout from `query.toml`, with the model replaced by the
+  judge, and `model_digest` confirms the judge is installed. For a hosted judge,
+  `check_hosted_judge` asks about `CHECK_FACT`, requires a verdict, and returns the model version the
+  provider reports. With the default judge, a version other than `DEFAULT_JUDGE.version` is reported
+  on standard error and judging goes on. `select_questions` leaves out
   `out-of-corpus` questions, IDs the golden set doesn't have, and judged answers whose question has
   no key facts, reporting the last two. For each remaining question, `judge_question` judges only
   answers whose citation outcome was `correct` or `wrong-cite`, and marks the rest `not attempted`.
-  `judge_fact` sends one non-streaming request to `/api/chat` per graded fact, with
+  `judge_fact` sends one non-streaming request per graded fact. For Ollama it goes to `/api/chat`, with
   `JUDGE_SYSTEM_PROMPT`, the question, the answer, the fact and its quote, or, for a gap fact,
   `GAP_VERDICTS` in place of a quote, a JSON schema for
   `verdict` and `reason`, temperature 0, `num_ctx` 4096 and `num_predict` 200. `parse_verdict`
   turns a reply that isn't a verdict with a reason into `judge-error`. A timeout, connection error,
   missing model or other non-200 status raises `JudgingError` and stops the run, keeping the lines
-  written. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
+  written. A hosted judge gets the same messages through `hosted_judge.chat`, which posts to
+  `<address>/chat/completions` with the key as a bearer token. Its body sets no temperature,
+  reasoning effort or token limit. For `json_schema` providers it carries the verdict schema with
+  `additionalProperties: false`, strict. For DeepSeek, a `json_object` provider, it adds
+  `FORMAT_LINE` as a second system message. A 429, 500, 502, 503 or 504 status, a timeout of
+  `TIMEOUT_SECONDS` (300) or a connection error is tried again, up to 4 tries, after
+  `RETRY_WAITS` (5, 20 and 60 seconds) or a `Retry-After`, in seconds or an HTTP date, under 120. A 401 or 403, a 404 or a 400
+  about the model, or another status raises `HostedJudgeError`, which `judge_fact` turns into
+  `JudgingError`. The provider's error text, and a check reply that isn't a verdict, have the key
+  replaced by `***` by `hosted_judge.redact` before they are cut to length. A reply whose `content` is a
+  list of chunks, as a reasoning model at Mistral sends, is read from its `text` chunks only, leaving
+  out the `thinking` chunk. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
   verdict is one, then `correct` when every fact is stated, `partial` when some are and `incomplete`
   when none are. `summarize` and `format_totals` print the outcome shares, leaving `judge-error`
   questions out, the shares by kind and the fact verdict counts.
@@ -716,7 +743,7 @@ show progress on standard error.
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
-| `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, required while `DEFAULT_JUDGE` is `None`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
+| `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
 | `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written or the `--from` sheet isn't fully graded |
 | `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
 | `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
@@ -732,6 +759,9 @@ and `judge_answers` takes it after the subcommand. `argparse` errors exit with s
 | `RFC_QA_CONFIG_DIR` | The configuration directory, when no `--config-dir` or `config_dir` is given |
 | `RFC_QA_DATA_DIR` | The data directory, when no `--data-dir` or `data_dir` is given |
 | `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
+| `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY` | The API key of a hosted judge at `mistral`, `qwen` or `deepseek`, for `judge_answers judge`. Never written, printed or logged |
+| `RFC_QA_MISTRAL_BASE_URL`, `RFC_QA_DEEPSEEK_BASE_URL` | Replace the hosted judge's default address |
+| `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
 
@@ -843,9 +873,12 @@ name from `retriever.method_name`, such as `vector` or `vector+status`; older ru
 `outcome`, `cause`, `stale_citation`, `cited_expected` and `expected_sections`.
 
 A **judged file** from `judge_answers judge` is JSON Lines. Its first line has `type` `"judged"`,
-`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `judge_model`,
-`judge_model_digest`, `ollama_base_url`, `commit`, `working_tree_changed`, `golden` and
-`golden_sha256`. Each later line has `type` `"question"`, `id`, `kind`, `answer_outcome`, `outcome`
+`started_at`, `run`, `run_sha256`, `run_model`, `run_model_digest`, `judge_provider`, `judge_model`,
+`judge_model_digest`, `commit`, `working_tree_changed`, `golden` and `golden_sha256`. An Ollama
+judge's line also has `ollama_base_url`. A hosted judge's has `judge_model_version`, the version the
+check request reported, `judge_base_url` and `judge_reply_format`, `json_schema` or
+`json_object+format-line`, with `judge_model_digest` `null`. A line without `judge_provider`, from
+before hosted judges, is read as an Ollama judge's. Each later line has `type` `"question"`, `id`, `kind`, `answer_outcome`, `outcome`
 and `facts`, a list of `{ fact, verdict, reason }`.
 
 A **grading sheet** is TOML with `run`, `run_sha256` and `[[grade]]` entries of `id`, `fact` (the
@@ -1165,7 +1198,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `id_width`, `format_header`, `format_row` and `format_totals`: the printed table.
 - `run_judge(args)`, `run_sheet(args)`, `run_compare(args)`, `run_grades(args)` and
   `main(argv=None) -> int`.
-- Constants: `DEFAULT_JUDGE` (`None`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
+- Constants: `DEFAULT_JUDGE` (`Judge("mistral", "mistral-large-4-0", "mistral-large-4-0")`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
   and `JUDGE_ERROR`, the outcomes `CORRECT`, `PARTIAL`, `INCOMPLETE`, `WRONG`, `NOT_ATTEMPTED` and
   `OUTCOMES`, `JUDGED_ANSWER_OUTCOMES`, `JUDGE_SYSTEM_PROMPT`, `JUDGE_MAX_TOKENS` (200),
   `JUDGE_NUM_CTX` (4096), `GAP_VERDICTS`, `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
@@ -1293,13 +1326,14 @@ Nothing imports it.
 | `GenerationResult` and `QueryResponse` gain `answer_rejected: bool`, leaving `found`, `answer` and `citations` as they were | Existing callers see no change, and a blank found answer to an out-of-corpus question isn't scored as a correct abstention. A three-way outcome in place of `found` would break callers | Callers only need to know that an answer was rejected, not its text | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
 | Answer scoring gets each question's retrieval rank from its own search, and blames retrieval for a miss when the rank is above `retrieval.limit` | Search is deterministic and `query()` sends the first `retrieval.limit` results of the same search, so `query()` needs no evaluation hooks | `query()` keeps searching exactly as `search` does with the same query text, and a second search per question stays cheap next to generation | Review needed: answer scoring and `query()` now both retrieve through `retriever.retrieve`, by vector search with status-aware ranking, rather than `search` | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
 | Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
-| A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
+| A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | Review needed: the bar is now measured on the v0.4.0 rescore's 259 hand-graded facts, 24 of them contradicted, and a judge must pass it in two runs. A hosted judge, which has no digest, is calibrated again when the provider reports a new model version | v0.4.0 | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
 | Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
 | Chunks hold at most 1,760 characters, kept after comparing five sizes from 880 to 2,640, each in its own index, by an exact one-sided sign test on hit@5 in a fixed order, 880 then 2,640 | 880 characters found 2 questions in the first 5 that 1,760 missed and lost 6 (p = 0.96), which ended the sequence before 2,640, which gained 1 and lost 1. The two sizes measured for information did no better: 1,320 gained 1 and lost 6, and 2,200 gained 1 and lost 1 | The 80 answerable questions represent real questions, and overlap and section merging, which weren't tested, don't change which size is best. Both models' ratios were measured at all five sizes, so a later re-chunk to any of them needs no new count while the models stay the same | New | - | [choose-chunk-size design](openspec/changes/archive/2026-12-11-choose-chunk-size/design.md) |
+| The answer judge is hosted, from a fourth model family: `mistral-large-4-0`, called directly at Mistral through `requests`, with its vendor's default reasoning, no temperature and no token limit, and it is the default judge | No local judge passed calibration. A judge from a family that no answer candidate comes from never grades its own vendor, and every candidate gets the same judge. It passed on the v0.4.0 rescore in both runs: agreement 224/259 and 227/259, contradiction recall 21/24 in each, with one reported version | The provider keeps serving the calibrated version under the same model ID, a calibration on `llama3.2`'s short answers holds for the longer answers of the cloud candidates, and run-to-run changes, 23 of 259 verdicts between the two runs, stay small beside the differences being measured | New | - | [calibrate-hosted-judge design](openspec/changes/archive/2026-12-12-calibrate-hosted-judge/design.md) |
 
 ---
 
