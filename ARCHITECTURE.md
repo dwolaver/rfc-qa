@@ -24,12 +24,13 @@ one file, the index `index.db` in the data directory:
   index, each chunk's vector and the obsolete RFCs to the index, which also records the
   configuration and the embedding model that built it.
 - **Querying (online).** `rfc_qa.query` is the main entry point. For each question it reads
-  `query.toml`, checks that the retrieved passages and answer will fit the model's context window,
-  and retrieves the best-matching chunks with `rfc_qa.retrieval.retriever`. By default that embeds
-  the question through the same Ollama, ranks chunks by vector similarity, and moves passages from
-  obsolete RFCs below current ones. The chunks go to `rfc_qa.generation.answer_generator`, which asks
-  a local model served by Ollama to answer from those passages only, as structured JSON, then maps
-  the passages the model cited back to the retrieved chunks. `query` returns the answer, its
+  `query.toml`, checks that the retrieved passages and answer will fit the answer model's prompt
+  budget, and retrieves the best-matching chunks with `rfc_qa.retrieval.retriever`. By default that
+  embeds the question through the same Ollama, ranks chunks by vector similarity, and moves passages
+  from obsolete RFCs below current ones. The chunks go to `rfc_qa.generation.answer_generator`,
+  which asks the configured model to answer from those passages only, as structured JSON: by default
+  Claude Haiku 5.5 through Anthropic's API with `rfc_qa.generation.anthropic_model`, or a local
+  model served by Ollama. It then maps the passages the model cited back to the retrieved chunks. `query` returns the answer, its
   citations and timings in a `QueryResponse`.
 
 The default configuration ships inside the package, in `src/rfc_qa/config/`, and is read with
@@ -108,7 +109,9 @@ flowchart LR
     ret -->|"vector_search, search, obsolete_rfcs"| kidx
     db --> kidx
     query -->|"generate_answer"| gen["generation/answer_generator.py"]
-    gen <-->|"POST /api/chat"| ollama
+    gen <-->|"POST /api/chat, provider ollama"| ollama
+    gen -->|"AnthropicModel, provider anthropic"| anth["generation/anthropic_model.py"]
+    anth <-->|"messages.create, SDK"| anthropic["Anthropic API"]
     query -->|"QueryResponse"| caller
 
     golden[("eval/golden.toml")]
@@ -237,11 +240,13 @@ sequenceDiagram
     participant R as retriever.py
     participant G as answer_generator.py
     participant O as Ollama
+    participant A as Anthropic API
     C->>Q: query(user_query, config_dir, data_dir)
     Q->>Q: check the query, resolve_config_dir, load_query_config, resolve_data_dir
     Q->>K: read_metadata(index_path)
     K-->>Q: max_chunk_chars
-    Q->>Q: check the prompt budget against num_ctx
+    Q->>Q: check the prompt budget against the active provider's limit
+    Q->>Q: configured_model: AnthropicModel with ANTHROPIC_API_KEY, or OllamaModel
     Q->>R: retrieve(index_path, user_query, retrieval_limit, embedding_service)
     R->>K: obsolete_rfcs, index_embedding (read_metadata)
     R->>O: GET /api/tags (digest check), POST /api/embed (question)
@@ -253,9 +258,14 @@ sequenceDiagram
     else results
         Q->>G: generate_answer(question, chunks, settings, answer_model)
         G->>G: build_messages labels passages P1 to Pn
-        G->>O: POST /api/chat with JSON schema format
-        O-->>G: found, answer, citations, token counts, durations
-        G->>G: reject a prompt that reached num_ctx, parse output, map labels to chunks
+        alt provider anthropic
+            G->>A: messages.create, thinking off, effort, json_schema output (SDK retries twice)
+            A-->>G: found, answer, citations, token counts
+        else provider ollama
+            G->>O: POST /api/chat with JSON schema format
+            O-->>G: found, answer, citations, token counts, durations
+        end
+        G->>G: reject a cut-off, declined or over-long reply, parse output, map labels to chunks
         G-->>Q: GenerationResult
         alt answer_rejected
             Q-->>C: QueryResponse, found false, answer_rejected true
@@ -272,23 +282,30 @@ sequenceDiagram
    character returns `QueryErrorCode.INVALID_QUERY`.
 2. `resolve_config_dir(config_dir, explicit_source="config_dir argument")` and
    `load_query_config` read `query.toml` and return a `QueryConfig`. A `ConfigError` returns
-   `CONFIG_INVALID`. Neither of these first failures carries timings. `load_query_config` replaces
-   `llm.base_url` with `OLLAMA_BASE_URL` when that's set and not empty, but the file must still give
-   a valid `llm.base_url`.
+   `CONFIG_INVALID`. Neither of these first failures carries timings. `load_query_config` validates
+   both provider tables, whichever `llm.provider` names, and replaces `ollama.base_url` with
+   `OLLAMA_BASE_URL` when that's set and not empty, but the file must still give a valid
+   `ollama.base_url`.
 3. `resolve_data_dir(data_dir, explicit_source="data_dir argument")` gives the index path,
    `<data dir>/index.db`.
 4. A wall clock starts. `read_metadata` supplies the index's `max_chunk_chars`. A missing or
    unreadable index, or a value that isn't a positive integer, raises `IndexUnavailableError`, which
    returns `INDEX_UNAVAILABLE`. A `target_chunk_tokens` an older index also records is ignored.
-5. `passage_tokens` counts each passage as `ceil(max_chunk_chars / llm.chars_per_token)`, in the
-   answer model's tokens. The budget check requires `retrieval.limit x passage_tokens +
-   PROMPT_ALLOWANCE_TOKENS (512) + llm.max_answer_tokens` to be no more than `llm.num_ctx`, or the
-   query returns `CONFIG_INVALID` before any search or model call.
+5. `QueryConfig.prompt_budget` gives the active provider's ratio and limit:
+   `llm.anthropic.chars_per_token` (1.0, a bound) and `llm.anthropic.max_prompt_tokens` (100,000),
+   or `llm.ollama.chars_per_token` (1.9, measured) and `llm.ollama.num_ctx` (8,192).
+   `passage_tokens` counts each passage as `ceil(max_chunk_chars / chars_per_token)`. The budget
+   check requires `retrieval.limit x passage_tokens + PROMPT_ALLOWANCE_TOKENS (512) +
+   llm.max_answer_tokens` to be no more than the limit, or the query returns `CONFIG_INVALID` before
+   any search or model call. Then `configured_model(config)` builds the step, unless a program
+   supplied `answer_model`: `OllamaModel(config.model)`, or `AnthropicModel(config.anthropic, key)`
+   with the key from `ANTHROPIC_API_KEY`. A missing or empty key raises `ConfigError`, which returns
+   `CONFIG_INVALID` before anything is retrieved or sent.
 6. `retriever.retrieve(index_path, user_query, retrieval_limit, embedding_service)` returns up to
    `limit` `SearchResult` objects, ranked by the default method, `METHOD` (`vector`), and then, when
    `STATUS_AWARE` is on, with passages from obsolete RFCs the question doesn't name moved below
-   current ones. The embedding service is `QueryConfig.embedding_service`: the Ollama address and
-   timeout in `query.toml`, the same Ollama that answers. It is timed as `retrieval_ms`.
+   current ones. The embedding service is `QueryConfig.embedding_service`: the `[ollama]` address and
+   timeout in `query.toml`, whichever provider answers. It is timed as `retrieval_ms`.
    - With status-aware ranking on, it first reads `obsolete_rfcs`, so an index built before status
      was recorded fails before any Ollama call.
    - `index_embedding` reads the embedding model, digest, dimensions, `embedding_max_tokens` and
@@ -308,8 +325,15 @@ sequenceDiagram
    which sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order,
    each with its RFC number, section number and section title, followed by the question. It hands
    them, a JSON schema requiring `found`, `answer` and `citations`, and `max_answer_tokens` to the
-   model step: `query`'s `answer_model` when a program supplied one, otherwise `OllamaModel(settings)`.
-   The Ollama step posts one non-streaming request to `<base_url>/api/chat` with `temperature` 0,
+   model step built in step 5.
+   - The Anthropic step, described under `rfc_qa.generation.anthropic_model`, sends one
+     `messages.create` with thinking off, the configured effort, no temperature and the schema as
+     strict `json_schema` output. The SDK retries a timeout, a dropped connection, 408, 409, 429 and
+     5xx twice. A rejected key, an unknown model, or a failure still there after the retries raises
+     `ModelUnavailableError`, which returns `MODEL_UNAVAILABLE`. An answer cut off at `max_tokens`,
+     a `refusal` or a reply with no text raises `ModelResponseError`, which returns
+     `MODEL_INVALID_RESPONSE`. The key is never in a message or a log record.
+   - The Ollama step posts one non-streaming request to `<base_url>/api/chat` with `temperature` 0,
    `num_ctx`, `num_predict` set to `max_answer_tokens`, and the schema in `format`.
    - A timeout, a connection error, a missing model (HTTP 404 with "not found") or any other non-200
      status raises `ModelUnavailableError`, which returns `MODEL_UNAVAILABLE`.
@@ -324,8 +348,9 @@ sequenceDiagram
    isn't answered, `GenerationResult.answer_rejected` is true.
 9. `query` builds `Timings` from the wall clock and the step's `ModelReply`. The Ollama step fills it
    from `load_duration`, `prompt_eval_duration`, `eval_duration`, `prompt_eval_count` and
-   `eval_count`. `cold_start` is true when the model load took at least `COLD_START_THRESHOLD_MS`
-   (500 ms).
+   `eval_count`. The Anthropic step fills it from `usage.input_tokens` and `usage.output_tokens`, with
+   the call's wall time as the generation time and no load time. `cold_start` is true when the model
+   load took at least `COLD_START_THRESHOLD_MS` (500 ms), so never for Anthropic.
 10. A rejected result returns `success` true, `found` false, `NOT_FOUND_ANSWER` and
     `answer_rejected` true, and logs that the answer was rejected. Any other not-answered result
     returns the same with `answer_rejected` false. An answered result returns `success` true, `found`
@@ -708,9 +733,9 @@ Both workflows set `permissions: contents: read`.
 `query(user_query, *, config_dir=None, data_dir=None, answer_model=None) -> QueryResponse` answers
 one question. `config_dir` and `data_dir` are optional path strings. `answer_model`, an
 `AnswerModel` from `rfc_qa.generation.answer_generator`, is for programs that evaluate another model:
-it answers in place of the configured Ollama model, with the same retrieval, prompt, answer schema,
-citation check and error codes. The question is still embedded through Ollama, and the command line
-doesn't offer it. Expected failures are returned in the response, not raised. A `user_query` that isn't a `str` raises `TypeError`. It reads `query.toml`
+it answers in place of the configured model, with the same retrieval, prompt, answer schema,
+citation check and error codes, and needs no `ANTHROPIC_API_KEY`. The question is still embedded
+through Ollama, and the command line doesn't offer it. Expected failures are returned in the response, not raised. A `user_query` that isn't a `str` raises `TypeError`. It reads `query.toml`
 and opens the index on every call.
 
 `QueryResponse` (mutable dataclass):
@@ -741,9 +766,9 @@ and that after it a removed value is retired and not reused.
 |---|---|---|
 | `INVALID_QUERY` | 1 | The query has no non-whitespace character |
 | `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, doesn't record a usable `max_chunk_chars`, has no vectors or no record of obsolete RFCs, or was embedded with a model digest or dimensions that Ollama's model no longer has |
-| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error |
-| `MODEL_INVALID_RESPONSE` | 4 | Ollama's output isn't usable JSON, or the prompt reached `num_ctx` |
-| `CONFIG_INVALID` | 5 | The configuration directory is missing, `query.toml` is unreadable or invalid, or the prompt budget doesn't fit `num_ctx` |
+| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error; or Anthropic rejects the key, doesn't have the model, refuses the request, or is still busy or unreachable after the SDK's two retries |
+| `MODEL_INVALID_RESPONSE` | 4 | The model's output isn't usable JSON, or Ollama's prompt reached `num_ctx`, or Anthropic's answer was cut off at `llm.max_answer_tokens`, declined (`refusal`) or had no text |
+| `CONFIG_INVALID` | 5 | The configuration directory is missing, `query.toml` is unreadable or invalid, the prompt budget doesn't fit the active provider's limit, or the provider is `anthropic` and `ANTHROPIC_API_KEY` isn't set |
 
 `NOT_FOUND_ANSWER`, defined in `rfc_qa.generation.answer_generator`, is the text "The indexed RFCs
 don't answer this question."
@@ -793,10 +818,11 @@ and `judge_answers` takes it after the subcommand. `argparse` errors exit with s
 |---|---|
 | `RFC_QA_CONFIG_DIR` | The configuration directory, when no `--config-dir` or `config_dir` is given |
 | `RFC_QA_DATA_DIR` | The data directory, when no `--data-dir` or `data_dir` is given |
-| `OLLAMA_BASE_URL` | Replaces `llm.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
+| `OLLAMA_BASE_URL` | Replaces `ollama.base_url` from `query.toml`, and `embedding_model.base_url` from `ingest.toml` |
 | `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY` | The API key of a hosted judge at `mistral`, `qwen` or `deepseek`, for `judge_answers judge`. Never written, printed or logged |
 | `RFC_QA_MISTRAL_BASE_URL`, `RFC_QA_DEEPSEEK_BASE_URL` | Replace the hosted judge's default address |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `anthropic`, `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
+| `ANTHROPIC_API_KEY` | Anthropic's API key, read by `query()` when `llm.provider` is `anthropic`, and by `score_answers` for the configured model or an `anthropic` candidate. Passed only to the SDK client, and never written, printed or logged |
+| `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
 | `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
@@ -832,18 +858,25 @@ non-empty, with no number repeated. It holds 59 RFCs today: 24 `http`, 17 `tls` 
 The maximum chunk size is `max_chunk_chars`, 1,760 characters today, which the embedding model
 counts as at most 1,258 tokens at `chars_per_token`.
 
-`query.toml` sets retrieval and model settings. The index location isn't set here: it's always
-`index.db` in the data directory.
+`query.toml` sets retrieval, Ollama and model settings. The index location isn't set here: it's
+always `index.db` in the data directory, and Anthropic's key is only ever read from
+`ANTHROPIC_API_KEY`. Both provider tables are validated on every load, whichever provider is in use.
 
 | Field | Type | Value today | Rule |
 |---|---|---|---|
 | `retrieval.limit` | integer | 5 | Positive; passages retrieved per query |
-| `llm.model` | string | `llama3.2` | Non-empty; Ollama model name |
-| `llm.base_url` | string | `http://localhost:11434` | Non-empty; Ollama address, which also embeds each question, and which `OLLAMA_BASE_URL` can replace |
-| `llm.num_ctx` | integer | 8192 | Positive; context window requested from Ollama |
-| `llm.max_answer_tokens` | integer | 512 | Positive; sent as `num_predict` |
-| `llm.timeout_seconds` | number | 120 | Positive; timeout for each request, including the question's embedding |
-| `llm.chars_per_token` | number | 1.9 | Positive; the answer model's characters per token, measured on the corpus by `scripts/count_tokens.py`, which counts each passage as `ceil(max_chunk_chars / chars_per_token)` tokens in the budget check |
+| `ollama.base_url` | string | `http://localhost:11434` | Non-empty; Ollama's address, which embeds each question and serves an Ollama answer model, and which `OLLAMA_BASE_URL` can replace |
+| `ollama.timeout_seconds` | number | 120 | Positive; timeout for each Ollama request, including the question's embedding |
+| `llm.provider` | string | `anthropic` | `anthropic` or `ollama`; the model that answers |
+| `llm.max_answer_tokens` | integer | 512 | Positive; the answer limit for either provider, sent as Anthropic's `max_tokens` or Ollama's `num_predict` |
+| `llm.anthropic.model` | string | `claude-haiku-5-5` | Non-empty; Anthropic's model ID |
+| `llm.anthropic.effort` | string | `low` | `low`, `medium` or `high`, the levels at which Haiku 5.5 accepts thinking off; sent as `output_config.effort` |
+| `llm.anthropic.timeout_seconds` | number | 60 | Positive; timeout for each try |
+| `llm.anthropic.chars_per_token` | number | 1.0 | Positive; a bound, not a measurement: each passage counts as `ceil(max_chunk_chars / chars_per_token)` tokens in the budget check |
+| `llm.anthropic.max_prompt_tokens` | integer | 100000 | Positive; the budget's limit, where Haiku 5.5's input price rises |
+| `llm.ollama.model` | string | `llama3.2` | Non-empty; Ollama model name |
+| `llm.ollama.num_ctx` | integer | 8192 | Positive; context window requested from Ollama, and the budget's limit |
+| `llm.ollama.chars_per_token` | number | 1.9 | Positive; the model's characters per token, measured on the corpus by `scripts/count_tokens.py`, which counts each passage as `ceil(max_chunk_chars / chars_per_token)` tokens in the budget check |
 
 ### Generated data
 
@@ -1126,9 +1159,9 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   and `answer(messages, schema, max_tokens) -> ModelReply` sends the messages and returns a reply
   that should follow the schema. It raises `ModelUnavailableError` when the model can't be reached or
   refuses the request, and `ModelResponseError` when its reply can't be used.
-- `OllamaModel(settings)` (frozen dataclass): the package's one `AnswerModel`, the configured model
-  through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`. `_post_chat` is its only
-  network call.
+- `OllamaModel(settings)` (frozen dataclass): the `AnswerModel` for `llm.provider = "ollama"`, the
+  configured model through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`.
+  `_post_chat` is its only network call.
 - `GenerationResult` (frozen dataclass): `found: bool`, `answer: str | None`, `cited: list[Chunk]`
   of the cited chunks, `answer_rejected: bool`, then `model_load_ms`, `generation_ms`,
   `prompt_tokens` and `answer_tokens`, each `int | None`. When `found` is false, `answer` is `None`
@@ -1144,18 +1177,52 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   reply's structured output, or `ModelResponseError`.
 - `SYSTEM_PROMPT` and `NOT_FOUND_ANSWER`.
 
+### `rfc_qa.generation.anthropic_model`
+
+The `AnswerModel` for `llm.provider = "anthropic"`. It imports the `anthropic` SDK only when it builds
+a client, because the SDK takes over a second to import, so `rfc-search` and an Ollama-configured
+query never load it.
+
+- `AnthropicSettings` (frozen dataclass): `[llm.anthropic]`: `model: str`, `effort: str`,
+  `timeout_seconds: float`, `chars_per_token: float` and `max_prompt_tokens: int`.
+- `AnthropicModel(settings, api_key)`: builds the client with `_client`, the only way to Anthropic,
+  which tests replace, with `max_retries=MAX_RETRIES` (2) and the configured timeout. `request(messages,
+  schema, max_tokens) -> dict` gives the keyword arguments of the one `messages.create` call: the
+  model, `max_tokens`, the system prompt, the user message, `thinking: {type: disabled}` and
+  `output_config` with the effort and the strict answer schema as `json_schema`, with no temperature.
+  It is the request `scripts/answer_models.py` sent `claude-haiku-5-5` in the comparison, which a
+  test checks. `answer` returns a `ModelReply` with the joined text blocks, `usage.input_tokens` and
+  `usage.output_tokens`, the call's wall time and no load time, and keeps `response.model` as
+  `version`. `repr` names only the model.
+- Failures: a stop at `max_tokens`, a `refusal` or a reply with no text raises `ModelResponseError`.
+  A 401 or 403 raises `ModelUnavailableError` naming `ANTHROPIC_API_KEY`; a 404, or a 400 whose
+  message names the model, names the model; a timeout, a dropped connection, 408, 409, 429 or 5xx,
+  which the SDK has already retried, says it didn't answer after three tries; any other status says
+  the request was refused. Each is raised `from None`, so the SDK's exception and its request aren't
+  chained, and each provider message is passed through `redact` and cut to 300 characters.
+- `strict_schema(schema)`, `redact(text, api_key)`, `ANTHROPIC_API_KEY_ENV`, `EFFORTS` (`low`,
+  `medium`, `high`, the levels at which Haiku 5.5 accepts thinking off) and `MAX_RETRIES`.
+
 ### `rfc_qa.query`
 
 Besides the public API above:
 
-- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `model: ModelSettings`,
-  `chars_per_token: float` (the answer model's, from `llm.chars_per_token`). The property
-  `embedding_service` returns an `EmbeddingService` with the model's `base_url` and
-  `timeout_seconds`, so questions are embedded by the Ollama that answers them.
-- `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, applies `OLLAMA_BASE_URL`, and
-  raises `ConfigError`.
+- `QueryConfig` (frozen dataclass): `retrieval_limit: int`, `provider: str`, `ollama:
+  OllamaService` (`base_url` and `timeout_seconds` from `[ollama]`), `model: ModelSettings` (the
+  Ollama answer model from `[llm.ollama]`, with `[ollama]`'s address and timeout and
+  `llm.max_answer_tokens`, the answer limit for either provider), `ollama_chars_per_token: float`
+  and `anthropic: AnthropicSettings`. The property `embedding_service` returns an `EmbeddingService`
+  from `ollama`, and `prompt_budget` returns the active provider's `PromptBudget`:
+  `chars_per_token`, `limit` and the limit's `setting` name.
+- `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, both provider tables
+  included, applies `OLLAMA_BASE_URL`, and raises `ConfigError`.
 - `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
   each passage, rounded up.
+- `configured_model(config, environ=None) -> AnswerModel`: the configured provider's step, sending
+  nothing: `OllamaModel(config.model)`, or `AnthropicModel(config.anthropic, key)` with the key from
+  `ANTHROPIC_API_KEY`, raising `ConfigError` when it's unset or empty. `scripts/score_answers.py`
+  uses it too, so a scoring run answers with the step a query would build.
+- `OllamaService`, `PromptBudget`, `PROVIDERS` (`anthropic`, `ollama`).
 - `main(argv=None) -> int`: the `rfc-query` command line.
 - `OLLAMA_BASE_URL_ENV`, `PROMPT_ALLOWANCE_TOKENS` (512) and `COLD_START_THRESHOLD_MS` (500).
 
@@ -1413,12 +1480,12 @@ Nothing imports it.
 | Chunks split at paragraphs, then lines, with no overlap, and IDs like `rfc9110-s15.5.1-p0` derived from the document | Overlap adds near-duplicate text. Document-derived IDs are readable and stable for citations | The golden set doesn't show a need for overlap or semantic chunking, and nothing outside stores chunk IDs that a format change would break | Review needed: the golden set and retrieval scoring now exist, so the need for overlap can be measured | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Review needed: queries now rank by vector similarity with `sqlite-vec` in the same file, and FTS5 serves only the `keyword` and `hybrid` methods | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | The retrieval boundary is `build_index` and `search`, with all SQL in `keyword_index.py` | Keyword, vector and hybrid search differ in inputs and scores, so a generic database interface wouldn't fit. A formal interface waits for a second backend | Only one retrieval backend exists | Review needed: `keyword_index` now also exposes `list_sections` and `read_section_texts` for evaluation, so the boundary is wider than `build_index` and `search` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| Ollama's `/api/chat` is called directly with `requests`, using a JSON schema for structured output | One request, no new dependency, and the spike showed the schema produces valid JSON reliably | Ollama's structured output stays reliable for the configured model, and its API keeps the `format` field and duration fields | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| Passages are labeled `P1` to `Pn`, and code maps cited labels back to chunks | The only format where good answers cited correctly in the spike. Full IDs broke good answers | `llama3.2` remains the model. A citation proves retrieval, not support, and invented answers can cite real labels | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| Ollama's `/api/chat` is called directly with `requests`, using a JSON schema for structured output | One request, no new dependency, and the spike showed the schema produces valid JSON reliably | Ollama's structured output stays reliable for the configured model, and its API keeps the `format` field and duration fields | Review needed: the package now answers through Anthropic's SDK by default, with `output_config` and the answer's strict JSON Schema, and calls `/api/chat` only when `llm.provider` is `ollama` | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| Passages are labeled `P1` to `Pn`, and code maps cited labels back to chunks | The only format where good answers cited correctly in the spike. Full IDs broke good answers | `llama3.2` remains the model. A citation proves retrieval, not support, and invented answers can cite real labels | Review needed: `claude-haiku-5-5` is now the default model, answering with the same labels and prompt | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Not found is a success, and an answer with no valid citations is treated as not found | The system worked correctly, and step 2 can score not found separately from failures | Callers and evaluation still treat not found as an outcome rather than an error | Review needed: `answer_rejected` now marks a not-found response whose answer was rejected, and answer scoring counts it apart from abstentions | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Review needed: the budget now counts each passage as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's ratio, since `target_chunk_tokens` no longer exists | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Review needed: the budget now counts each passage as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's ratio, since `target_chunk_tokens` no longer exists. Each provider now has its own ratio and limit: Ollama's measured `llm.ollama.chars_per_token` against `num_ctx`, and for Anthropic a bound of 1.0 against `max_prompt_tokens`, 100,000, where no silent truncation happens | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `QueryErrorCode` values are retired when removed, never reused or renumbered, since the v0.1.0 release | Once a release exists, callers outside the repository can depend on the values. Before v0.1.0 no outside caller did, so values were renumbered to stay consecutive | Callers outside the repository may store or compare the numeric values, so the codes stay part of the public interface | Current | v0.2.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| Ollama loads the model on demand, and a load of at least 500 ms marks a cold start | A preliminary check would add a call to every query, and the request already reports its load time | Measured loads stay far from 500 ms: about 2 ms warm and 4,852 ms cold. `keep_alive` stays at Ollama's default | Current | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| Ollama loads the model on demand, and a load of at least 500 ms marks a cold start | A preliminary check would add a call to every query, and the request already reports its load time | Measured loads stay far from 500 ms: about 2 ms warm and 4,852 ms cold. `keep_alive` stays at Ollama's default | Review needed: by default the answer comes from Anthropic's API, which has no load time, so a cold start is reported only for an Ollama answer model | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `scripts/update_architecture.py` enforces the pinned model by checking `modelUsage` after a headless run | A skill's `model` field fails open when a policy blocks the model, and a fallback model can take over | Claude Code skills still can't refuse to run on a model mismatch. A helper model may still appear in `modelUsage`, but with less output | Superseded by [simplify-architecture-updates](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) | v0.1.0 | [add-architecture-generator design](openspec/changes/archive/2026-11-07-add-architecture-generator/design.md) |
 | Each change updates `ARCHITECTURE.md` in its own pull request, and the `update-architecture` skill checks the whole file against the code before each release, on any model | The file stays close to the code between releases, and its changes are reviewed with the code that caused them. A pinned model forced a full regeneration whenever model IDs changed | Each change's task for the file is done honestly, so a release check finds little drift. A large diff at release means changes are missing their updates | New | - | [simplify-architecture-updates design](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) |
 | The library raises one family of exceptions, `RfcQaError` in `errors.py`, and never prints. `query()` maps four subclasses to the existing `QueryErrorCode` values, and each command reports an error once with `report_error` | A caller can catch every failure in one place or one kind with `except`. A single class with a code attribute would tie the errors to `QueryErrorCode`, and caller bugs stay `TypeError` and `ValueError` | The only callers of `download_rfc`, `build_index`, `read_metadata` and `search` are in this repository, and no failure other than the four mapped subclasses can happen in a query | Current | v0.2.0 | [consistent-error-handling design](openspec/changes/archive/2026-11-20-consistent-error-handling/design.md) |
@@ -1435,12 +1502,13 @@ Nothing imports it.
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | Review needed: the bar is now measured on the v0.4.0 rescore's 259 hand-graded facts, 24 of them contradicted, and a judge must pass it in two runs. A hosted judge, which has no digest, is calibrated again when the provider reports a new model version | v0.4.0 | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
 | Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
-| The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
+| The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it. Ollama now serves only the embedding model by default, from its own `[ollama]` section, and the answer model too only when `llm.provider` is `ollama` | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
 | Chunks hold at most 1,760 characters, kept after comparing five sizes from 880 to 2,640, each in its own index, by an exact one-sided sign test on hit@5 in a fixed order, 880 then 2,640 | 880 characters found 2 questions in the first 5 that 1,760 missed and lost 6 (p = 0.96), which ended the sequence before 2,640, which gained 1 and lost 1. The two sizes measured for information did no better: 1,320 gained 1 and lost 6, and 2,200 gained 1 and lost 1 | The 80 answerable questions represent real questions, and overlap and section merging, which weren't tested, don't change which size is best. Both models' ratios were measured at all five sizes, so a later re-chunk to any of them needs no new count while the models stay the same | New | - | [choose-chunk-size design](openspec/changes/archive/2026-12-11-choose-chunk-size/design.md) |
 | The answer judge is hosted, from a fourth model family: `mistral-large-4-0`, called directly at Mistral through `requests`, with its vendor's default reasoning, no temperature and no token limit, and it is the default judge | No local judge passed calibration. A judge from a family that no answer candidate comes from never grades its own vendor, and every candidate gets the same judge. It passed on the v0.4.0 rescore in both runs: agreement 224/259 and 227/259, contradiction recall 21/24 in each, with one reported version | The provider keeps serving the calibrated version under the same model ID, a calibration on `llama3.2`'s short answers holds for the longer answers of the cloud candidates, and run-to-run changes, 23 of 259 verdicts between the two runs, stay small beside the differences being measured | New | - | [calibrate-hosted-judge design](openspec/changes/archive/2026-12-12-calibrate-hosted-judge/design.md) |
 | The cloud answer model is Anthropic's `claude-haiku-5-5`, with thinking disabled at effort low, chosen from each vendor's small, fast tier by facts stated, with cost as the tie-breaker, under a two-sided exact sign test at p ≤ 0.05 | It stated 131 of 274 facts, against 96 for `gpt-5.4-mini` and 77 for `gemini-3.5-flash-lite`, and beat both: more facts on 28 questions and fewer on 7 (p = 0.0005), and more on 32 and fewer on 3 (p < 0.0001). The owner's hand grades of the 346 deciding facts confirmed both wins. It is also the cheapest, $0.00031 a question at list prices, against $0.00147 and $0.00063 | The 80 answerable questions represent real questions, the prompt written for `llama3.2` doesn't favor one candidate, and each vendor's lowest reasoning setting is what it would serve. Anthropic keeps serving `claude-haiku-5-5` at the reported version, at $0.10 and $0.50 per million input and output tokens for prompts up to 100K tokens. Declining out-of-corpus questions, outside the rule, is tuned on it in change 9 | New | - | [compare-cloud-models design](openspec/changes/archive/2026-12-13-compare-cloud-models/design.md) |
+| The package answers through Anthropic's SDK with `claude-haiku-5-5` by default, chosen by `llm.provider`, with an `[ollama]` section for the embedding service and a table per provider under `[llm]`. Anthropic's prompt budget is a 1.0 characters-per-token bound against a 100,000-token limit. The SDK's two retries handle a busy API, and a declined answer fails as an invalid response | The compared model answers on the path it was measured on, the same request, and Ollama stays available to answer locally. The bound holds without a tokenizer to measure, and the limit keeps every prompt within the lower price tier. One error code for any answer that can't be used keeps callers' handling unchanged | The key stays in `ANTHROPIC_API_KEY` only, the SDK keeps its retry behavior, and the corpus stays mostly ASCII, so a token never covers less than one character | New | - | [switch-answer-model design](openspec/changes/archive/2026-12-13-switch-answer-model/design.md) |
 
 ---
 

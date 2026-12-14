@@ -7,6 +7,7 @@ import pytest
 
 from rfc_qa import embedding, paths
 from rfc_qa.embedding import EmbeddingService
+from rfc_qa.generation import anthropic_model
 from rfc_qa.retrieval.keyword_index import build_index
 from tests.fake_ollama import DIMENSIONS, FAKE_DIGEST, FakeOllama, fake_vector
 
@@ -20,11 +21,35 @@ REAL_DEFAULT_DATA_DIR = paths.default_data_dir
 # a test that needs one sets it itself.
 SERVICE_ENVIRONMENT = ("RFC_QA_CONFIG_DIR", "RFC_QA_DATA_DIR", "OLLAMA_BASE_URL")
 
+# Provider keys, cleared for every test so that no test can reach a paid provider from a developer's
+# shell where they're set. A test that needs a key sets a fake one itself.
+PROVIDER_KEYS = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "MISTRAL_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "DEEPSEEK_API_KEY",
+)
+
 
 @pytest.fixture(autouse=True)
 def _clear_service_environment(monkeypatch):
-    for name in SERVICE_ENVIRONMENT:
+    for name in SERVICE_ENVIRONMENT + PROVIDER_KEYS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_anthropic_client(monkeypatch):
+    """Fail any test that would build the real Anthropic client. A test that answers through
+    Anthropic replaces ``anthropic_model._client`` with a fake."""
+
+    def refuse(api_key, timeout_seconds):
+        raise AssertionError("A test tried to build the real Anthropic client.")
+
+    monkeypatch.setattr(anthropic_model, "_client", refuse)
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +156,29 @@ def _toml_value(value):
             + " }"
         )
     raise TypeError(f"Can't write {value!r} as TOML")
+
+
+def query_config(
+    *, limit=3, base_url="http://localhost:11434", timeout_seconds=120, provider="ollama", chars_per_token=1.6
+):
+    """A query configuration in the packaged layout, for ``write_toml``. Ollama answers by default, so
+    that a test needs no key: 1,760-character passages at 1.6 characters per token are 1,100 tokens."""
+    return {
+        "retrieval": {"limit": limit},
+        "ollama": {"base_url": base_url, "timeout_seconds": timeout_seconds},
+        "llm": {
+            "provider": provider,
+            "max_answer_tokens": 512,
+            "anthropic": {
+                "model": "claude-haiku-5-5",
+                "effort": "low",
+                "timeout_seconds": 60,
+                "chars_per_token": 1.0,
+                "max_prompt_tokens": 100000,
+            },
+            "ollama": {"model": "llama3.2", "num_ctx": 8192, "chars_per_token": chars_per_token},
+        },
+    }
 
 
 def write_toml(path, data):

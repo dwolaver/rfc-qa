@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import REPO_ROOT
+from tests.conftest import PROVIDER_KEYS, REPO_ROOT
 from tests.fake_ollama import FAKE_DIGEST, FakeOllama, serve
 
 pytestmark = [
@@ -72,7 +72,7 @@ def _clean_environment(home: Path, data_home: Path) -> dict[str, str]:
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.startswith("RFC_QA_") and name not in ("PYTHONPATH", "VIRTUAL_ENV")
+        if not name.startswith("RFC_QA_") and name not in ("PYTHONPATH", "VIRTUAL_ENV", *PROVIDER_KEYS)
     }
     env.update(HOME=str(home), XDG_DATA_HOME=str(data_home), OLLAMA_BASE_URL=UNREACHABLE_OLLAMA)
     return env
@@ -165,11 +165,11 @@ def test_commands_run_with_the_packaged_defaults(install):
         assert searched.returncode == 0, searched.stderr
         assert "RFC " in searched.stdout
 
-        # The configuration, the index and the embedding model are all found, so the query only fails
-        # at the answer model, which the fake Ollama doesn't have.
+        # The configuration and the index are found, so the query only fails at the answer model: the
+        # packaged provider is Anthropic, and the test environment holds no key, so nothing is sent.
         asked = install.run("rfc-query", "What is the Hypertext Transfer Protocol?", ollama=ollama)
         assert asked.returncode == 1
-        assert "Model 'llama3.2' isn't installed in Ollama." in asked.stderr
+        assert asked.stderr.startswith("Set ANTHROPIC_API_KEY to your Anthropic API key")
 
     keyword = install.run("rfc-search", "Hypertext Transfer Protocol", "--method", "keyword")
     assert keyword.returncode == 0, keyword.stderr

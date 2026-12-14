@@ -12,11 +12,15 @@ alternatives were rejected.
 
 ## How this was built
 
-I didn't write the code in this repository. AI coding assistants wrote it, along with the tests and
-the OpenSpec proposals, designs, task lists and specs: GitHub Copilot the first two components, and
-Claude, in Claude Code, everything since. My part was to direct the work and to decide what was
-accepted. I set the goals, the scope and the order of the roadmap, reviewed every proposal, design,
-task list and spec, and reviewed and merged every pull request myself.
+I directed the development of this RFC question-answering system, built with AI coding assistants. I
+defined the corpus and the evaluation criteria, hand-graded answers, reviewed every change, and used
+benchmark results to decide what shipped: the retrieval method, the embedding model, the chunk size
+and the answer model.
+
+The AI assistants wrote the code, the tests and the OpenSpec proposals, designs, task lists and
+specs: GitHub Copilot the first two components, and Claude, in Claude Code, everything since. I set
+the goals, the scope and the order of the roadmap, reviewed every proposal, design, task list and
+spec, and reviewed and merged every pull request myself.
 
 Some of the decisions that shaped the result:
 
@@ -45,31 +49,36 @@ interfaces, with diagrams and the key decisions behind it. In short:
   that replaced them.
 - An offline ingestion step that parses RFCs into sections and chunks, embeds each chunk
   with `embeddinggemma`, and builds a vector index.
-- A query step that retrieves passages and asks a local `llama3.2` model, served by Ollama, to answer
-  only from them, with citations that code checks against what was retrieved.
+- A query step that retrieves passages and asks Claude Haiku 5.5, through Anthropic's API, to answer
+  only from them, with citations that code checks against what was retrieved. It was chosen over
+  models from OpenAI and Google by how many key facts its answers state. A local model served by
+  Ollama can answer instead.
 
 ## Quick start
 
-In a virtual environment on Python 3.12 or later, with [Ollama](https://ollama.com) running locally:
+In a virtual environment on Python 3.12 or later, with [Ollama](https://ollama.com) running locally
+and an Anthropic API key from the [Claude Console](https://platform.claude.com):
 
 ```
 pip install .
 ollama pull embeddinggemma
-ollama pull llama3.2
 rfc-ingest
+export ANTHROPIC_API_KEY=...
 rfc-query "What does a 404 status code mean?"
 ```
 
 `rfc-ingest` downloads the RFCs, embeds every passage with `embeddinggemma` and builds the index.
-It needs network access the first time, and Ollama every time. The answer is printed with its sources:
+It needs network access the first time, and Ollama every time. `rfc-query` embeds the question
+through Ollama, then sends it with the passages it retrieved to Anthropic, which answers. To answer
+locally instead, with nothing sent to Anthropic, set `provider = "ollama"` in the
+[query settings](docs/configuration.md#query-settings) and `ollama pull llama3.2`. The answer is
+printed with its sources:
 
 ```
-The origin server did not find a current representation for the target resource or is not willing to disclose that one exists.
+A 404 (Not Found) status code indicates that the origin server did not find a current representation for the target resource or is not willing to disclose that one exists. It does not indicate whether the lack of representation is temporary or permanent, and 410 (Gone) is preferred over 404 if the server knows the condition is likely permanent.
 
 Sources:
-  RFC 7231 section 6.5.4: 404 Not Found (rfc7231-s6.5.4-p0)
   RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
-  RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0)
 ```
 
 ## Roadmap

@@ -1,8 +1,9 @@
 """Top-level query interface for rfc-qa.
 
 This is the service's main entry point. ``query`` is the programmatic API, and ``main`` is a thin
-console wrapper. A query retrieves RFC passages from the index, asks the local model to
-answer from them, and returns the answer with checked citations and timings.
+console wrapper. A query retrieves RFC passages from the index, asks the configured model, Claude
+through Anthropic's API or a local Ollama model, to answer from them, and returns the answer with
+checked citations and timings.
 """
 
 import argparse
@@ -11,7 +12,7 @@ import math
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
@@ -32,15 +33,27 @@ from rfc_qa.generation.answer_generator import (
     AnswerModel,
     GenerationResult,
     ModelSettings,
+    OllamaModel,
     generate_answer,
+)
+from rfc_qa.generation.anthropic_model import (
+    ANTHROPIC_API_KEY_ENV,
+    EFFORTS,
+    AnthropicModel,
+    AnthropicSettings,
 )
 from rfc_qa.retrieval import retriever
 from rfc_qa.retrieval.keyword_index import read_metadata
 
 logger = logging.getLogger(__name__)
 
-# When set and not empty, replaces the configured llm.base_url.
+# When set and not empty, replaces the configured ollama.base_url.
 OLLAMA_BASE_URL_ENV = "OLLAMA_BASE_URL"
+
+# The answer providers llm.provider may name.
+ANTHROPIC = "anthropic"
+OLLAMA = "ollama"
+PROVIDERS = (ANTHROPIC, OLLAMA)
 
 # Tokens reserved for the instructions, passage labels and the question.
 PROMPT_ALLOWANCE_TOKENS = 512
@@ -108,16 +121,50 @@ class QueryResponse:
 
 
 @dataclass(frozen=True)
+class OllamaService:
+    """``[ollama]``: the Ollama that embeds each question, and answers when the provider is Ollama."""
+
+    base_url: str
+    timeout_seconds: float
+
+
+@dataclass(frozen=True)
+class PromptBudget:
+    """The active provider's characters per token, the limit the prompt must fit in, and its setting."""
+
+    chars_per_token: float
+    limit: int
+    setting: str
+
+
+@dataclass(frozen=True)
 class QueryConfig:
     retrieval_limit: int
+    # "anthropic" or "ollama": which of the two models below answers.
+    provider: str
+    ollama: OllamaService
+    # The Ollama answer model, from [llm.ollama], with [ollama]'s address and timeout. Its
+    # max_answer_tokens, from [llm], is the answer limit for either provider.
     model: ModelSettings
-    # The answer model's characters per token, which counts a passage's tokens from its characters.
-    chars_per_token: float
+    # [llm.ollama]'s characters per token, measured for its tokenizer on this corpus.
+    ollama_chars_per_token: float
+    anthropic: AnthropicSettings
 
     @property
     def embedding_service(self) -> EmbeddingService:
-        """The Ollama that embeds each question: the same one that answers it."""
-        return EmbeddingService(self.model.base_url, self.model.timeout_seconds)
+        """The Ollama that embeds each question."""
+        return EmbeddingService(self.ollama.base_url, self.ollama.timeout_seconds)
+
+    @property
+    def prompt_budget(self) -> PromptBudget:
+        """The active provider's ratio and limit."""
+        if self.provider == ANTHROPIC:
+            return PromptBudget(
+                self.anthropic.chars_per_token,
+                self.anthropic.max_prompt_tokens,
+                "llm.anthropic.max_prompt_tokens",
+            )
+        return PromptBudget(self.ollama_chars_per_token, self.model.num_ctx, "llm.ollama.num_ctx")
 
 
 def _positive_integer(value: object, name: str) -> int:
@@ -145,35 +192,84 @@ def _non_empty_string(value: object, name: str) -> str:
     return value
 
 
-def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
+def _section(data: Mapping[str, Any], name: str, shown: str | None = None) -> dict[str, Any]:
     section = data.get(name)
     if not isinstance(section, dict):
-        raise ConfigError(f"Config {name} must be an object, got {section!r}.")
+        raise ConfigError(f"Config {shown or name} must be an object, got {section!r}.")
     return section
+
+
+def _one_of(value: object, allowed: Sequence[str], name: str) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise ConfigError(f"Config {name} must be one of {', '.join(allowed)}, got {value!r}.")
+    return value
 
 
 def load_query_config(path: paths.ConfigFile) -> QueryConfig:
     """Return the validated configuration, raising :class:`~rfc_qa.errors.ConfigError` if it's invalid.
 
-    ``OLLAMA_BASE_URL``, when set and not empty, replaces ``llm.base_url``. The file must still give
-    a valid ``llm.base_url``, so that it stays complete on its own.
+    Both providers' sections are checked whichever ``llm.provider`` names, so that switching is one
+    line. ``OLLAMA_BASE_URL``, when set and not empty, replaces ``ollama.base_url``. The file must
+    still give a valid ``ollama.base_url``, so that it stays complete on its own.
     """
     data = paths.read_toml(path)
     retrieval = _section(data, "retrieval")
+    ollama = _section(data, "ollama")
     llm = _section(data, "llm")
-    base_url = _non_empty_string(llm.get("base_url"), "llm.base_url")
-    base_url = os.environ.get(OLLAMA_BASE_URL_ENV) or base_url
+    anthropic = _section(llm, "anthropic", "llm.anthropic")
+    local = _section(llm, "ollama", "llm.ollama")
+
+    base_url = _non_empty_string(ollama.get("base_url"), "ollama.base_url")
+    service = OllamaService(
+        base_url=os.environ.get(OLLAMA_BASE_URL_ENV) or base_url,
+        timeout_seconds=_positive_number(ollama.get("timeout_seconds"), "ollama.timeout_seconds"),
+    )
+    provider = _one_of(llm.get("provider"), PROVIDERS, "llm.provider")
+    max_answer_tokens = _positive_integer(llm.get("max_answer_tokens"), "llm.max_answer_tokens")
     return QueryConfig(
         retrieval_limit=_positive_integer(retrieval.get("limit"), "retrieval.limit"),
+        provider=provider,
+        ollama=service,
         model=ModelSettings(
-            model=_non_empty_string(llm.get("model"), "llm.model"),
-            base_url=base_url,
-            num_ctx=_positive_integer(llm.get("num_ctx"), "llm.num_ctx"),
-            max_answer_tokens=_positive_integer(llm.get("max_answer_tokens"), "llm.max_answer_tokens"),
-            timeout_seconds=_positive_number(llm.get("timeout_seconds"), "llm.timeout_seconds"),
+            model=_non_empty_string(local.get("model"), "llm.ollama.model"),
+            base_url=service.base_url,
+            num_ctx=_positive_integer(local.get("num_ctx"), "llm.ollama.num_ctx"),
+            max_answer_tokens=max_answer_tokens,
+            timeout_seconds=service.timeout_seconds,
         ),
-        chars_per_token=_positive_number(llm.get("chars_per_token"), "llm.chars_per_token"),
+        ollama_chars_per_token=_positive_number(local.get("chars_per_token"), "llm.ollama.chars_per_token"),
+        anthropic=AnthropicSettings(
+            model=_non_empty_string(anthropic.get("model"), "llm.anthropic.model"),
+            effort=_one_of(anthropic.get("effort"), EFFORTS, "llm.anthropic.effort"),
+            timeout_seconds=_positive_number(
+                anthropic.get("timeout_seconds"), "llm.anthropic.timeout_seconds"
+            ),
+            chars_per_token=_positive_number(
+                anthropic.get("chars_per_token"), "llm.anthropic.chars_per_token"
+            ),
+            max_prompt_tokens=_positive_integer(
+                anthropic.get("max_prompt_tokens"), "llm.anthropic.max_prompt_tokens"
+            ),
+        ),
     )
+
+
+def configured_model(config: QueryConfig, environ: Mapping[str, str] | None = None) -> AnswerModel:
+    """The configured provider's model step. Sends nothing.
+
+    Raises :class:`~rfc_qa.errors.ConfigError` when the provider is Anthropic and ``ANTHROPIC_API_KEY``
+    isn't set.
+    """
+    if config.provider == OLLAMA:
+        return OllamaModel(config.model)
+    env = os.environ if environ is None else environ
+    api_key = env.get(ANTHROPIC_API_KEY_ENV)
+    if not api_key:
+        raise ConfigError(
+            f"Set {ANTHROPIC_API_KEY_ENV} to your Anthropic API key: the query configuration's "
+            f'llm.provider is "{ANTHROPIC}". Set it to "{OLLAMA}" to answer with a local model instead.'
+        )
+    return AnthropicModel(config.anthropic, api_key)
 
 
 def _elapsed_ms(start: float) -> int:
@@ -234,15 +330,17 @@ def passage_tokens(max_chunk_chars: int, chars_per_token: float) -> int:
     return math.ceil(max_chunk_chars / chars_per_token)
 
 
-def _budget_error(config: QueryConfig, chunk_tokens: int) -> str | None:
+def _budget_error(config: QueryConfig, max_chunk_chars: int) -> str | None:
+    budget = config.prompt_budget
+    chunk_tokens = passage_tokens(max_chunk_chars, budget.chars_per_token)
     needed = config.retrieval_limit * chunk_tokens + PROMPT_ALLOWANCE_TOKENS + config.model.max_answer_tokens
-    logger.debug("Context budget: %d of %d tokens (llm.num_ctx)", needed, config.model.num_ctx)
-    if needed <= config.model.num_ctx:
+    logger.debug("Prompt budget: %d of %d tokens (%s)", needed, budget.limit, budget.setting)
+    if needed <= budget.limit:
         return None
     return (
-        f"Config doesn't fit the context window: {config.retrieval_limit} passages x {chunk_tokens} tokens "
+        f"Config doesn't fit the prompt budget: {config.retrieval_limit} passages x {chunk_tokens} tokens "
         f"+ {PROMPT_ALLOWANCE_TOKENS} for the prompt + {config.model.max_answer_tokens} for the answer is "
-        f"{needed} tokens, more than llm.num_ctx ({config.model.num_ctx})."
+        f"{needed} tokens, more than {budget.setting} ({budget.limit})."
     )
 
 
@@ -268,16 +366,18 @@ def _answer(
 ) -> QueryResponse:
     clock = _Clock()
     try:
-        budget_error = _budget_error(
-            config, passage_tokens(_max_chunk_chars(index_path), config.chars_per_token)
-        )
+        budget_error = _budget_error(config, _max_chunk_chars(index_path))
         if budget_error is not None:
             return _failure(QueryErrorCode.CONFIG_INVALID, budget_error, clock.timings())
+        # Built before retrieval, so that a missing key fails before anything is retrieved or sent.
+        step = configured_model(config) if answer_model is None else answer_model
         chunks = _retrieve(clock, index_path, user_query, config)
         if not chunks:
             return _not_found(clock.timings())
         model_start = time.perf_counter()
-        generation = generate_answer(user_query, chunks, config.model, answer_model)
+        generation = generate_answer(user_query, chunks, config.model, step)
+    except ConfigError as exc:
+        return _failure(QueryErrorCode.CONFIG_INVALID, str(exc), clock.timings())
     except IndexUnavailableError as exc:
         return _failure(QueryErrorCode.INDEX_UNAVAILABLE, str(exc), clock.timings())
     except ModelUnavailableError as exc:
@@ -323,7 +423,7 @@ def query(
     the user's data directory for rfc-qa, such as ``~/.local/share/rfc-qa`` on Linux.
 
     ``answer_model``, for programs that evaluate another model, answers in place of the configured
-    Ollama model, which is then not called. Retrieval, the prompt, the answer schema, the citation
+    model, which is then not called. Retrieval, the prompt, the answer schema, the citation
     check and the response stay the same, and its errors are reported as the configured model's are.
     The question is still embedded through the configured Ollama.
 

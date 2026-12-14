@@ -165,18 +165,23 @@ be read wherever a run file is read.
 - **WHEN** a run file whose first line names no answer model provider is read
 - **THEN** it is read as a run answered by an Ollama model
 
+#### Scenario: Configured Anthropic model recorded
+
+- **WHEN** answer scoring runs without `--answer-model` and the configured provider is `anthropic`
+- **THEN** the first line records `anthropic` as the provider, the configured model, the version Anthropic reports, its thinking and effort settings and its output limit, and no digest
+
 ### Requirement: Run answer scoring against the model
 
 Answer scoring SHALL choose the index's data directory as the commands do, and the query
-configuration as the query entry point does. It SHALL answer with the configured Ollama model, or
-with a hosted candidate that a flag names as a provider and a model. Before the first question it
-SHALL confirm that the answer model can be used, and exit with status 1 if not. It SHALL NOT be part
-of the automated checks, and SHALL exit with status 0 once it has scored every question, whatever the
-results.
+configuration as the query entry point does. It SHALL answer with the configured model, Anthropic's
+or Ollama's, or with a hosted candidate a flag names by provider and model. Before the first
+question it SHALL confirm the answer model can be used, and exit with status 1 if not. It SHALL
+NOT be part of the automated checks, and SHALL exit with status 0 once every question is scored,
+whatever the results.
 
 #### Scenario: Model not available
 
-- **WHEN** Ollama can't be reached, or doesn't have the configured model, when answer scoring starts
+- **WHEN** the configured provider is `ollama`, and Ollama can't be reached or doesn't have the configured model when answer scoring starts
 - **THEN** it reports the problem, asks no question, and exits with status 1
 
 #### Scenario: Scored run
@@ -187,12 +192,17 @@ results.
 #### Scenario: Hosted candidate named
 
 - **WHEN** answer scoring runs with `--answer-model anthropic:MODEL`
-- **THEN** every question is answered through the query entry point by that model at Anthropic, and the configured Ollama model is not called
+- **THEN** every question is answered through the query entry point by that model at Anthropic, and the configured model is not called
 
 #### Scenario: Provider not offered
 
 - **WHEN** `--answer-model` names a provider other than `anthropic`, `openai` or `google`, or has no model after the provider
 - **THEN** answer scoring lists the providers it offers, asks no question, and exits with status 1
+
+#### Scenario: Configured Anthropic model
+
+- **WHEN** answer scoring runs without `--answer-model` and the configured provider is `anthropic`
+- **THEN** it sends the check request to the configured model, then answers every question through the query entry point with that model
 
 ### Requirement: Stop a run that can't continue
 
@@ -712,11 +722,11 @@ on, and the judged file SHALL record the reported version.
 
 ### Requirement: Check a hosted answer model before the first question
 
-Before the first question, answer scoring SHALL send a hosted candidate one check request with a
-built-in question and passage, and SHALL go on only when the reply is a structured answer. It SHALL
-take the version to record from that reply. A rejected key, an unknown model, a refused request or a
-reply that isn't a structured answer SHALL stop answer scoring with status 1 before the run file is
-written.
+Before the first question, answer scoring SHALL send a hosted answer model, a named candidate or the
+configured Anthropic model, one check request with a built-in question and passage, and SHALL go on
+only when the reply is a structured answer. It SHALL take the version to record from that reply. A
+rejected key, an unknown model, a refused request or a reply that isn't a structured answer SHALL
+stop answer scoring with status 1 before the run file is written.
 
 #### Scenario: Key rejected
 
@@ -733,11 +743,17 @@ written.
 - **WHEN** the check request's reply isn't the structured answer
 - **THEN** answer scoring reports the reply, writes no run file, and exits with status 1
 
+#### Scenario: Configured model's key rejected
+
+- **WHEN** the configured provider is `anthropic` and Anthropic rejects the key in the check request
+- **THEN** answer scoring reports that the key was rejected, writes no run file, and exits with status 1
+
 ### Requirement: Keep an answer model's key secret
 
-A hosted candidate's API key SHALL be read from an environment variable named for its provider.
-Answer scoring SHALL NOT write the key to a run file, print it, or log it, even with `-v`, and SHALL
-show `***` in its place in any message from the provider that contains it.
+A hosted answer model's API key, a named candidate's or the configured Anthropic model's, SHALL be
+read from an environment variable named for its provider. Answer scoring SHALL NOT write the key to a
+run file, print it, or log it, even with `-v`, and SHALL show `***` in its place in any message from
+the provider that contains it.
 
 #### Scenario: Key not set
 
@@ -753,6 +769,16 @@ show `***` in its place in any message from the provider that contains it.
 
 - **WHEN** a provider's error message contains the key
 - **THEN** the message printed shows `***` in place of the key
+
+#### Scenario: Check reply repeats the key
+
+- **WHEN** a hosted answer model's reply to the check request isn't an answer and contains the key
+- **THEN** the reply printed with the failure shows `***` in place of the key
+
+#### Scenario: Configured model's key not set
+
+- **WHEN** answer scoring runs without `--answer-model`, the configured provider is `anthropic` and `ANTHROPIC_API_KEY` isn't set
+- **THEN** it names the variable, asks no question, writes no run file, and exits with status 1
 
 ### Requirement: Retry a busy hosted answer model
 
@@ -772,13 +798,19 @@ tries. When the tries run out, the query SHALL fail as model-unavailable, which 
 
 ### Requirement: Record a hosted answer model's tokens
 
-For each question a hosted candidate answers, the run file SHALL record the input tokens and the
-billed output tokens its provider reports, reasoning tokens included, and the time the call took.
+For each question a hosted answer model answers, a named candidate or the configured Anthropic model,
+the run file SHALL record the input tokens and the billed output tokens its provider reports,
+reasoning tokens included, and the time the call took.
 
 #### Scenario: Tokens recorded
 
 - **WHEN** a provider reports 2,400 input tokens and 180 output tokens, 40 of them reasoning, for a question
 - **THEN** that question's line records 2,400 input tokens and 180 output tokens
+
+#### Scenario: Configured model's tokens recorded
+
+- **WHEN** the configured Anthropic model's reply reports 2,551 input tokens and 150 output tokens for a question
+- **THEN** that question's line records 2,551 input tokens and 150 output tokens
 
 ### Requirement: Choose the leader by facts stated
 

@@ -38,18 +38,41 @@ one, queries fail with a message saying to run `rfc-ingest` again.
 
 ## Query settings
 
-[`query.toml`](../src/rfc_qa/config/query.toml) sets the model, the Ollama address, the context
-window, the answer length limit, the request timeout and how many passages to retrieve. The same
-Ollama address and timeout are used to embed each question, by `rfc-query`, `rfc-search` and the
-scoring scripts. A query fails
-before calling the model if those passages and the answer wouldn't fit in the context window. Each
-passage counts as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's
-characters per token, measured for this corpus with its tokenizer, so measure it again for another
-model. The
-index location isn't a setting: it's always `index.db` in the data directory.
+[`query.toml`](../src/rfc_qa/config/query.toml) sets how many passages to retrieve, Ollama's
+address and timeout, and the model that answers:
+
+- `[ollama]` is the local Ollama. It embeds each question, for `rfc-query`, `rfc-search` and the
+  scoring scripts, whichever model answers.
+- `[llm]` names the answer provider and the answer length limit. `provider = "anthropic"`, the
+  default, answers with Claude Haiku 5.5 through Anthropic's API. `provider = "ollama"` answers with
+  a local model through the Ollama in `[ollama]`.
+- `[llm.anthropic]` and `[llm.ollama]` hold each provider's settings. Both are checked whichever
+  provider is in use, so switching is the one `provider` line.
+
+Anthropic's key isn't in the file. A query reads it from the `ANTHROPIC_API_KEY` environment
+variable, and only when the provider is `anthropic`:
+
+```
+export ANTHROPIC_API_KEY=...   # from the Claude Console
+rfc-query "What does a 404 status code mean?"
+```
+
+A query fails before calling the model if the passages and the answer wouldn't fit in the active
+provider's limit. Each passage counts as the index's `max_chunk_chars` divided by that provider's
+`chars_per_token`:
+
+- For Ollama, the limit is the context window, `llm.ollama.num_ctx`, and `chars_per_token` is
+  measured for this corpus with the model's tokenizer by `scripts/count_tokens.py`, so measure it
+  again for another model.
+- For Anthropic, the limit is `llm.anthropic.max_prompt_tokens`, 100,000: above it, Claude Haiku
+  5.5 bills every input token at a higher price. `chars_per_token` is 1.0, a bound rather than a
+  measurement: no passage of this mostly ASCII corpus counts more tokens than characters, and five
+  passages need about 9,800 tokens.
+
+The index location isn't a setting: it's always `index.db` in the data directory.
 
 When the `OLLAMA_BASE_URL` environment variable is set and not empty, it replaces the Ollama address
-from `query.toml` and from `ingest.toml`, for example to reach Ollama in another container. The file must still give an
+from `query.toml`'s `ollama.base_url` and from `ingest.toml`, for example to reach Ollama in another container. The file must still give an
 address of its own. If Ollama can't be reached, the error names the address that was tried, which
 shows when a leftover variable is redirecting queries.
 

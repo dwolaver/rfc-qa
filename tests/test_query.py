@@ -21,16 +21,26 @@ from rfc_qa.query import query as run_query
 from rfc_qa.retrieval import retriever
 from tests.conftest import build_vector_index, split_stderr, write_toml
 
+# Ollama answers, so that most tests need no key. The Anthropic tests set the provider themselves.
 CONFIG = {
     "retrieval": {"limit": 3},
+    "ollama": {"base_url": "http://localhost:11434", "timeout_seconds": 120},
     "llm": {
-        "model": "llama3.2",
-        "base_url": "http://localhost:11434",
-        "num_ctx": 8192,
+        "provider": "ollama",
         "max_answer_tokens": 512,
-        "timeout_seconds": 120,
-        # 1,760 characters at 1.6 per token: 1,100 tokens a passage.
-        "chars_per_token": 1.6,
+        "anthropic": {
+            "model": "claude-haiku-5-5",
+            "effort": "low",
+            "timeout_seconds": 60,
+            "chars_per_token": 1.0,
+            "max_prompt_tokens": 100000,
+        },
+        "ollama": {
+            "model": "llama3.2",
+            "num_ctx": 8192,
+            # 1,760 characters at 1.6 per token: 1,100 tokens a passage.
+            "chars_per_token": 1.6,
+        },
     },
 }
 CHUNKS = [
@@ -63,10 +73,13 @@ def _write_config(tmp_path, data, monkeypatch):
 
 
 def _with(**changes):
+    """CONFIG with each change made, named by its path with ``__`` between keys."""
     data = json.loads(json.dumps(CONFIG))
     for dotted, value in changes.items():
-        section, _, key = dotted.rpartition("__")
-        target = data[section] if section else data
+        *sections, key = dotted.split("__")
+        target = data
+        for section in sections:
+            target = target[section]
         if value is _MISSING:
             target.pop(key)
         else:
@@ -107,6 +120,8 @@ def setup(tmp_path, monkeypatch, data_dir):
 
     class Setup:
         calls: ClassVar[list[tuple[str, list[str], object]]] = []
+        # The model step each call was given.
+        models: ClassVar[list[object]] = []
         error = None
         result = answer_generator.GenerationResult(
             found=True,
@@ -120,11 +135,13 @@ def setup(tmp_path, monkeypatch, data_dir):
 
     def fake_generate(question, chunks, settings, model=None):
         Setup.calls.append((question, [c.chunk_id for c in chunks], settings))
+        Setup.models.append(model)
         if Setup.error is not None:
             raise Setup.error
         return Setup.result
 
     Setup.calls = []
+    Setup.models = []
     monkeypatch.setattr(query, "generate_answer", fake_generate)
     _write_config(tmp_path, CONFIG, monkeypatch)
     return Setup
@@ -135,9 +152,13 @@ def setup(tmp_path, monkeypatch, data_dir):
 
 def test_real_config_loads():
     config = load_query_config(paths.packaged_config_dir() / "query.toml")
+    assert config.provider == "anthropic"
+    assert config.anthropic.model == "claude-haiku-5-5"
+    assert config.anthropic.effort == "low"
+    assert (config.anthropic.chars_per_token, config.anthropic.max_prompt_tokens) == (1.0, 100000)
     assert config.model.model == "llama3.2"
     assert config.retrieval_limit == 5
-    assert config.chars_per_token == 1.9
+    assert config.ollama_chars_per_token == 1.9
 
 
 def _spy_on_config_path(monkeypatch):
@@ -233,18 +254,27 @@ def test_data_dir_argument_over_environment(tmp_path, monkeypatch):
         ({"retrieval__limit": 0}, "retrieval.limit"),
         ({"retrieval__limit": "5"}, "retrieval.limit"),
         ({"retrieval__limit": True}, "retrieval.limit"),
-        ({"llm__model": _MISSING}, "llm.model"),
-        ({"llm__base_url": 3}, "llm.base_url"),
-        ({"llm__num_ctx": -1}, "llm.num_ctx"),
-        ({"llm__num_ctx": 8192.5}, "llm.num_ctx"),
+        ({"llm__ollama__model": _MISSING}, "llm.ollama.model"),
+        ({"ollama__base_url": 3}, "ollama.base_url"),
+        ({"llm__ollama__num_ctx": -1}, "llm.ollama.num_ctx"),
+        ({"llm__ollama__num_ctx": 8192.5}, "llm.ollama.num_ctx"),
         ({"llm__max_answer_tokens": None}, "llm.max_answer_tokens"),
-        ({"llm__timeout_seconds": 0}, "llm.timeout_seconds"),
-        ({"llm__timeout_seconds": "120"}, "llm.timeout_seconds"),
-        ({"llm__chars_per_token": 0}, "llm.chars_per_token"),
-        ({"llm__chars_per_token": "1.6"}, "llm.chars_per_token"),
-        ({"llm__chars_per_token": float("inf")}, "llm.chars_per_token"),
-        ({"llm__chars_per_token": float("nan")}, "llm.chars_per_token"),
-        ({"llm__timeout_seconds": float("inf")}, "llm.timeout_seconds"),
+        ({"ollama__timeout_seconds": 0}, "ollama.timeout_seconds"),
+        ({"ollama__timeout_seconds": "120"}, "ollama.timeout_seconds"),
+        ({"llm__ollama__chars_per_token": 0}, "llm.ollama.chars_per_token"),
+        ({"llm__ollama__chars_per_token": "1.6"}, "llm.ollama.chars_per_token"),
+        ({"llm__ollama__chars_per_token": float("inf")}, "llm.ollama.chars_per_token"),
+        ({"llm__ollama__chars_per_token": float("nan")}, "llm.ollama.chars_per_token"),
+        ({"ollama__timeout_seconds": float("inf")}, "ollama.timeout_seconds"),
+        ({"llm__provider": _MISSING}, "llm.provider"),
+        ({"llm__anthropic__model": ""}, "llm.anthropic.model"),
+        ({"llm__anthropic__effort": "max"}, "llm.anthropic.effort"),
+        ({"llm__anthropic__timeout_seconds": 0}, "llm.anthropic.timeout_seconds"),
+        ({"llm__anthropic__chars_per_token": -1.0}, "llm.anthropic.chars_per_token"),
+        ({"llm__anthropic__max_prompt_tokens": 1.5}, "llm.anthropic.max_prompt_tokens"),
+        ({"llm__anthropic": _MISSING}, "llm.anthropic"),
+        ({"llm__ollama": _MISSING}, "llm.ollama"),
+        ({"ollama": _MISSING}, "ollama"),
         ({"llm": _MISSING}, "llm"),
         ({"retrieval": [5]}, "retrieval"),
     ],
@@ -255,6 +285,35 @@ def test_invalid_config_names_the_value(tmp_path, monkeypatch, changes, name):
     assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
     assert response.error_string is not None
     assert name in response.error_string
+
+
+def test_anthropic_by_default_from_the_scenario():
+    """The packaged configuration answers with Anthropic, and still embeds through Ollama."""
+    config = load_query_config(paths.packaged_config_dir() / "query.toml")
+    assert config.provider == "anthropic"
+    assert config.embedding_service == embedding.EmbeddingService("http://localhost:11434", 120)
+
+
+def test_unknown_provider_from_the_scenario(tmp_path, monkeypatch):
+    _write_config(tmp_path, _with(llm__provider="openai"), monkeypatch)
+    response = run_query("What does 404 mean?")
+    assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
+    assert response.error_string == "Config llm.provider must be one of anthropic, ollama, got 'openai'."
+
+
+def test_unused_providers_settings_invalid_from_the_scenario(tmp_path, monkeypatch):
+    _write_config(tmp_path, _with(llm__provider="anthropic", llm__ollama__num_ctx=0), monkeypatch)
+    response = run_query("What does 404 mean?")
+    assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
+    assert response.error_string is not None
+    assert "llm.ollama.num_ctx" in response.error_string
+
+
+def test_ollama_section_sets_the_ollama_answer_models_address_and_timeout(tmp_path, monkeypatch):
+    data = _with(ollama__base_url="http://elsewhere:11434", ollama__timeout_seconds=30)
+    config = load_query_config(_write_config(tmp_path, data, monkeypatch))
+    assert (config.model.base_url, config.model.timeout_seconds) == ("http://elsewhere:11434", 30)
+    assert config.embedding_service == embedding.EmbeddingService("http://elsewhere:11434", 30)
 
 
 def test_ollama_base_url_overrides_the_configured_address(tmp_path, monkeypatch):
@@ -273,11 +332,11 @@ def test_unset_or_empty_ollama_base_url_keeps_the_configured_address(tmp_path, m
 
 def test_ollama_base_url_does_not_replace_a_missing_configured_address(tmp_path, monkeypatch):
     monkeypatch.setenv("OLLAMA_BASE_URL", "http://ollama:11434")
-    _write_config(tmp_path, _with(llm__base_url=_MISSING), monkeypatch)
+    _write_config(tmp_path, _with(ollama__base_url=_MISSING), monkeypatch)
     response = run_query("What does 404 mean?")
     assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
     assert response.error_string is not None
-    assert "llm.base_url" in response.error_string
+    assert "ollama.base_url" in response.error_string
 
 
 def test_ollama_base_url_reaches_the_model(setup, monkeypatch):
@@ -435,15 +494,15 @@ def test_index_from_before_this_change_from_the_scenario(tmp_path, monkeypatch, 
     data_dir = _data_dir(tmp_path / "old", metadata={"target_chunk_tokens": 99999})
     monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
     assert run_query("What does a 404 status code mean?").success is True
-    assert "Context budget: 4324 of 8192 tokens (llm.num_ctx)" in _query_records(caplog, logging.DEBUG)
+    assert "Prompt budget: 4324 of 8192 tokens (llm.ollama.num_ctx)" in _query_records(caplog, logging.DEBUG)
 
 
 def test_no_characters_per_token_ratio_from_the_scenario(tmp_path, monkeypatch, setup, data_dir):
-    _write_config(tmp_path, _with(llm__chars_per_token=_MISSING), monkeypatch)
+    _write_config(tmp_path, _with(llm__anthropic__chars_per_token=_MISSING), monkeypatch)
     response = run_query("What does a 404 status code mean?")
     assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
     assert response.error_string is not None
-    assert "llm.chars_per_token" in response.error_string
+    assert "llm.anthropic.chars_per_token" in response.error_string
     assert setup.calls == []
 
 
@@ -451,9 +510,9 @@ def test_passage_counted_with_the_answer_models_ratio_from_the_scenario(tmp_path
     caplog.set_level(logging.DEBUG, logger="rfc_qa")
     data_dir = _data_dir(tmp_path / "large", metadata={"max_chunk_chars": 2640})
     monkeypatch.setenv(paths.DATA_DIR_ENV, data_dir)
-    _write_config(tmp_path, _with(retrieval__limit=5, llm__chars_per_token=1.9), monkeypatch)
+    _write_config(tmp_path, _with(retrieval__limit=5, llm__ollama__chars_per_token=1.9), monkeypatch)
     assert run_query("What does a 404 status code mean?").success is True
-    assert "Context budget: 7974 of 8192 tokens (llm.num_ctx)" in _query_records(caplog, logging.DEBUG)
+    assert "Prompt budget: 7974 of 8192 tokens (llm.ollama.num_ctx)" in _query_records(caplog, logging.DEBUG)
     assert setup.calls != []
 
 
@@ -514,11 +573,11 @@ def test_question_is_embedded_at_the_configured_address(setup, fake_ollama, monk
 
 
 def _fail_with_config(tmp_path, monkeypatch):
-    _write_config(tmp_path, _with(llm__num_ctx=0), monkeypatch)
+    _write_config(tmp_path, _with(llm__ollama__num_ctx=0), monkeypatch)
 
 
 def _fail_with_budget(tmp_path, monkeypatch):
-    _write_config(tmp_path, _with(llm__num_ctx=4096), monkeypatch)
+    _write_config(tmp_path, _with(llm__ollama__num_ctx=4096), monkeypatch)
 
 
 def _fail_with_index(tmp_path, monkeypatch):
@@ -555,7 +614,7 @@ def test_unexpected_rfc_qa_error_is_not_reported_under_a_code(monkeypatch, setup
 
 
 def test_budget_that_does_not_fit_fails_before_the_model(tmp_path, monkeypatch, setup):
-    _write_config(tmp_path, _with(llm__num_ctx=4096), monkeypatch)
+    _write_config(tmp_path, _with(llm__ollama__num_ctx=4096), monkeypatch)
     response = run_query("What does a 404 status code mean?")
     assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
     assert response.error_string is not None
@@ -564,7 +623,7 @@ def test_budget_that_does_not_fit_fails_before_the_model(tmp_path, monkeypatch, 
 
 
 def test_budget_that_fits_exactly(tmp_path, monkeypatch, setup):
-    _write_config(tmp_path, _with(llm__num_ctx=3 * 1100 + 512 + 512), monkeypatch)
+    _write_config(tmp_path, _with(llm__ollama__num_ctx=3 * 1100 + 512 + 512), monkeypatch)
     assert run_query("What does a 404 status code mean?").success is True
 
 
@@ -701,7 +760,7 @@ def test_main_success_without_timings(monkeypatch, capsys):
 def test_main_config_dir_flag_selects_the_directory(setup, tmp_path):
     flag_dir = tmp_path / "flag"
     flag_dir.mkdir()
-    data = _with(llm__model="other")
+    data = _with(llm__ollama__model="other")
     write_toml(flag_dir / "query.toml", data)
     assert main(["What does a 404 status code mean?", "--config-dir", str(flag_dir)]) == 0
     assert setup.calls[0][2].model == "other"
@@ -825,7 +884,7 @@ def test_query_detail_is_logged(setup, tmp_path, data_dir, caplog):
     detail = _query_records(caplog, logging.DEBUG)
     assert f"Query configuration {str(tmp_path / 'query.toml')!r}" in detail
     assert f"Index {os.path.join(data_dir, 'index.db')!r}" in detail
-    assert "Context budget: 4324 of 8192 tokens (llm.num_ctx)" in detail
+    assert "Prompt budget: 4324 of 8192 tokens (llm.ollama.num_ctx)" in detail
 
 
 def test_query_failure_is_returned_not_logged(tmp_path, monkeypatch, setup, caplog):
@@ -990,3 +1049,228 @@ def test_without_a_supplied_model_ollama_answers(tmp_path, monkeypatch, data_dir
     response = run_query("What does a 404 status code mean?")
     assert sent == [("http://localhost:11434/api/chat", "llama3.2")]
     assert (response.success, response.found, response.answer) == (True, True, "Gone.")
+
+
+# --- Answering through Anthropic (switch-answer-model) ---
+
+ANTHROPIC_KEY = "sk-ant-test-0123456789"
+
+
+class _FakeAnthropic:
+    """An Anthropic SDK client whose one call returns or raises ``outcome``, recording requests."""
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.requests = []
+        self.messages = type("Messages", (), {"create": self._create})()
+
+    def _create(self, **request):
+        self.requests.append(request)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+def _anthropic_reply(text=None, *, stop_reason="end_turn", input_tokens=2551, output_tokens=180):
+    text = '{"found": true, "answer": "Not found means 404.", "citations": ["P1"]}' if text is None else text
+    block = type("Block", (), {"type": "text", "text": text})()
+    usage = type("Usage", (), {"input_tokens": input_tokens, "output_tokens": output_tokens})()
+    return type(
+        "Reply",
+        (),
+        {"content": [block], "model": "claude-haiku-5-5", "stop_reason": stop_reason, "usage": usage},
+    )()
+
+
+@pytest.fixture
+def anthropic_setup(tmp_path, monkeypatch, data_dir):
+    """The fixture index, a configuration whose provider is Anthropic, the key set, and a fake client
+    built in place of the SDK's. ``anthropic_setup.client`` is the client, once built."""
+    from rfc_qa.generation import anthropic_model
+
+    class Setup:
+        outcome = _anthropic_reply()
+        client = None
+        built: ClassVar[list[tuple[str, float]]] = []
+
+    def fake_client(api_key, timeout_seconds):
+        Setup.built.append((api_key, timeout_seconds))
+        Setup.client = _FakeAnthropic(Setup.outcome)
+        return Setup.client
+
+    Setup.built = []
+    monkeypatch.setattr(anthropic_model, "_client", fake_client)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
+    _write_config(tmp_path, _with(llm__provider="anthropic"), monkeypatch)
+    return Setup
+
+
+def _status_error(cls, status, message):
+    import anthropic
+    import httpx2
+
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return getattr(anthropic, cls)(message, response=httpx2.Response(status, request=request), body=None)
+
+
+def test_default_answer_from_the_scenario(anthropic_setup):
+    response = run_query("What does a 404 status code mean?")
+    assert (response.success, response.found, response.answer) == (True, True, "Not found means 404.")
+    assert [citation.chunk_id for citation in response.citations] == [CHUNKS[0].chunk_id]
+    assert anthropic_setup.built == [(ANTHROPIC_KEY, 60)]
+    (request,) = anthropic_setup.client.requests
+    assert request["model"] == "claude-haiku-5-5"
+    assert request["thinking"] == {"type": "disabled"}
+    assert request["output_config"]["effort"] == "low"
+    assert request["max_tokens"] == 512
+    assert "Passage P1 (RFC 9110 section 15.5.5: 404 Not Found)" in request["messages"][0]["content"]
+
+
+def test_the_packaged_configuration_answers_through_anthropic(anthropic_setup, monkeypatch):
+    monkeypatch.delenv(paths.CONFIG_DIR_ENV)
+    assert run_query("What does a 404 status code mean?").success is True
+    assert anthropic_setup.built == [(ANTHROPIC_KEY, 60)]
+
+
+def test_ollama_chosen_from_the_scenario(setup, monkeypatch):
+    """With provider ollama, no Anthropic client is built and no key is needed. The autouse fixture
+    fails the test if the real client is built."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert run_query("What does a 404 status code mean?").success is True
+    assert isinstance(setup.models[0], answer_generator.OllamaModel)
+
+
+def test_key_not_set_from_the_scenario(anthropic_setup, monkeypatch, fake_ollama):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    response = run_query("What does a 404 status code mean?")
+    assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
+    assert response.error_string == (
+        "Set ANTHROPIC_API_KEY to your Anthropic API key: the query configuration's llm.provider is "
+        '"anthropic". Set it to "ollama" to answer with a local model instead.'
+    )
+    # Nothing was retrieved or sent.
+    assert fake_ollama.embedded == []
+    assert anthropic_setup.built == []
+    assert response.timings is not None
+    assert response.timings.retrieval_ms is None
+
+
+def test_an_empty_key_is_not_set(anthropic_setup, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    assert run_query("What does a 404 status code mean?").error_code is QueryErrorCode.CONFIG_INVALID
+    assert anthropic_setup.built == []
+
+
+def test_a_supplied_model_needs_no_key(anthropic_setup, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+    class Supplied:
+        description = "supplied"
+
+        def answer(self, messages, schema, max_tokens):
+            return answer_generator.ModelReply('{"found": false, "answer": "", "citations": []}')
+
+    response = run_query("What does a 404 status code mean?", answer_model=Supplied())
+    assert (response.success, response.found) == (True, False)
+    assert anthropic_setup.built == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code", "message"),
+    [
+        (
+            lambda: _status_error("AuthenticationError", 401, "invalid x-api-key"),
+            QueryErrorCode.MODEL_UNAVAILABLE,
+            "Anthropic refused the key in ANTHROPIC_API_KEY (HTTP 401): invalid x-api-key",
+        ),
+        (
+            lambda: _status_error("NotFoundError", 404, "model: claude-haiku-5-5"),
+            QueryErrorCode.MODEL_UNAVAILABLE,
+            "Anthropic doesn't have the model 'claude-haiku-5-5' (HTTP 404): model: claude-haiku-5-5",
+        ),
+        (
+            lambda: _status_error("InternalServerError", 500, "server error"),
+            QueryErrorCode.MODEL_UNAVAILABLE,
+            "Anthropic didn't answer after 3 tries. The last problem: HTTP 500: server error",
+        ),
+        (
+            lambda: _anthropic_reply('{"found": true, "ans', stop_reason="max_tokens"),
+            QueryErrorCode.MODEL_INVALID_RESPONSE,
+            "The answer reached the 512-token limit (llm.max_answer_tokens) and was cut off.",
+        ),
+        (
+            lambda: _anthropic_reply("", stop_reason="refusal"),
+            QueryErrorCode.MODEL_INVALID_RESPONSE,
+            "The model 'claude-haiku-5-5' declined to answer the question.",
+        ),
+    ],
+)
+def test_anthropic_failures_become_their_codes(anthropic_setup, outcome, code, message):
+    anthropic_setup.outcome = outcome()
+    response = run_query("What does a 404 status code mean?")
+    assert (response.success, response.error_code, response.error_string) == (False, code, message)
+    # A declined or cut-off answer is a failure, not a not-found answer.
+    assert response.found is None
+    assert response.timings is not None
+    assert response.timings.retrieval_ms is not None
+
+
+def test_anthropics_prompt_limit_from_the_scenario(anthropic_setup, tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger="rfc_qa")
+    _write_config(tmp_path, _with(llm__provider="anthropic", retrieval__limit=5), monkeypatch)
+    assert run_query("What does a 404 status code mean?").success is True
+    assert "Prompt budget: 9824 of 100000 tokens (llm.anthropic.max_prompt_tokens)" in _query_records(
+        caplog, logging.DEBUG
+    )
+
+
+def test_a_retrieval_limit_past_anthropics_prompt_limit_fails(anthropic_setup, tmp_path, monkeypatch):
+    _write_config(tmp_path, _with(llm__provider="anthropic", retrieval__limit=60), monkeypatch)
+    response = run_query("What does a 404 status code mean?")
+    assert (response.success, response.error_code) == (False, QueryErrorCode.CONFIG_INVALID)
+    assert response.error_string == (
+        "Config doesn't fit the prompt budget: 60 passages x 1760 tokens + 512 for the prompt + 512 for the "
+        "answer is 106624 tokens, more than llm.anthropic.max_prompt_tokens (100000)."
+    )
+    assert anthropic_setup.built == []
+
+
+def test_the_ollama_budget_is_not_used_for_anthropic(anthropic_setup, tmp_path, monkeypatch):
+    """A context window too small for Ollama doesn't stop an Anthropic query."""
+    _write_config(tmp_path, _with(llm__provider="anthropic", llm__ollama__num_ctx=1), monkeypatch)
+    assert run_query("What does a 404 status code mean?").success is True
+
+
+def test_anthropic_answer_timings_from_the_scenario(anthropic_setup):
+    response = run_query("What does a 404 status code mean?")
+    timings = response.timings
+    assert timings is not None
+    assert (timings.prompt_tokens, timings.answer_tokens) == (2551, 180)
+    assert timings.generation_ms is not None
+    assert (timings.model_load_ms, timings.cold_start) == (None, False)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        lambda: _anthropic_reply(),
+        lambda: _status_error("AuthenticationError", 401, f"invalid x-api-key {ANTHROPIC_KEY}"),
+        lambda: _status_error("InternalServerError", 500, "server error"),
+    ],
+)
+def test_key_kept_out_of_the_output_from_the_scenario(anthropic_setup, capsys, outcome):
+    anthropic_setup.outcome = outcome()
+    main(["What does a 404 status code mean?", "-vv"])
+    captured = capsys.readouterr()
+    assert captured.err
+    assert ANTHROPIC_KEY not in captured.out
+    assert ANTHROPIC_KEY not in captured.err
+
+
+def test_error_message_repeats_the_key_from_the_scenario(anthropic_setup):
+    anthropic_setup.outcome = _status_error("AuthenticationError", 401, f"invalid x-api-key {ANTHROPIC_KEY}")
+    response = run_query("What does a 404 status code mean?")
+    assert (
+        response.error_string
+        == "Anthropic refused the key in ANTHROPIC_API_KEY (HTTP 401): invalid x-api-key ***"
+    )

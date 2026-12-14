@@ -10,6 +10,9 @@ declined. Each miss is put down to retrieval or to generation. It needs a built 
 configured model, and writes every response to a JSON Lines run file. docs/evaluation.md describes
 how to read the output.
 
+The configured model is the one query.toml's llm.provider names. With the default, Anthropic, it reads
+the key from ANTHROPIC_API_KEY, sends the check request first, and every question is a paid call.
+
 With --answer-model, a hosted candidate from scripts/answer_models.py answers in place of the
 configured model, with its key from its provider's environment variable. Ollama still embeds each
 question.
@@ -24,7 +27,7 @@ import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from typing import IO, Any
+from typing import IO, Any, Protocol
 
 import requests
 
@@ -33,7 +36,16 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError, RfcQaError
 from rfc_qa.generation.answer_generator import AnswerModel, ModelReply, ModelSettings, generate_answer
-from rfc_qa.query import QueryConfig, QueryErrorCode, QueryResponse, load_query_config, query
+from rfc_qa.generation.anthropic_model import AnthropicModel
+from rfc_qa.query import (
+    OLLAMA,
+    QueryConfig,
+    QueryErrorCode,
+    QueryResponse,
+    configured_model,
+    load_query_config,
+    query,
+)
 from rfc_qa.retrieval import keyword_index, retriever
 from scripts import answer_models
 from scripts.answer_models import CandidateError, HostedModel
@@ -333,23 +345,63 @@ class _Recorded:
         return reply
 
 
-def check_answer_model(model: HostedModel, settings: ModelSettings) -> None:
-    """Ask the candidate the check request, raising :class:`ScoringError` unless it gives a structured
-    answer. The version it reports is then ``model.version``."""
+class HostedAnswerModel(AnswerModel, Protocol):
+    """A hosted answer model, a named candidate or the configured Anthropic model: an answer step that
+    keeps the version its provider last reported."""
+
+    version: str | None
+
+    def clean(self, text: str) -> str:
+        """``text`` fit to show: on one line, without the key and at most 300 characters."""
+        ...
+
+
+def check_answer_model(model: HostedAnswerModel, settings: ModelSettings) -> None:
+    """Ask the hosted model the check request, raising :class:`ScoringError` unless it gives a
+    structured answer. The version it reports is then ``model.version``."""
     recorded = _Recorded(model)
     try:
         generate_answer(CHECK_QUESTION, [CHECK_PASSAGE], settings, recorded)
     except ModelUnavailableError as exc:
         raise ScoringError(f"The check request failed: {exc}") from None
     except ModelResponseError as exc:
-        shown = "" if recorded.text is None else f" The reply: {' '.join(recorded.text.split())[:300]!r}"
+        # The reply is shown without the key, in case the model repeats it.
+        shown = "" if recorded.text is None else f" The reply: {model.clean(recorded.text)!r}"
         raise ScoringError(f"The check request's reply isn't an answer: {exc}{shown}") from None
     logger.info("%s passed the check request, reporting the version %s", model.description, model.version)
 
 
+# How long a named candidate's provider has to answer each try: the timeout change 7's runs used.
+CANDIDATE_TIMEOUT_SECONDS = 120
+
+
+def _configured_anthropic(config: QueryConfig) -> AnthropicModel:
+    """The configured Anthropic model, checked with the check request. Its key comes from
+    ``ANTHROPIC_API_KEY``, as a query's does."""
+    model = configured_model(config)
+    assert isinstance(model, AnthropicModel)
+    check_answer_model(model, config.model)
+    return model
+
+
+def configured_settings(model: AnthropicModel, answer_tokens: int) -> dict[str, Any]:
+    """The configured Anthropic model's settings, as a run file's first line records them: the same
+    fields a named candidate's run records."""
+    request = model.request(
+        [{"role": "system", "content": ""}, {"role": "user", "content": ""}], {}, answer_tokens
+    )
+    return {
+        "answer_provider": "anthropic",
+        "answer_model_version": model.version,
+        "answer_reasoning": {"thinking": request["thinking"], "effort": request["output_config"]["effort"]},
+        "answer_temperature": None,
+        "answer_max_tokens": request["max_tokens"],
+    }
+
+
 def _hosted_model(value: str, config: QueryConfig) -> HostedModel:
     try:
-        model = answer_models.resolve(value, config.model.timeout_seconds)
+        model = answer_models.resolve(value, CANDIDATE_TIMEOUT_SECONDS)
     except CandidateError as exc:
         raise ScoringError(str(exc)) from None
     check_answer_model(model, config.model)
@@ -476,17 +528,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             return report_error("Nothing was scored. Fix the labels, or rebuild the index with rfc-ingest.")
         obsolete = frozenset(keyword_index.obsolete_rfcs(index_path))
         config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
-        if args.answer_model is None:
+        hosted: AnswerModel | None
+        if args.answer_model is None and config.provider == OLLAMA:
             hosted = None
             digest: str | None = model_digest(config.model)
             answer_settings: dict[str, Any] = {"answer_provider": "ollama"}
             model_name, model_shown = config.model.model, f"{config.model.model} ({(digest or '')[:12]})"
-        else:
-            hosted = _hosted_model(args.answer_model, config)
+        elif args.answer_model is None:
+            # Passed to query() as its answer model, so that the version recorded is the one that answered.
+            anthropic = _configured_anthropic(config)
+            hosted = anthropic
             digest = None
-            answer_settings = answer_models.recorded_settings(hosted, config.model.max_answer_tokens)
-            model_name = hosted.entry.model
-            model_shown = f"{hosted.entry.provider}:{model_name} ({hosted.version})"
+            answer_settings = configured_settings(anthropic, config.model.max_answer_tokens)
+            model_name = anthropic.settings.model
+            model_shown = f"anthropic:{model_name} ({anthropic.version})"
+        else:
+            candidate = _hosted_model(args.answer_model, config)
+            hosted = candidate
+            digest = None
+            answer_settings = answer_models.recorded_settings(candidate, config.model.max_answer_tokens)
+            model_name = candidate.entry.model
+            model_shown = f"{candidate.entry.provider}:{model_name} ({candidate.version})"
     except (GoldenSetError, RfcQaError, ScoringError) as exc:
         return report_error(exc)
 
@@ -511,7 +573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "model": model_name,
                 "model_digest": digest,
                 **answer_settings,
-                "ollama_base_url": config.model.base_url,
+                "ollama_base_url": config.ollama.base_url,
                 "retrieval_method": retriever.method_name(),
                 "retrieval_limit": config.retrieval_limit,
                 "commit": commit,
