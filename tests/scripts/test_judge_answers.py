@@ -1787,7 +1787,6 @@ def test_judged_file_from_before_hosted_judges(judging, tmp_path, capsys):
 # --- Runs answered by a hosted candidate (compare-cloud-models task 3.2) ---
 
 V040_RUN = os.path.join(score_retrieval.ROOT, "eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl")
-V040_SHEET = os.path.join(score_retrieval.ROOT, "eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml")
 
 
 @pytest.mark.parametrize(
@@ -1803,22 +1802,20 @@ def test_a_run_without_a_provider_is_an_ollama_run(header, provider, label):
     assert score_answers.answer_model_label(header) == label
 
 
-def test_the_committed_v040_rescore_run_is_read_as_an_ollama_run(capsys):
+def test_the_committed_v040_rescore_run_is_read_as_an_ollama_run():
     with open(V040_RUN, encoding="utf-8") as file:
-        assert "answer_provider" not in json.loads(file.readline())
-    assert main(["grades", V040_SHEET, V040_RUN]) == 0
-    assert capsys.readouterr().out.startswith(
-        f"Answer correctness for {V040_RUN}, answered by llama3.2, from the hand grades in {V040_SHEET}"
-    )
+        header = json.loads(file.readline())
+    assert "answer_provider" not in header
+    assert score_answers.answer_provider(header) == "ollama"
+    assert score_answers.answer_model_label(header) == "llama3.2"
 
 
-def test_a_hosted_run_is_named_by_its_provider(tmp_path, capsys):
-    with open(V040_RUN, encoding="utf-8") as file:
-        header, *rest = file.readlines()
-    hosted = {**json.loads(header), "model": "gpt-test", "model_digest": None, "answer_provider": "openai"}
-    run_path = tmp_path / "hosted.jsonl"
-    run_path.write_text(json.dumps(hosted) + "\n" + "".join(rest), encoding="utf-8")
-    assert main(["grades", V040_SHEET, str(run_path)]) == 0
+def test_a_hosted_run_is_named_by_its_provider(judging, tmp_path, capsys):
+    sheet = _graded_sheet(judging, tmp_path)
+    hosted = {"model": "gpt-test", "model_digest": None, "answer_provider": "openai"}
+    run = _other_run(tmp_path, header=hosted)
+    capsys.readouterr()
+    assert _grades(judging, sheet, run) == 0
     assert "answered by openai:gpt-test," in capsys.readouterr().out.splitlines()[0]
 
 

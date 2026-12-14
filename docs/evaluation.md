@@ -1493,6 +1493,13 @@ A `partial` question is scored like any answerable question: by its expected sec
 by its citations, and as a miss when it is declined entirely. Its gap is graded only by judging, as
 its gap fact.
 
+The set was revised on 2026-12-14, where a correct answer from the corpus was graded wrong or a
+question had two right answers. Five questions changed: `cert-revocation-ocsp`'s question and gap,
+`tls-sni-server-name`'s second fact, `rfc9110-login-required`'s question and one expected section,
+and a fact removed from each of `http-status-code-429` and `tls13-resumption`. The set went from 274
+graded facts to 272. Results from before the revision name 274 facts and aren't scored again. Each
+run file records the SHA-256 of the set it was scored on.
+
 ## Adding a question
 
 Each question is a `[[question]]` table. The banner at the top of `eval/golden.toml` describes the

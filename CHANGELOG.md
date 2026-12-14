@@ -61,6 +61,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- Five golden questions are revised in `eval/golden.toml`, where a correct answer from the corpus was
+  graded wrong or a question had two right answers, and two facts a complete answer doesn't need are
+  removed, taking the set from 274 graded facts to 272. Results from before used the earlier set:
+  see [The kinds of question](docs/evaluation.md#the-kinds-of-question).
 - Golden questions can list up to five key facts instead of three, each stating one claim, as
   [Adding a question](docs/evaluation.md#adding-a-question) describes.
 - A new `partial` kind of golden question tests a question the RFCs answer only in part. Its `gap`
