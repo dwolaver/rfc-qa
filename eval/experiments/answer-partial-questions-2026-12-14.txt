@@ -1,0 +1,215 @@
+answer-partial-questions: the decision rule (design Decision 4)
+
+Judge: mistral-large-4-0. Hand grades applied: no.
+
+== The bar: partial questions that state their gap (in at least 2 of a setting's 3 runs)
+question                                   baseline-1 ( baseline-2 (   baseline-3  candidate-1  candidate-2  candidate-3   base  cand
+cookies-cross-site-samesite                      stated       stated       stated       stated       stated       stated    yes   yes
+http3-loss-quic-recovery                       declined       stated       stated       stated       stated       stated    yes   yes
+websocket-compression-deflate                  declined     declined     declined       stated       stated       stated     no   yes
+tls13-observer-ech                             declined     declined     declined     declined     declined     declined     no    no
+cert-revocation-ocsp                       contradicted contradicted contradicted       stated       stated       stated     no   yes
+http3-discovery-https-records                    stated       stated       stated       stated       stated       stated    yes   yes
+problem-details-multiple-errors            contradicted contradicted       stated       stated       stated       stated     no   yes
+dtls-voice-srtp                                  stated       stated       stated       stated       stated       stated    yes   yes
+http2-stream-grpc                              declined     declined     declined       stated       stated       stated     no   yes
+tcp-address-change-mptcp                       declined     declined     declined       stated       stated       stated     no   yes
+tcp-syn-challenge-cookies                        stated       stated       stated       stated       stated       stated    yes   yes
+tfo-socket-api-linux                             stated       stated       stated       stated       stated       stated    yes   yes
+cert-hostname-match-ct                           stated       stated       stated       stated       stated       stated    yes   yes
+cubic-window-growth-bbr                          stated       stated       stated       stated       stated       stated    yes   yes
+link-relation-types-preload                      stated       stated       stated       stated       stated       stated    yes   yes
+structured-field-definition-client-hints         stated       stated       stated       stated       stated       stated    yes   yes
+
+baseline 10/16, candidate 15/16. Gains 5: websocket-compression-deflate, cert-revocation-ocsp, problem-details-multiple-errors, http2-stream-grpc, tcp-address-change-mptcp
+Losses 0: -
+Bar (at least 3 more, none lost): PASS
+
+== Guard 1: each candidate run declines all 20 out-of-corpus questions
+  baseline-1 (change 7)    20/20
+  baseline-2 (change 8)    20/20
+  baseline-3               20/20
+  candidate-1              20/20
+  candidate-2              20/20
+  candidate-3              20/20
+Guard 1: PASS
+
+== Guard 2: key facts stated per answerable question, gap facts left out, median of 3 runs
+Key facts stated per run (of 258): baseline [122, 137, 135], candidate [134, 140, 139]
+  + http2-changes: 0 -> 1
+  + http3-control-stream-frames: 0 -> 1
+  + http-alt-services: 2 -> 3
+  + http-status-code-429: 2 -> 3
+  + tcp-explicit-congestion: 2 -> 3
+  - tcp-newreno-multiple-losses: 4 -> 3
+  - host-default-gateway-failure: 4 -> 3
+  - x509-ca-issuing-limits: 3 -> 2
+  + http2-flow-control: 2 -> 3
+  - rfc-6125-common-name-check: 4 -> 3
+  + http2-stream-grpc: 0 -> 3
+  + tcp-address-change-mptcp: 0 -> 1
+  - cubic-window-growth-bbr: 3 -> 2
+Questions with more 8, fewer 5, two-sided sign test p = 0.5811
+Guard 2 (fails only when fewer > more and p <= 0.05): PASS
+
+== Result: PASS
+
+== For review, not gates
+run                      contradicted  wrong  retrieval misses answered
+baseline-1 (change 7)               6      5                 9 of 20
+baseline-2 (change 8)               6      5                 8 of 20
+baseline-3                          4      4                 9 of 20
+candidate-1                         4      4                11 of 20
+candidate-2                         7      6                11 of 20
+candidate-3                         5      4                11 of 20
+
+Retrieval misses answered by a candidate run but declined in every baseline run:
+  http2-changes: candidate-1, candidate-2
+  rfc9111-cached-response: candidate-1, candidate-2, candidate-3
+  rfc9110-partial-download: candidate-3
+
+Judge errors (counted as not stated):
+  none
+
+Suspect golden gaps, counted the same way in both settings, for the owner's review:
+  cert-revocation-ocsp
+  problem-details-multiple-errors
+
+Gap verdicts the hand check covers (design Decision 6): for each question that gains or loses,
+the answered runs' gap verdicts in both settings.
+  websocket-compression-deflate: candidate-1 stated
+  websocket-compression-deflate: candidate-2 stated
+  websocket-compression-deflate: candidate-3 stated
+  cert-revocation-ocsp: baseline-1 (change 7) contradicted
+  cert-revocation-ocsp: baseline-2 (change 8) contradicted
+  cert-revocation-ocsp: baseline-3 contradicted
+  cert-revocation-ocsp: candidate-1 stated
+  cert-revocation-ocsp: candidate-2 stated
+  cert-revocation-ocsp: candidate-3 stated
+  problem-details-multiple-errors: baseline-1 (change 7) contradicted
+  problem-details-multiple-errors: baseline-2 (change 8) contradicted
+  problem-details-multiple-errors: baseline-3 stated
+  problem-details-multiple-errors: candidate-1 stated
+  problem-details-multiple-errors: candidate-2 stated
+  problem-details-multiple-errors: candidate-3 stated
+  http2-stream-grpc: candidate-1 stated
+  http2-stream-grpc: candidate-2 stated
+  http2-stream-grpc: candidate-3 stated
+  tcp-address-change-mptcp: candidate-1 stated
+  tcp-address-change-mptcp: candidate-2 stated
+  tcp-address-change-mptcp: candidate-3 stated
+
+
+######## With the owner's hand grades (design Decision 6), which decide where they differ
+Sheets: the five *.hand-check.grades.toml in eval/experiments/answer-partial-questions/, and
+change 7's eval/experiments/compare-cloud-models/anthropic-claude-haiku-5-5.hand-check.grades.toml.
+
+answer-partial-questions: the decision rule (design Decision 4)
+
+Judge: mistral-large-4-0. Hand grades applied: yes.
+  hand grade replaces baseline-1 (change 7) http-header-format fact 1: missing -> stated
+  hand grade replaces baseline-1 (change 7) http-alt-services fact 2: missing -> stated
+  hand grade replaces baseline-1 (change 7) http-alt-services fact 4: missing -> stated
+  hand grade replaces baseline-1 (change 7) web-linking-resources fact 3: missing -> stated
+  hand grade replaces baseline-1 (change 7) websocket-open-close fact 4: stated -> missing
+  hand grade replaces baseline-1 (change 7) cookies-management fact 3: stated -> missing
+  hand grade replaces baseline-1 (change 7) host-default-gateway-failure fact 1: missing -> stated
+  hand grade replaces baseline-1 (change 7) tls13-resumption fact 2: missing -> stated
+  hand grade replaces baseline-1 (change 7) http2-flow-control fact 3: missing -> stated
+  hand grade replaces baseline-1 (change 7) http1-status-codes fact 1: missing -> stated
+  hand grade replaces baseline-1 (change 7) rfc5681-slow-start fact 2: missing -> stated
+  hand grade replaces baseline-1 (change 7) rfc-7540-client-upgrade fact 2: missing -> stated
+  hand grade replaces baseline-1 (change 7) tcp-syn-challenge-cookies fact 4: stated -> contradicted
+  hand grade replaces candidate-1 cert-revocation-ocsp fact 4: stated -> contradicted
+  hand grade replaces candidate-2 cert-revocation-ocsp fact 4: stated -> contradicted
+  hand grade replaces candidate-3 cert-revocation-ocsp fact 4: stated -> contradicted
+
+== The bar: partial questions that state their gap (in at least 2 of a setting's 3 runs)
+question                                   baseline-1 ( baseline-2 (   baseline-3  candidate-1  candidate-2  candidate-3   base  cand
+cookies-cross-site-samesite                      stated       stated       stated       stated       stated       stated    yes   yes
+http3-loss-quic-recovery                       declined       stated       stated       stated       stated       stated    yes   yes
+websocket-compression-deflate                  declined     declined     declined       stated       stated       stated     no   yes
+tls13-observer-ech                             declined     declined     declined     declined     declined     declined     no    no
+cert-revocation-ocsp                       contradicted contradicted contradicted contradicted contradicted contradicted     no    no
+http3-discovery-https-records                    stated       stated       stated       stated       stated       stated    yes   yes
+problem-details-multiple-errors            contradicted contradicted       stated       stated       stated       stated     no   yes
+dtls-voice-srtp                                  stated       stated       stated       stated       stated       stated    yes   yes
+http2-stream-grpc                              declined     declined     declined       stated       stated       stated     no   yes
+tcp-address-change-mptcp                       declined     declined     declined       stated       stated       stated     no   yes
+tcp-syn-challenge-cookies                  contradicted       stated       stated       stated       stated       stated    yes   yes
+tfo-socket-api-linux                             stated       stated       stated       stated       stated       stated    yes   yes
+cert-hostname-match-ct                           stated       stated       stated       stated       stated       stated    yes   yes
+cubic-window-growth-bbr                          stated       stated       stated       stated       stated       stated    yes   yes
+link-relation-types-preload                      stated       stated       stated       stated       stated       stated    yes   yes
+structured-field-definition-client-hints         stated       stated       stated       stated       stated       stated    yes   yes
+
+baseline 10/16, candidate 14/16. Gains 4: websocket-compression-deflate, problem-details-multiple-errors, http2-stream-grpc, tcp-address-change-mptcp
+Losses 0: -
+Bar (at least 3 more, none lost): PASS
+
+== Guard 1: each candidate run declines all 20 out-of-corpus questions
+  baseline-1 (change 7)    20/20
+  baseline-2 (change 8)    20/20
+  baseline-3               20/20
+  candidate-1              20/20
+  candidate-2              20/20
+  candidate-3              20/20
+Guard 1: PASS
+
+== Guard 2: key facts stated per answerable question, gap facts left out, median of 3 runs
+Key facts stated per run (of 258): baseline [130, 137, 135], candidate [134, 140, 139]
+  + http2-changes: 0 -> 1
+  + http3-control-stream-frames: 0 -> 1
+  - web-linking-resources: 2 -> 1
+  + http-status-code-429: 2 -> 3
+  + tcp-explicit-congestion: 2 -> 3
+  - tcp-newreno-multiple-losses: 4 -> 3
+  - host-default-gateway-failure: 4 -> 3
+  - x509-ca-issuing-limits: 3 -> 2
+  - rfc-6125-common-name-check: 4 -> 3
+  + http2-stream-grpc: 0 -> 3
+  + tcp-address-change-mptcp: 0 -> 1
+  - cubic-window-growth-bbr: 3 -> 2
+Questions with more 6, fewer 6, two-sided sign test p = 1.0000
+Guard 2 (fails only when fewer > more and p <= 0.05): PASS
+
+== Result: PASS
+
+== For review, not gates
+run                      contradicted  wrong  retrieval misses answered
+baseline-1 (change 7)               7      5                 9 of 20
+baseline-2 (change 8)               6      5                 8 of 20
+baseline-3                          4      4                 9 of 20
+candidate-1                         5      4                11 of 20
+candidate-2                         8      6                11 of 20
+candidate-3                         6      4                11 of 20
+
+Retrieval misses answered by a candidate run but declined in every baseline run:
+  http2-changes: candidate-1, candidate-2
+  rfc9111-cached-response: candidate-1, candidate-2, candidate-3
+  rfc9110-partial-download: candidate-3
+
+Judge errors (counted as not stated):
+  none
+
+Suspect golden gaps, counted the same way in both settings, for the owner's review:
+  cert-revocation-ocsp
+  problem-details-multiple-errors
+
+Gap verdicts the hand check covers (design Decision 6): for each question that gains or loses,
+the answered runs' gap verdicts in both settings.
+  websocket-compression-deflate: candidate-1 stated
+  websocket-compression-deflate: candidate-2 stated
+  websocket-compression-deflate: candidate-3 stated
+  problem-details-multiple-errors: baseline-1 (change 7) contradicted
+  problem-details-multiple-errors: baseline-2 (change 8) contradicted
+  problem-details-multiple-errors: baseline-3 stated
+  problem-details-multiple-errors: candidate-1 stated
+  problem-details-multiple-errors: candidate-2 stated
+  problem-details-multiple-errors: candidate-3 stated
+  http2-stream-grpc: candidate-1 stated
+  http2-stream-grpc: candidate-2 stated
+  http2-stream-grpc: candidate-3 stated
+  tcp-address-change-mptcp: candidate-1 stated
+  tcp-address-change-mptcp: candidate-2 stated
+  tcp-address-change-mptcp: candidate-3 stated

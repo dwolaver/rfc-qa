@@ -27,7 +27,10 @@ NOT_FOUND_ANSWER = "The indexed RFCs don't answer this question."
 SYSTEM_PROMPT = """You answer questions about IETF RFCs using only the passages provided.
 Rules:
 - Use only facts stated in the passages. Do not use outside knowledge.
-- If the passages do not answer the question, set found to false, and leave answer and citations empty.
+- If the passages do not answer any part of the question, set found to false, and leave answer and \
+citations empty.
+- If they answer only part of it, set found to true, answer that part, and say which part the \
+passages don't answer.
 - Otherwise set found to true, answer briefly, and list the label of every passage you used in \
 citations, such as "P1"."""
 

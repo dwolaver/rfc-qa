@@ -122,7 +122,8 @@ Sources:
   RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0)
 ```
 
-When the indexed RFCs don't answer a question, it says so and exits normally. With a local model,
+When the indexed RFCs don't answer a question, it says so and exits normally. When they answer only
+part of it, the answer covers that part and says which part they don't answer. With a local model,
 Ollama loads the model on the first question after it has been idle, which takes a few seconds, and
 the output notes when that happened.
 

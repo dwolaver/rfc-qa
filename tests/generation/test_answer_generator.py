@@ -90,6 +90,30 @@ def test_messages_label_passages_in_order_then_ask_the_question():
     assert content.rstrip().endswith("Question: What does 404 mean?")
 
 
+def test_prompt_declines_only_when_no_part_of_the_question_is_answered():
+    rules = build_messages("q", CHUNKS)[0]["content"].splitlines()
+    assert (
+        "- If the passages do not answer any part of the question, set found to false, and leave answer "
+        "and citations empty." in rules
+    )
+
+
+def test_prompt_answers_the_supported_part_and_names_the_rest():
+    rules = build_messages("q", CHUNKS)[0]["content"].splitlines()
+    assert (
+        "- If they answer only part of it, set found to true, answer that part, and say which part the "
+        "passages don't answer." in rules
+    )
+
+
+def test_partial_answer_is_returned_as_found_with_its_text(model):
+    answer = "Status 410 means Gone. The passages don't answer how a CDN caches it."
+    result = _answer_with(model, {"found": True, "answer": answer, "citations": ["P1"]})
+    assert result.found is True
+    assert result.answer == answer
+    assert result.answer_rejected is False
+
+
 def test_messages_do_not_show_chunk_ids():
     assert "rfc9110-s15.5.5-p0" not in build_messages("q", CHUNKS)[1]["content"]
 

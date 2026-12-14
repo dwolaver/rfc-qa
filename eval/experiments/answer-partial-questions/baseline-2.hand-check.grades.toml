@@ -1,0 +1,38 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "claude-haiku-5-5.jsonl"
+run_sha256 = "84cc18b3581807d21beefda9a5474defdc7e84375036be875eeab98de7fbb1f5"
+# Limited to these questions, so `grades` and `compare` refuse it.
+questions = ["cert-revocation-ocsp", "problem-details-multiple-errors"]
+# Trimmed to each question's gap fact, the only verdicts the hand check needs.
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 4
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client can ask for certificate status information by including a \"status_request\" extension in its client hello, which carries a CertificateStatusRequest with status_type ocsp, an OCSPStatusRequest listing trusted responder IDs (a zero-length list means responders are implicitly known) and DER-encoded request extensions (e.g., the id-pkix-ocsp-nonce). The server may return a CertificateStatus message containing a single complete DER-encoded OCSPResponse, sent right after the Certificate message (in TLS 1.3, carried in the CertificateEntry extension). The passages do not describe the exact revocation-checking procedure beyond this; a client receiving an unsatisfactory OCSP response must abort with bad_certificate_status_response(113), and a client requiring OCSP validation should contact the OCSP server directly or abort if the server does not provide it."""
+key_fact = "The answer says the RFCs don't answer what an OCSP request and response contain"
+verdict = "contradicted"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 4
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API can report several validation errors in one response by using a problem-specific extension such as an \"errors\" array, where each member is an object with \"detail\" describing the issue and \"pointer\" locating the problem within the request content using a JSON Pointer. For example, the errors array can contain entries with pointers like \"#/age\" and \"#/profile/color\". Problem-specific extensions can convey more than one instance of the same problem type when designed to accommodate it. A JSON Pointer locates a value within the request's content using its path, as shown by the pointer \"#/profile/color\" identifying the color member inside the profile object."""
+key_fact = "The answer says the RFCs don't answer how JSON Pointer syntax locates a value"
+verdict = "contradicted"
