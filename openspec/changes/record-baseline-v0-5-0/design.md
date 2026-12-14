@@ -85,8 +85,10 @@ fact, and the judge's reasons can be just as wrong.
 - the previous baseline's grading sheet, which names its run file, and its retrieval output.
 
 Each golden set is read with `git show <commit>:<path>` at the commit and path its run file records,
-so neither golden set has to be copied. The script checks each one's SHA-256 against the run file's,
-where the run file records it. The v0.4.0 rescore's run file doesn't.
+so neither golden set has to be copied. Run files don't record the golden set's SHA-256, but judged
+files do, so the script checks that every judged file's `golden_sha256` is that of the golden set its
+run records. The previous baseline's side has no judged file, and its sheet's grades are matched by
+fact wording.
 
 The script prints:
 

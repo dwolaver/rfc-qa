@@ -10,6 +10,7 @@ from scripts.hosted_judge import (
     FORMAT_LINE,
     HostedJudgeError,
     HostedSettings,
+    Reply,
     chat,
     request_body,
     resolve,
@@ -39,10 +40,11 @@ class Response:
         return self._body
 
 
-def reply(content='{"verdict": "stated", "reason": "It says so."}', model="mistral-large-4-0"):
-    return Response(
-        body={"model": model, "choices": [{"message": {"role": "assistant", "content": content}}]}
-    )
+def reply(content='{"verdict": "stated", "reason": "It says so."}', model="mistral-large-4-0", usage=None):
+    body = {"model": model, "choices": [{"message": {"role": "assistant", "content": content}}]}
+    if usage is not None:
+        body["usage"] = usage
+    return Response(body=body)
 
 
 @pytest.fixture
@@ -174,9 +176,8 @@ def test_a_json_object_request_adds_the_format_line_after_the_judge_prompt():
 
 def test_chat_posts_to_the_providers_chat_completions_with_the_key(provider):
     provider.replies = [reply()]
-    assert chat(MISTRAL, MESSAGES, SCHEMA) == (
-        '{"verdict": "stated", "reason": "It says so."}',
-        "mistral-large-4-0",
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == Reply(
+        '{"verdict": "stated", "reason": "It says so."}', "mistral-large-4-0"
     )
     [(url, headers, body, timeout)] = provider.requests
     assert url == "https://api.mistral.ai/v1/chat/completions"
@@ -191,7 +192,7 @@ def test_chat_posts_to_the_providers_chat_completions_with_the_key(provider):
 )
 def test_a_reply_without_content_gives_none(provider, response):
     provider.replies = [response]
-    assert chat(MISTRAL, MESSAGES, SCHEMA) == (None, None)
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == Reply(None, None)
 
 
 def test_a_reasoning_reply_in_chunks_gives_only_its_text(provider):
@@ -204,15 +205,41 @@ def test_a_reasoning_reply_in_chunks_gives_only_its_text(provider):
         {"type": "text", "text": '"reason": "It says so."}'},
     ]
     provider.replies = [reply(content)]
-    assert chat(MISTRAL, MESSAGES, SCHEMA) == (
-        '{"verdict": "stated", "reason": "It says so."}',
-        "mistral-large-4-0",
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == Reply(
+        '{"verdict": "stated", "reason": "It says so."}', "mistral-large-4-0"
     )
 
 
 def test_a_reply_with_only_thinking_has_no_content(provider):
     provider.replies = [reply([{"type": "thinking", "thinking": [{"type": "text", "text": "Hmm."}]}])]
-    assert chat(MISTRAL, MESSAGES, SCHEMA) == (None, "mistral-large-4-0")
+    assert chat(MISTRAL, MESSAGES, SCHEMA) == Reply(None, "mistral-large-4-0")
+
+
+def test_a_reply_with_usage_gives_its_token_counts(provider):
+    provider.replies = [reply(usage={"prompt_tokens": 1900, "completion_tokens": 60, "total_tokens": 1960})]
+    answer = chat(MISTRAL, MESSAGES, SCHEMA)
+    assert (answer.input_tokens, answer.output_tokens) == (1900, 60)
+
+
+def test_a_reply_without_usage_has_no_token_counts(provider):
+    provider.replies = [reply()]
+    answer = chat(MISTRAL, MESSAGES, SCHEMA)
+    assert (answer.input_tokens, answer.output_tokens) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": "1900", "completion_tokens": 6.5},
+        {"prompt_tokens": True, "completion_tokens": -1},
+        ["not", "an", "object"],
+    ],
+)
+def test_token_counts_that_arent_whole_numbers_are_left_out(provider, usage):
+    provider.replies = [reply(usage=usage)]
+    answer = chat(MISTRAL, MESSAGES, SCHEMA)
+    assert (answer.input_tokens, answer.output_tokens) == (None, None)
+    assert answer.model == "mistral-large-4-0"
 
 
 # --- Retries and errors ---
@@ -220,7 +247,7 @@ def test_a_reply_with_only_thinking_has_no_content(provider):
 
 def test_rate_limited_once(provider):
     provider.replies = [Response(429, {"error": {"message": "Slow down."}}), reply()]
-    content, _ = chat(MISTRAL, MESSAGES, SCHEMA)
+    content = chat(MISTRAL, MESSAGES, SCHEMA).content
     assert isinstance(content, str)
     assert json.loads(content)["verdict"] == "stated"
     assert provider.waits == [5]
@@ -275,7 +302,7 @@ def test_a_timeout_on_every_try_stops(provider):
 
 def test_a_dropped_connection_is_tried_again(provider):
     provider.replies = [requests.ConnectionError("reset"), reply()]
-    assert chat(MISTRAL, MESSAGES, SCHEMA)[1] == "mistral-large-4-0"
+    assert chat(MISTRAL, MESSAGES, SCHEMA).model == "mistral-large-4-0"
 
 
 @pytest.mark.parametrize("status", [401, 403])

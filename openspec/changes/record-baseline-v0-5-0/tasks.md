@@ -2,41 +2,41 @@
 
 ## 1. Record the judge's tokens
 
-- [ ] 1.1 Make `hosted_judge.chat` return the content, the reported model and the input and output
+- [x] 1.1 Make `hosted_judge.chat` return the content, the reported model and the input and output
   tokens from the reply's `usage`, null when it has none. Update `check_hosted_judge` and
   `judge_fact` for the new return value. Verify with tests in `tests/scripts/test_hosted_judge.py`
   for a reply with `usage`, one without it, and one whose counts aren't integers.
-- [ ] 1.2 Add `input_tokens` and `output_tokens` to `FactVerdict`, null by default. Fill them from a
+- [x] 1.2 Add `input_tokens` and `output_tokens` to `FactVerdict`, null by default. Fill them from a
   hosted reply and from Ollama's `prompt_eval_count` and `eval_count`, and have `read_judged` read
   them, leaving them null for a judged file that has none. Verify with tests in
   `tests/scripts/test_judge_answers.py` that a judged file records both counts for each fact, for a
   hosted and an Ollama judge, and that a committed judged file from before still reads.
-- [ ] 1.3 After the correctness totals, print the input and output token totals and how many facts
+- [x] 1.3 After the correctness totals, print the input and output token totals and how many facts
   reported none. Verify with tests for a run where every fact reports counts and one where some
   don't.
-- [ ] 1.4 Describe the new fields and the printed totals in `docs/evaluation.md`, where it describes
+- [x] 1.4 Describe the new fields and the printed totals in `docs/evaluation.md`, where it describes
   the judged file and the judge's output. Verify with `pytest tests/test_docs.py`.
 
 ## 2. Write a hand-check sheet
 
-- [ ] 2.1 Add `sheet --contradicted JUDGED`. It writes entries only for the facts that judged file
+- [x] 2.1 Add `sheet --contradicted JUDGED`. It writes entries only for the facts that judged file
   graded `contradicted`, gap facts included, and records `contradicted_in` and `judged_sha256` in the
   header. It refuses a judged file of another run and refuses `--question` with it. With nothing
   contradicted it writes no sheet, says so, and exits 0. Verify with tests for each scenario in the
   `answer-evaluation` delta.
-- [ ] 2.2 Make `limited_sheet_error` refuse a sheet with `contradicted_in` as well as one with
+- [x] 2.2 Make `limited_sheet_error` refuse a sheet with `contradicted_in` as well as one with
   `questions`. Verify with tests that `grades` and `compare` exit 1 on a hand-check sheet.
-- [ ] 2.3 Describe the hand-check sheet in `docs/evaluation.md`, beside the grading sheet: what it
+- [x] 2.3 Describe the hand-check sheet in `docs/evaluation.md`, beside the grading sheet: what it
   holds, that the owner fills it in like any sheet, and that `grades` and `compare` refuse it. Verify
   with `pytest tests/test_docs.py`.
 
 ## 3. Compare baselines
 
-- [ ] 3.1 Copy the rescore's retrieval table verbatim from the "Retrieval scores" block of the v0.4.0
+- [x] 3.1 Copy the rescore's retrieval table verbatim from the "Retrieval scores" block of the v0.4.0
   rescore section in `docs/baselines.md` into
   `eval/baselines/v0.4.0/answers-20261209T013830Z.retrieval.txt`. Add a test that the file matches
   that block. Verify that the test passes and fails when either side is changed.
-- [ ] 3.2 Write `scripts/compare_baselines.py` as design decision 3 describes:
+- [x] 3.2 Write `scripts/compare_baselines.py` as design decision 3 describes:
   - read each judged file and the run it names, the hand-check sheets by `judged_sha256`, both
     retrieval outputs, the previous grading sheet and its run, and each golden set with `git show`
     at the commit and path its run records;
@@ -53,9 +53,9 @@
   - a question and a fact left out of the common part, with outcomes worked out again;
   - a rank that differs between runs, which stops the script;
   - a golden set whose SHA-256 doesn't match.
-- [ ] 3.3 Describe `compare_baselines` in `docs/evaluation.md`: its inputs, what it prints, and that
+- [x] 3.3 Describe `compare_baselines` in `docs/evaluation.md`: its inputs, what it prints, and that
   it makes no model call. Verify with `pytest tests/test_docs.py`.
-- [ ] 3.4 Update `ARCHITECTURE.md` for groups 1 to 3. This covers:
+- [x] 3.4 Update `ARCHITECTURE.md` for groups 1 to 3. This covers:
   - the judged file's fields under the evaluation data;
   - `hosted_judge.chat`'s return value;
   - `sheet --contradicted` in the commands table;
@@ -64,7 +64,7 @@
 
   Name nothing that starts with an underscore, and leave the key decisions and the check line as
   they are. Verify with `pytest tests/test_docs.py` and a grep for each name it adds.
-- [ ] 3.5 Add the `CHANGELOG.md` entries under `[Unreleased]`, Added:
+- [x] 3.5 Add the `CHANGELOG.md` entries under `[Unreleased]`, Added:
   - judged files record the judge's tokens, and judging prints their totals;
   - `sheet --contradicted` writes a sheet of the judge's contradicted facts to check by hand;
   - `compare_baselines` works out a baseline's figures and compares them with the previous one.

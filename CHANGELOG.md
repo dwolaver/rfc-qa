@@ -10,6 +10,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Judged files record the tokens each judge call used, and judging prints their totals, so a paid
+  judge's cost can be worked out from a run. See [Evaluation](docs/evaluation.md#the-judged-file).
+- `judge_answers sheet --contradicted JUDGED` writes a grading sheet of only the facts a judged file
+  graded contradicted, to check the judge's contradicted verdicts by hand. See
+  [Evaluation](docs/evaluation.md#a-sheet-of-the-judges-contradicted-facts).
+- `scripts.compare_baselines` works out a baseline's figures from its committed runs: each run's,
+  their medians, and the comparison with the previous baseline on the questions and facts both
+  golden sets share. See [Evaluation](docs/evaluation.md#comparing-baselines).
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

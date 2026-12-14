@@ -66,10 +66,14 @@ most list key facts that a correct answer states:
 - `scripts/compare_answer_models.py` chooses among the candidates' judged runs by facts stated, with
   a two-sided exact sign test, and cost per question from a prices file as the tie-breaker, and
   checks a quality win against hand grades of the deciding questions.
+- `scripts/compare_baselines.py` works out a baseline's figures from its committed runs, judged
+  files, hand-check sheets and retrieval output: each run's, their medians, and the comparison with
+  the previous baseline on the questions and facts both golden sets share.
 - `scripts/judge_answers.py` asks a judge model, through Ollama or a hosted provider, whether each
-  answer in a saved run states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
-  carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
-  run's correctness from hand grades alone. The calibration run, its hand grades and four judged
+  answer in a saved run states, leaves out or contradicts each key fact, and records the tokens each
+  judge call used. It also writes grading sheets for hand grades, carrying grades over from an
+  earlier sheet or limited to the facts a judged file graded contradicted, compares a judge's
+  verdicts with them, and reports a run's correctness from hand grades alone. The calibration run, its hand grades and four judged
   files are committed in `eval/calibration/`, and the v0.3.0 and v0.4.0 baselines in
   `eval/baselines/`.
 - `scripts/hosted_judge.py` sends `judge_answers.py`'s judge requests to Mistral, Qwen or DeepSeek,
@@ -140,6 +144,8 @@ flowchart LR
     hj <-->|"POST /chat/completions"| judges["Mistral, Qwen, DeepSeek"]
     ja --> judged[("Judged file and grading sheet")]
     judged --> cam["scripts/compare_answer_models.py"]
+    judged --> cb["scripts/compare_baselines.py"]
+    cb -->|"git show: each run's golden set"| golden
     golden --> ce["scripts/compare_embeddings.py"]
     ce -->|"read_chunks, search, obsolete_rfcs"| kidx
     ce -->|"demote_obsolete, named_rfcs"| ret
@@ -537,8 +543,8 @@ flowchart TD
     JL --> J2["select_questions"]
     JH --> J2
     J2 --> J3["judge_question for each: judge_fact per graded fact"]
-    J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals"]
-    B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, format_sheet"]
+    J3 --> J4["Judged file RUN.judged-MODEL.jsonl, then totals and format_token_totals"]
+    B -- "sheet RUN" --> S1["read_run, select_questions, read_carried_grades with --from, read_contradicted with --contradicted, format_sheet"]
     S1 --> S2["Grading sheet RUN.grades.toml, never overwritten"]
     B -- "compare SHEET JUDGED" --> C1["read_sheet, read_judged, same run_sha256?"]
     C1 --> C2["compare_grades, format_comparison: passes or fails"]
@@ -571,7 +577,9 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `JUDGE_SYSTEM_PROMPT`, the question, the answer, the fact and its quote, or, for a gap fact,
   `GAP_VERDICTS` in place of a quote, a JSON schema for
   `verdict` and `reason`, temperature 0, `num_ctx` 4096 and `num_predict` 200. `parse_verdict`
-  turns a reply that isn't a verdict with a reason into `judge-error`. A timeout, connection error,
+  turns a reply that isn't a verdict with a reason into `judge-error`. The reply's `prompt_eval_count`
+  and `eval_count` become the fact's input and output tokens, each `None` when it isn't a whole
+  number. A timeout, connection error,
   missing model or other non-200 status raises `JudgingError` and stops the run, keeping the lines
   written. A hosted judge gets the same messages through `hosted_judge.chat`, which posts to
   `<address>/chat/completions` with the key as a bearer token. Its body sets no temperature,
@@ -584,10 +592,12 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `JudgingError`. The provider's error text, and a check reply that isn't a verdict, have the key
   replaced by `***` by `hosted_judge.redact` before they are cut to length. A reply whose `content` is a
   list of chunks, as a reasoning model at Mistral sends, is read from its `text` chunks only, leaving
-  out the `thinking` chunk. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
+  out the `thinking` chunk. The reply's `usage.prompt_tokens` and `usage.completion_tokens` become the
+  fact's input and output tokens, read by `hosted_judge.token_count`. `question_outcome` gives `wrong` if any fact is contradicted, then `judge-error` if any
   verdict is one, then `correct` when every fact is stated, `partial` when some are and `incomplete`
   when none are. `summarize` and `format_totals` print the outcome shares, leaving `judge-error`
-  questions out, the shares by kind and the fact verdict counts.
+  questions out, the shares by kind and the fact verdict counts. `format_token_totals` then adds up
+  the judge's input and output tokens over the facts that reported both, and says how many didn't.
 - **`sheet RUN`** writes a TOML grading sheet, `<run stem>.grades.toml` by default, with one
   `[[grade]]` entry, `verdict = ""`, per fact that `judge` would judge, under `SHEET_HEADER`, which
   explains the verdicts for key facts and gap facts. It refuses to overwrite an
@@ -597,8 +607,14 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `[carried_from]` table, and the command prints how many grades were carried over. With
   `--question ID`, `limit_questions` keeps only the named questions' entries, in the run's order,
   and reports each named question that isn't in the golden set or the run, or that the run didn't
-  answer; any such question writes no sheet. The sheet records the IDs in `questions`.
-- **`compare SHEET JUDGED`** refuses a sheet limited to named questions, by `limited_sheet_error`, and
+  answer; any such question writes no sheet. The sheet records the IDs in `questions`. With
+  `--contradicted JUDGED`, refused beside `--question`, `read_contradicted` takes the facts that
+  judged file graded `contradicted`, refusing a judged file whose `run_sha256` isn't the run's and a
+  fact whose wording the golden set no longer has. The sheet, `<run stem>.contradicted.grades.toml`
+  by default, holds only those facts' entries, and records `contradicted_in` and `judged_sha256`.
+  With none contradicted, no sheet is written and the command exits 0.
+- **`compare SHEET JUDGED`** refuses a sheet limited to named questions or to a judged file's
+  contradicted facts, by `limited_sheet_error`, and
   refuses when the sheet's and judged file's `run_sha256` differ.
   `compare_grades` matches entries by question ID and fact position, and reports every entry that is
   ungraded, whose `key_fact` text no longer matches the golden set, or that has no verdict or a
@@ -608,7 +624,7 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
   `RECALL_BAR` (0.80). A sheet with no contradicted facts fails. It exits 0 whether the judge passes
   or fails.
 - **`grades SHEET RUN`** reports a run's correctness from hand grades, with no Ollama, index or
-  configuration. It refuses a sheet limited to named questions. `grade_run` requires a valid verdict, with the golden set's current wording, for
+  configuration. It refuses a limited sheet, as `compare` does. `grade_run` requires a valid verdict, with the golden set's current wording, for
   every graded fact of every question `judge` would judge, and the same answer text, word for word, as
   the graded one. It reports every entry that is missing, ungraded, out of date, or for a question
   the run didn't answer, prints no report and exits 1. Otherwise it prints the same table and totals
@@ -722,6 +738,51 @@ by the rule fixed before their runs, from the repository root.
 It exits 0 after a decision or the request for the hand check, and 1 when the runs can't be
 compared, a candidate has no price or a deciding answer is ungraded.
 
+### Comparing baselines
+
+```mermaid
+flowchart TD
+    A["compare_baselines.main"] --> B["load: read_judged_run for each JUDGED, and the run it names"]
+    B --> C["read_sheet and sheet_grades for each --hand-check, matched by judged_sha256; hand_check"]
+    C --> D["read_sheet, read_run for --previous-grades; read_retrieval for both outputs"]
+    D --> E["report: golden_of each run with git show; the judged files' golden_sha256 must match"]
+    E --> F["check_ranks: every run's ranks are its retrieval output's"]
+    F --> G["measures on whole: each run, runs_table with the medians, from the judge and hand-checked"]
+    G --> H["common_part of the two golden sets, measures of each side, medians beside the previous"]
+    H --> I{"Every contradicted verdict graded?"}
+    I -- "yes" --> J["exit 0"]
+    I -- "no" --> K["Name each, no hand-checked figures, exit 1"]
+```
+
+`python -m scripts.compare_baselines` works out a baseline's figures from committed files only, from
+the repository root, and makes no model call.
+
+- `read_judged_run` reads each judged file with `judge_answers.read_judged`, and its run from the
+  judged file's folder, by the base name it records, with `read_run`, which refuses a run whose
+  SHA-256 isn't the recorded one. Two judged files of one run are refused.
+- Each `--hand-check` sheet is matched to its judged file by `judged_sha256`, and must be for that
+  judged file's run. `hand_check` replaces each `contradicted` verdict with the sheet's grade, by
+  question ID and fact wording, and lists the changed and the ungraded ones.
+- `golden_of` reads each run's golden set with `git show <commit>:<path>` in `REPOSITORY`, from the
+  commit and path its first line records, refusing a path outside the repository. Every judged
+  file's `golden_sha256` must be that golden set's, and every run's golden set the same.
+- `check_ranks` stops when a run's `retrieval_rank` for a question isn't its retrieval output's,
+  for every current run and for the previous one.
+- `measures` gives a run's figures on a `Scope`: hit@1, hit@5 and MRR from `retrieval_rank`; trap
+  rate and stale exposure from the retrieval output's `trap` and `exposed` columns; the citation and
+  abstention counts from the run's outcomes; and, with verdicts, each answerable question's outcome
+  from `question_outcome` over its scope's facts, `not attempted` when `is_judged` is false, with
+  the fact and gap fact verdict counts. Each kind's figures follow on the whole set.
+- `common_part` keeps the questions whose `question`, `kind`, `expected` and `obsolete` match in both
+  golden sets, and their facts whose wording matches, and lists every question and fact left out.
+  Both sides are measured on it, so each outcome is worked out again from the facts left.
+- `report` prints each run's header, the whole set's `runs_table` from the judge and hand-checked,
+  the verdicts changed, each run's answer and judge tokens, and the comparison: the previous
+  baseline's figures from its hand grades beside the medians.
+
+It exits 0 with every figure, and 1 when a contradicted verdict has no hand grade, after the judge's
+figures, or when the files can't give the figures.
+
 ### Comparing chunk sizes
 
 ```mermaid
@@ -800,7 +861,7 @@ Each module logs to `logging.getLogger(__name__)`:
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
 `rfc_qa.score_answers`, `rfc_qa.judge_answers`, `rfc_qa.hosted_judge`, `rfc_qa.answer_models`,
 `rfc_qa.compare_embeddings`, `rfc_qa.compare_chunk_sizes` and `rfc_qa.count_tokens`, so the same
-handler shows them. `compare_answer_models` logs nothing. With `-v`, retrieval scoring shows each
+handler shows them. `compare_answer_models` and `compare_baselines` log nothing. With `-v`, retrieval scoring shows each
 question's top 5 results, and a hosted judge or answer candidate logs each retry. The vendor SDKs'
 own loggers aren't under `rfc_qa`, so `-v` doesn't show them.
 
@@ -922,10 +983,11 @@ show progress on standard error.
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory; `--answer-model PROVIDER:MODEL`, a hosted candidate from `CANDIDATES` at `anthropic`, `openai` or `google` | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
-| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--question ID`, repeatable, to limit the sheet to those questions; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, or 1 when it can't be written, the `--from` sheet isn't fully graded, or a named question has no facts to grade |
+| `python -m scripts.judge_answers sheet RUN` | `main` | `run`; `--output`, which mustn't exist, by default `<run stem>.grades.toml` next to the run; `--from`, a fully graded earlier sheet to carry verdicts over from; `--question ID`, repeatable, to limit the sheet to those questions; `--contradicted JUDGED`, to limit it to the facts that judged file of the run graded contradicted, by default `<run stem>.contradicted.grades.toml`, not with `--question`; `--golden` | Writes the grading sheet and says how many grades were carried over; exits 0, also when `--contradicted` finds nothing contradicted and writes no sheet, or 1 when it can't be written, the `--from` sheet isn't fully graded, a named question has no facts to grade, or the judged file is of another run or grades a fact the golden set no longer has |
 | `python -m scripts.judge_answers compare SHEET JUDGED` | `main` | `sheet`, not limited to named questions; `judged`; `--golden` | Prints agreement, contradiction recall, the verdict table, disagreements and pass or fail; exits 0 after a comparison, or 1 when none can be made |
 | `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`, not limited to named questions; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
 | `python -m scripts.compare_answer_models` | `main` | `--candidate JUDGED`, repeatable, two or more; `--reference JUDGED`, repeatable, for information; `--prices`, the prices file; `--hand-grades SHEET`, repeatable, for the hand check; `--golden` | Prints each run's measures, the leader, each test and the decision, on quality or on cost, and the hand check's sheet commands after a quality win; exits 0 after a decision, or 1 when the runs can't be compared, a candidate has no price, or hand grades leave a deciding answer ungraded |
+| `python -m scripts.compare_baselines JUDGED [JUDGED ...]` | `main` | `judged`, a judged file per run, next to its run; `--retrieval`, the saved `score_retrieval` output; `--hand-check SHEET`, repeatable, a graded `--contradicted` sheet; `--previous-grades SHEET`, the previous baseline's graded sheet, next to its run; `--previous-retrieval` | Prints each run's figures and their medians, from the judge and hand-checked, the verdicts the hand check changed, each run's tokens and the comparison on the common part; exits 0, or 1 when a contradicted verdict has no hand grade, after the judge's figures, or when the files can't give the figures |
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 | `python -m scripts.compare_chunk_sizes DIR [DIR ...]` | `main` | `data_dirs`, a data directory per index; `--golden`; `--config-dir`, for Ollama's address | Prints the indexes and golden set compared, the totals, the ranks by question and the test against the current size; exits 0 once every index is scored, or 1 otherwise |
 | `python -m scripts.count_tokens` | `main` | `--data-dir`; `--config-dir`, for Ollama's address and the Ollama answer model | Prints, for the embedding model and the Ollama answer model, the chunk with the most tokens, its length and the characters-per-token ratio; exits 0 once both have counted every chunk, or 1 otherwise |
@@ -1075,12 +1137,15 @@ judge's line also has `ollama_base_url`. A hosted judge's has `judge_model_versi
 check request reported, `judge_base_url` and `judge_reply_format`, `json_schema` or
 `json_object+format-line`, with `judge_model_digest` `null`. A line without `judge_provider`, from
 before hosted judges, is read as an Ollama judge's. Each later line has `type` `"question"`, `id`, `kind`, `answer_outcome`, `outcome`
-and `facts`, a list of `{ fact, verdict, reason }`.
+and `facts`, a list of `{ fact, verdict, reason, input_tokens, output_tokens }`, the tokens as the
+judge reported them for that fact's call, or `null`. A judged file from before token counts lacks
+them, and they are read as `None`.
 
 A **grading sheet** is TOML with `run`, `run_sha256` and `[[grade]]` entries of `id`, `fact` (the
 fact's position, from 1), `question`, `answer`, `key_fact` and `verdict`. A sheet made with `--from`
 also has a `[carried_from]` table of `sheet` and `sha256`, and a sheet made with `--question` has
-`questions`, the IDs it was limited to.
+`questions`, the IDs it was limited to. A sheet made with `--contradicted` has `contradicted_in`,
+the judged file's recorded path, and `judged_sha256`.
 
 Saved files record paths with `recorded_path`: relative to the repository root inside it, starting
 with `~` inside the home directory, and absolute otherwise, so committed files name no user.
@@ -1088,8 +1153,10 @@ with `~` inside the home directory, and absolute otherwise, so committed files n
 - `eval/calibration/` holds the calibration run `answers-20261128T144235Z.jsonl`, its hand-graded
   sheet, and judged files from `gemma3:12b`, `gemma3:27b`, `qwen2.5:14b` and `mistral-large-4-0`.
 - `eval/baselines/v0.3.0/` holds the v0.3.0 baseline run, and `eval/baselines/v0.4.0/` the v0.4.0
-  baseline run and its rescore on the 100-question set, with their hand-graded sheets and the
-  rescore's two judged files from the hosted judge's calibration. `docs/baselines.md` reports them.
+  baseline run and its rescore on the 100-question set, with their hand-graded sheets, the
+  rescore's two judged files from the hosted judge's calibration, and the rescore's retrieval output,
+  `answers-20261209T013830Z.retrieval.txt`, copied from `docs/baselines.md` for
+  `compare_baselines`. `docs/baselines.md` reports them.
 - `eval/experiments/` holds the saved output of each comparison and measurement, named for its date:
   the embedding comparisons, the hybrid-search grids, status-aware ranking, chunk sizes, token
   counts, the hosted judge's calibration, the answer model comparison and the partial-answer
@@ -1437,8 +1504,10 @@ The hosted judges' providers and requests. `scripts.judge_answers` imports it, a
   unknown provider, a missing address or a missing key.
 - `strict_schema(schema)`, `request_body(settings, messages, schema)` and `redact(text, api_key)`:
   the request, with no temperature, reasoning effort or token limit, and the key taken out of text.
-- `chat(settings, messages, schema) -> tuple[object, str | None]`: one judge request, retried, with
-  the reply's content and the model version the provider reported. Raises `HostedJudgeError`. One
+- `Reply` (frozen dataclass): `content`, `model`, the version the provider reported, and
+  `input_tokens` and `output_tokens`, from the reply's `usage`, each `None` when not reported.
+  `token_count(value) -> int | None` reads one count, `None` unless it is a whole number from 0.
+- `chat(settings, messages, schema) -> Reply`: one judge request, retried. Raises `HostedJudgeError`. One
   private function makes its only network call, which tests replace.
 - Constants: the reply formats `JSON_SCHEMA`, `JSON_OBJECT` and `JSON_OBJECT_WITH_FORMAT_LINE`,
   `FORMAT_LINE`, `TIMEOUT_SECONDS` (300), `RETRY_WAITS` (5, 20 and 60), `RETRY_AFTER_LIMIT` (120) and
@@ -1472,7 +1541,8 @@ The hosted judges' providers and requests. `scripts.judge_answers` imports it, a
   an Ollama digest, or the model version a hosted provider reported. `judge_label(provider, model)
   -> str` names a judge in output: the model alone for Ollama, otherwise the provider and the model.
   `compare_answer_models` reuses it.
-- `FactVerdict` (frozen dataclass): `fact: str`, `verdict: str`, `reason: str`.
+- `FactVerdict` (frozen dataclass): `fact: str`, `verdict: str`, `reason: str`,
+  `input_tokens: int | None = None` and `output_tokens: int | None = None`.
 - `RunAnswer` (frozen dataclass): `id: str`, `answer: str | None`, `outcome: str`.
 - `JudgedQuestion` (frozen dataclass): `question`, `answer_outcome: str`, `outcome: str`,
   `verdicts: tuple[FactVerdict, ...]`, with the property `stated`.
@@ -1498,17 +1568,24 @@ The hosted judges' providers and requests. `scripts.judge_answers` imports it, a
   sheet that isn't fully graded.
 - `limit_questions(selected, answers, golden_ids, named)`: the named questions' entries and every
   named question with no facts to grade. `limited_sheet_error(path, sheet) -> str | None`: why
-  `grades` and `compare` refuse a sheet limited to named questions.
-- `format_sheet(run_path, run_sha256, selected, carried=None, limited_to=None) -> str`, `default_sheet_path(run_path)`,
+  `grades` and `compare` refuse a sheet limited to named questions or to a judged file's
+  contradicted facts.
+- `ContradictedFacts` (frozen dataclass): `path`, `sha256` and `facts`, the question ID and fact
+  position of each fact a judged file graded contradicted. `read_contradicted(path, run_sha256,
+  questions) -> tuple[ContradictedFacts | None, list[str]]` reads them, or every problem.
+- `format_sheet(run_path, run_sha256, selected, carried=None, limited_to=None, contradicted=None)
+  -> str`, `default_sheet_path(run_path, contradicted=False)`,
   `default_judged_path(run_path, judge_model)`, `file_sha256(path)` and `question_record(judged)`.
-  `compare_answer_models` reuses `file_sha256`, `read_run` and `read_sheet`.
+  `compare_answer_models` reuses `file_sha256`, `read_run` and `read_sheet`, and `compare_baselines`
+  reuses `read_judged`, `read_sheet`, `is_judged` and `question_outcome`.
 - `grade_run(sheet, selected) -> tuple[list[JudgedQuestion] | None, list[str]]`: each selected
   question's outcome from the hand grades, or `None` and every problem.
 - `Grade` (frozen dataclass): `id`, `position`, `fact`, `hand`, `judge`, `reason`. `Comparison`
   (frozen dataclass): `grades`, with `agreed`, `contradictions`, `caught` and `passes`.
 - `compare_grades(sheet, judged, questions) -> tuple[Comparison | None, list[str]]` and
   `format_comparison(comparison) -> str`.
-- `id_width`, `format_header`, `format_row` and `format_totals`: the printed table.
+- `id_width`, `format_header`, `format_row`, `format_totals` and `format_token_totals`: the printed
+  table.
 - `run_judge(args)`, `run_sheet(args)`, `run_compare(args)`, `run_grades(args)` and
   `main(argv=None) -> int`.
 - Constants: `OLLAMA` (`ollama`), `DEFAULT_JUDGE` (`Judge("mistral", "mistral-large-4-0", "mistral-large-4-0")`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
@@ -1537,6 +1614,36 @@ The hosted judges' providers and requests. `scripts.judge_answers` imports it, a
 - `format_measures`, `format_tests`, `format_decision` and `format_hand_check`: the report.
 - `main(argv=None) -> int`: the command line.
 - Constants: the roles `CANDIDATE` and `REFERENCE`, and the bases `QUALITY` and `COST`.
+
+### `scripts/compare_baselines.py`
+
+It imports the golden set's loader from `scripts.score_retrieval`, the outcome names from
+`scripts.score_answers`, and `read_judged`, `read_sheet`, `is_judged` and `question_outcome` from
+`scripts.judge_answers`.
+
+- `BaselineError`: a problem with the files that stops the figures.
+- `Ratio` (frozen dataclass): `count` and `total`. `Value` is a `Ratio` or a `float`, and `Verdicts`
+  maps a question ID and fact wording to a verdict.
+- `RetrievalRow` (frozen dataclass): `rank`, `trap` and `exposed`. `read_retrieval(path) ->
+  dict[str, RetrievalRow]` reads a saved `score_retrieval` output.
+- `Answer` (frozen dataclass): `id`, `outcome`, `cause`, `retrieval_rank`, `stale_citation`,
+  `input_tokens` and `output_tokens`. `Run` (frozen dataclass): `path`, `sha256`, `header` and
+  `answers`. `file_sha256(path)` and `read_run(path, sha256) -> Run`.
+- `Golden` (frozen dataclass): `commit`, `path`, `sha256` and `questions`. `golden_of(run) ->
+  Golden`.
+- `Judged` (frozen dataclass): `path`, `sha256`, `header`, `run`, `verdicts`, `input_tokens`,
+  `output_tokens` and `lacking_tokens`. `read_judged_run(path) -> Judged`.
+- `HandCheck` (frozen dataclass): `verdicts`, `changed` and `ungraded`. `sheet_grades(path, sheet)`
+  and `hand_check(judged, grades) -> HandCheck`.
+- `Scope` (frozen dataclass): `questions`, `facts` by question ID, and `left_out`. `whole(questions)`
+  and `common_part(previous, current) -> tuple[Scope, Scope]`.
+- `check_ranks(run, scope, retrieval, retrieval_path)` and `measures(scope, run, retrieval,
+  verdicts, by_kind=True) -> list[tuple[str, Value]]`.
+- `format_value(value)`, `median(values)`, `format_table(headings, rows)` and `runs_table(figures)`:
+  the printed tables.
+- `Inputs` (frozen dataclass), `load(args) -> tuple[Inputs, list[str]]`, `report(inputs) -> str`
+  and `main(argv=None) -> int`.
+- Constants: `REPOSITORY`, the repository `git show` reads, `OUTCOMES` and `FACT_VERDICTS`.
 
 ### `scripts/compare_embeddings.py`
 

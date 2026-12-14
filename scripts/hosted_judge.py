@@ -196,10 +196,19 @@ def _retry_after_seconds(header: str) -> float | None:
     return max(0.0, (when - _now()).total_seconds())
 
 
-def chat(
-    settings: HostedSettings, messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any]
-) -> tuple[object, str | None]:
-    """Ask the judge once: the reply's content and the model the provider reports.
+@dataclass(frozen=True)
+class Reply:
+    """One judge reply: its content, the model the provider reports, and the input and output tokens
+    the reply's ``usage`` reports, each ``None`` when the reply doesn't give it."""
+
+    content: object
+    model: str | None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+def chat(settings: HostedSettings, messages: Sequence[Mapping[str, str]], schema: Mapping[str, Any]) -> Reply:
+    """Ask the judge once: the reply's content, the model the provider reports and its token counts.
 
     A busy provider, a timeout or a dropped connection is tried again, up to ``len(RETRY_WAITS) + 1``
     tries. Raises :class:`HostedJudgeError` when the key is rejected, the model is unknown, the request
@@ -233,19 +242,31 @@ def chat(
     )
 
 
-def _read_reply(response: requests.Response) -> tuple[object, str | None]:
+def _read_reply(response: requests.Response) -> Reply:
     try:
         payload = response.json()
     except ValueError:
-        return None, None
+        return Reply(None, None)
     if not isinstance(payload, dict):
-        return None, None
+        return Reply(None, None)
     model = payload.get("model")
     choices = payload.get("choices")
     first = choices[0] if isinstance(choices, list) and choices else None
     message = first.get("message") if isinstance(first, dict) else None
     content = message.get("content") if isinstance(message, dict) else None
-    return _reply_text(content), model if isinstance(model, str) else None
+    usage = payload.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    return Reply(
+        _reply_text(content),
+        model if isinstance(model, str) else None,
+        token_count(usage.get("prompt_tokens")),
+        token_count(usage.get("completion_tokens")),
+    )
+
+
+def token_count(value: object) -> int | None:
+    """A token count a reply reports, or ``None`` when it isn't a whole number."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _reply_text(content: object) -> object:
