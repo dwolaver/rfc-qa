@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
 - The v0.4.0 baseline in [Baselines](docs/baselines.md): retrieval, citation and answer correctness
@@ -310,7 +312,8 @@ All notable changes to this project are recorded here. The format follows
 - CI that runs the tests on every pull request, and a check that a pull request's OpenSpec change
   is archived before it merges.
 
-[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/dwolaver/rfc-qa/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/dwolaver/rfc-qa/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dwolaver/rfc-qa/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/dwolaver/rfc-qa/compare/v0.1.0...v0.2.0
