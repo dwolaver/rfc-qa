@@ -134,7 +134,8 @@ class AnthropicModel:
             generation_ms=elapsed_ms,
         )
 
-    def _clean(self, text: object) -> str:
+    def clean(self, text: object) -> str:
+        """``text`` fit to show: on one line, without the key and at most 300 characters."""
         return redact(" ".join(str(text).split()), self._api_key)[:_MESSAGE_LIMIT]
 
     def _failure(self, exc: Exception) -> ModelUnavailableError | None:
@@ -150,12 +151,12 @@ class AnthropicModel:
         if isinstance(exc, anthropic.APIConnectionError):
             return ModelUnavailableError(
                 f"Anthropic didn't answer after {tries} tries. The last problem: can't connect "
-                f"({type(exc).__name__}: {self._clean(exc)})."
+                f"({type(exc).__name__}: {self.clean(exc)})."
             )
         if not isinstance(exc, anthropic.APIStatusError):
             return None
         status = exc.status_code
-        message = self._clean(exc.message)
+        message = self.clean(exc.message)
         if status in (401, 403):
             return ModelUnavailableError(
                 f"Anthropic refused the key in {ANTHROPIC_API_KEY_ENV} (HTTP {status}): {message}"

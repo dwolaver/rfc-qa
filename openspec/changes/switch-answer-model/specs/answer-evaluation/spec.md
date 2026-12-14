@@ -134,6 +134,11 @@ the provider that contains it.
 - **WHEN** a provider's error message contains the key
 - **THEN** the message printed shows `***` in place of the key
 
+#### Scenario: Check reply repeats the key
+
+- **WHEN** a hosted answer model's reply to the check request isn't an answer and contains the key
+- **THEN** the reply printed with the failure shows `***` in place of the key
+
 #### Scenario: Configured model's key not set
 
 - **WHEN** answer scoring runs without `--answer-model`, the configured provider is `anthropic` and `ANTHROPIC_API_KEY` isn't set

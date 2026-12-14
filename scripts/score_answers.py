@@ -351,6 +351,10 @@ class HostedAnswerModel(AnswerModel, Protocol):
 
     version: str | None
 
+    def clean(self, text: str) -> str:
+        """``text`` fit to show: on one line, without the key and at most 300 characters."""
+        ...
+
 
 def check_answer_model(model: HostedAnswerModel, settings: ModelSettings) -> None:
     """Ask the hosted model the check request, raising :class:`ScoringError` unless it gives a
@@ -361,7 +365,8 @@ def check_answer_model(model: HostedAnswerModel, settings: ModelSettings) -> Non
     except ModelUnavailableError as exc:
         raise ScoringError(f"The check request failed: {exc}") from None
     except ModelResponseError as exc:
-        shown = "" if recorded.text is None else f" The reply: {' '.join(recorded.text.split())[:300]!r}"
+        # The reply is shown without the key, in case the model repeats it.
+        shown = "" if recorded.text is None else f" The reply: {model.clean(recorded.text)!r}"
         raise ScoringError(f"The check request's reply isn't an answer: {exc}{shown}") from None
     logger.info("%s passed the check request, reporting the version %s", model.description, model.version)
 

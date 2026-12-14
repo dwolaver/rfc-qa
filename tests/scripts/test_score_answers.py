@@ -833,6 +833,14 @@ def test_a_check_reply_that_isnt_an_answer_stops_before_the_run_file(run, hosted
     assert not os.path.exists(run.output)
 
 
+def test_a_check_reply_that_repeats_the_key_is_shown_without_it(run, hosted, capsys):
+    hosted.outcomes[:] = [_openai_reply(f"Your key is {KEY}, and   a 404 means not found.")]
+    assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 1
+    err = capsys.readouterr().err
+    assert KEY not in err
+    assert err.endswith("The reply: 'Your key is ***, and a 404 means not found.'\n")
+
+
 def test_a_check_reply_that_declines_passes(run, hosted):
     hosted.outcomes[0] = _openai_reply(json.dumps({"found": False, "answer": "", "citations": []}))
     assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
@@ -987,3 +995,13 @@ def test_a_named_candidate_still_answers_when_anthropic_is_configured(run, confi
     assert run.main("--output", run.output, "--answer-model", "openai:gpt-test") == 0
     assert configured.clients == []
     assert run.lines()[0]["answer_provider"] == "openai"
+
+
+def test_configured_models_check_reply_is_shown_without_the_key(run, configured, capsys):
+    configured.outcomes[:] = [_anthropic_reply(f"Not JSON, and the key is {KEY}", model="claude-haiku-5-5")]
+    assert run.main("--output", run.output) == 1
+    err = capsys.readouterr().err
+    assert KEY not in err
+    assert "The check request's reply isn't an answer: " in err
+    assert err.endswith("The reply: 'Not JSON, and the key is ***'\n")
+    assert not os.path.exists(run.output)

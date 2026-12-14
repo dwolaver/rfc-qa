@@ -182,8 +182,8 @@ installs. The package itself depends only on Anthropic's, for the configured mod
   beforehand.
 - **The key.** Set the provider's variable in the shell, never in a file in the repository. The key
   goes only to the SDK client. It is never written to the run file, printed or logged, even with
-  `-v`, and it is taken out of any error message a provider sends back. A key that isn't set stops
-  answer scoring before anything is sent.
+  `-v`, and it is taken out of any error message a provider sends back and any check reply that is
+  shown. A key that isn't set stops answer scoring before anything is sent.
 - **The check request.** In place of the Ollama digest, the candidate is first asked one built-in
   question with one built-in passage, RFC 9110's definition of 404. Any structured answer passes,
   found or not, and the model the reply names is the version the run file records. A rejected key,

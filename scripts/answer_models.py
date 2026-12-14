@@ -413,7 +413,8 @@ class HostedModel:
     def description(self) -> str:
         return f"{self.entry.model!r} at {self.entry.provider}"
 
-    def _clean(self, text: str) -> str:
+    def clean(self, text: str) -> str:
+        """``text`` fit to show: on one line, without the key and at most 300 characters."""
         return redact(" ".join(text.split()), self._api_key)[:300]
 
     def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
@@ -431,7 +432,7 @@ class HostedModel:
                     raise
                 if not failure.retry:
                     raise ModelUnavailableError(self._refused(failure)) from None
-                problem = failure.problem + (f": {self._clean(failure.message)}" if failure.message else "")
+                problem = failure.problem + (f": {self.clean(failure.message)}" if failure.message else "")
                 if tried < tries:
                     wait = _wait(failure, tried)
                     logger.info("%s: %s. Trying again in %g seconds.", provider, problem, wait)
@@ -452,7 +453,7 @@ class HostedModel:
 
     def _refused(self, failure: _Failure) -> str:
         provider = self.entry.provider
-        message = self._clean(failure.message)
+        message = self.clean(failure.message)
         status = failure.status
         if status in (401, 403) or "api key" in message.lower():
             return (
