@@ -126,8 +126,8 @@ def read_retrieval(path: str) -> dict[str, RetrievalRow]:
         if len(fields) != 5:
             raise BaselineError(f"{where} isn't a row of id, kind, rank, trap and exposed.")
         question_id, _, rank, trap, exposed = fields
-        if rank != "-" and not rank.isdigit():
-            raise BaselineError(f"{where} has the rank {rank!r}.")
+        if rank != "-" and not (rank.isdigit() and int(rank) > 0):
+            raise BaselineError(f"{where} has the rank {rank!r}: a rank is a whole number from 1, or -.")
         rows[question_id] = RetrievalRow(
             None if rank == "-" else int(rank), _flag(trap, where), _flag(exposed, where)
         )
@@ -226,6 +226,16 @@ def golden_of(run: Run) -> Golden:
             questions = load_golden_set(copy)
         except GoldenSetError as exc:
             raise BaselineError(f"The golden set {path!r} at commit {commit}: {exc}") from exc
+    # Verdicts are matched by question and fact wording, the one thing two golden sets share, so a
+    # question can't list the same wording twice.
+    for question in questions:
+        facts = [fact.fact for fact in question.graded_facts()]
+        repeated = sorted({fact for fact in facts if facts.count(fact) > 1})
+        if repeated:
+            raise BaselineError(
+                f"The golden set {path!r} at commit {commit}: question {question.id!r} lists the fact "
+                f"{repeated[0]!r} more than once, so its verdicts can't be told apart by wording."
+            )
     return Golden(commit, path, hashlib.sha256(content).hexdigest(), tuple(questions))
 
 

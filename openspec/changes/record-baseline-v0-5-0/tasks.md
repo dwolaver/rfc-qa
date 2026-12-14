@@ -70,7 +70,7 @@
   - `compare_baselines` works out a baseline's figures and compares them with the previous one.
 
   Verify that they sit under one Added heading.
-- [ ] 3.6 Run `RFC_QA_INSTALL_TESTS=1 pytest` and `pre-commit run --all-files` with the venv on
+- [x] 3.6 Run `RFC_QA_INSTALL_TESTS=1 pytest` and `pre-commit run --all-files` with the venv on
   `PATH`. Then ask the owner to commit and push the code for review. The pushed commit is the
   judging commit. Verify that CI's `test`, `quality` and `secrets` checks pass on it.
 

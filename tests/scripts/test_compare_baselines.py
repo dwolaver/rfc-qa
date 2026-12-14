@@ -6,7 +6,16 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import compare_baselines
-from scripts.compare_baselines import Ratio, common_part, main, median, read_retrieval
+from scripts.compare_baselines import (
+    BaselineError,
+    Ratio,
+    Run,
+    common_part,
+    golden_of,
+    main,
+    median,
+    read_retrieval,
+)
 from scripts.score_retrieval import ROOT, load_golden_set
 
 QUESTIONS = {
@@ -277,6 +286,7 @@ def baselines(tmp_path, monkeypatch):
         return main([*args, *extra])
 
     return SimpleNamespace(
+        repository=repository,
         runs=runs,
         judged=judged,
         hand_check=hand_check,
@@ -402,6 +412,28 @@ def test_the_tokens_of_each_run(baselines, capsys):
     assert baselines.main() == 0
     out = capsys.readouterr().out
     assert "run 1  5,000         500            0                3,000        120           0" in out
+
+
+def test_a_golden_set_with_a_fact_listed_twice_is_refused(baselines):
+    golden = baselines.repository / "eval" / "golden.toml"
+    golden.write_text(CURRENT_GOLDEN.replace('fact = "May be temporary"', 'fact = "Nothing found"'))
+    _git(baselines.repository, "commit", "-q", "-am", "repeated")
+    commit = _git(baselines.repository, "rev-parse", "HEAD")
+    run = Run("run.jsonl", "0" * 64, {"commit": commit, "golden": "eval/golden.toml"}, {})
+    with pytest.raises(
+        BaselineError, match="question 'a-direct' lists the fact 'Nothing found' more than once"
+    ):
+        golden_of(run)
+
+
+@pytest.mark.parametrize("rank", ["0", "-2", "1.5"])
+def test_a_rank_that_isnt_from_1_is_refused(baselines, rank):
+    text = baselines.retrieval.read_text()
+    baselines.retrieval.write_text(
+        text.replace("a-direct   direct               1", f"a-direct   direct     {rank:>10}")
+    )
+    with pytest.raises(BaselineError, match="a rank is a whole number from 1, or -"):
+        read_retrieval(str(baselines.retrieval))
 
 
 @pytest.mark.parametrize(
