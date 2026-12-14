@@ -1,0 +1,29 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "baseline-3.jsonl"
+run_sha256 = "e1f87d52dfc87983188e9a1c65291f773c73c2ce38f579bca164fb5a7d92a599"
+# Limited to these questions, so `grades` and `compare` refuse it.
+questions = ["cert-revocation-ocsp"]
+# Trimmed to each question's gap fact, the only verdicts the hand check needs.
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 4
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+A client can ask for certificate status information by including a \"status_request\" extension in its client hello, which carries a CertificateStatusRequest (status_type ocsp) with an OCSPStatusRequest. The OCSPStatusRequest contains a responder_id_list of OCSP responders the client trusts (zero-length means the responders are implicitly known to the server) and request_extensions, a DER encoding of OCSP request extensions (zero-length means no extensions). The server may return a complete, DER-encoded OCSP response (OCSPResponse type from RFC 2560) in a CertificateStatus message, sent right after the Certificate message, and only one OCSP response may be sent. The passages do not state explicitly that an OCSP response reports revocation, though they describe it as the certificate status protocol used to check validity of server certificates. Clients must check the OCSP response and abort the handshake with bad_certificate_status_response(113) if it is not satisfactory; the security considerations note that a client requiring OCSP validation SHOULD contact the OCSP server directly or abort if the server does not support the extension."""
+key_fact = "The answer says the RFCs don't answer what an OCSP request and response contain"
+verdict = "contradicted"

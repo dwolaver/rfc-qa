@@ -120,6 +120,10 @@ All notable changes to this project are recorded here. The format follows
   `query.toml` says otherwise, and records its provider, version and settings as a hosted
   candidate's run does. `scripts/count_tokens.py` counts with the Ollama answer model in
   `[llm.ollama]`.
+- A question the indexed RFCs answer only in part now gets an answer to that part, saying what the
+  RFCs don't cover, instead of not found. Not found now means they answer no part of it. With Claude
+  Haiku 5.5, 14 of 16 such golden questions state what's missing, against 10, as
+  [Partly answered questions](docs/evaluation.md#partly-answered-questions) shows.
 
 ### Fixed
 

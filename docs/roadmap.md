@@ -157,10 +157,22 @@ in this order, because each depends on the ones before it:
      out-of-corpus questions declined and no errors. 63 of the 100 answers differed from change 7's,
      so a single run of Haiku is one sample of a noticeably varying result.
    - It depended on change 7, which chose it.
-9. **Abstention and grounding**, so that an answer declines, or says what it can't support, when the
-   passages don't answer the question. In the v0.3.0 baseline the model declined only 1 of the 7
-   out-of-corpus questions. It depends on change 8, because whether a model abstains depends on the
-   model, so it is tuned on the one that serves answers.
+9. **Answering partly answered questions** (complete), so that a question the passages answer only
+   in part gets an answer to that part, saying which part they don't answer, instead of not found.
+   It was planned as abstention and grounding, but Haiku 5.5 already declined all 20 out-of-corpus
+   questions in every run, against 1 of 7 for `llama3.2` in the v0.3.0 baseline. What was left was
+   the partly answered question, which the old prompt declined whenever the missing part was its
+   main point.
+   - One prompt wording, fixed beforehand, was tested with three runs per setting against a bar
+     rather than a significance test, because Haiku's answers vary from run to run.
+   - [It passed](evaluation.md#partly-answered-questions): with the owner's hand grades, 14 of 16
+     `partial` questions state their gap, against 10, with no losses. Every run declined all 20
+     out-of-corpus questions, and key facts stated didn't fall (6 questions more, 6 fewer).
+   - Only the prompt changed. The part the passages don't answer is said in the answer's prose, not
+     in a field of the response.
+   - The grounding check is left to deep evaluation.
+   - It depended on change 8, because whether a model abstains depends on the model, so it was
+     tuned on the one that serves answers.
 10. **A release and its baseline.** It depends on changes 1 to 9, and it is where deep evaluation
     starts.
 
@@ -186,6 +198,11 @@ These steps turn the measured system into something people can use, then deploy 
 
 Each of these is decided by the step it names, so that none is forgotten:
 
+- **When the answer prompt next changes, or a run shows rejected partial answers: citations for
+  partial answers.** The rule for partly answered questions doesn't ask the model to cite the
+  passages it used, while `generate_answer` rejects a found answer with no valid citation. Haiku
+  cites them anyway, so change 9 shipped the wording it tested. The fix is to ask for citations in
+  every found answer, for example as a rule of its own, measured with the next prompt change.
 - **Later: overlap between chunks.** Chunks split with no overlap, so a passage that crosses a split
   is cut in two. Overlap would repeat text at each split, adding near-duplicate passages, and needs
   its own comparison on the golden set.
@@ -198,6 +215,10 @@ Each of these is decided by the step it names, so that none is forgotten:
   questions single out, such as an information-only ranking that does well, can't be tested again on
   them. Questions written after the choice, and not used to make it, could confirm it and show
   smaller gains.
+- **In deep evaluation, after step 4: a grounding check.** Change 9 made answers say which part of a
+  question the passages don't answer, but nothing checks that each sentence of an answer is
+  supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
+  its own judge prompt and a calibration on hand grades.
 - **By step 6: the first page's scope.** Whether it is a question box with the answer and its
   citations, or more; whether citations link to the RFC text; and how an abstention and an answer
   from an obsolete RFC are shown.

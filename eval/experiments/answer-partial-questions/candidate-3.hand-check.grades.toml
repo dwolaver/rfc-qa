@@ -1,0 +1,65 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "candidate-3.jsonl"
+run_sha256 = "ea4c894c71e5ff52b2ad05519a78bb18a54db83f6b70c9966ae8295def0b5d31"
+# Limited to these questions, so `grades` and `compare` refuse it.
+questions = ["websocket-compression-deflate", "cert-revocation-ocsp", "problem-details-multiple-errors", "http2-stream-grpc", "tcp-address-change-mptcp"]
+# Trimmed to each question's gap fact, the only verdicts the hand check needs.
+
+[[grade]]
+id = "websocket-compression-deflate"
+fact = 4
+question = "How do a WebSocket client and server agree to compress messages, and how does permessage-deflate compress them?"
+answer = """
+The passages do not describe how a WebSocket client and server negotiate message compression (such as permessage-deflate) through the handshake, so that part cannot be answered. The passages do provide a general description of the deflate coding: it is a zlib data format containing a deflate compressed data stream that uses a combination of the LZ77 compression algorithm and Huffman coding, and some non-conformant implementations send deflate data without the zlib wrapper. The passages do not state that permessage-deflate uses this deflate coding, so that link is not confirmed by them."""
+key_fact = "The answer says the RFCs don't answer how the permessage-deflate extension compresses messages"
+verdict = "stated"
+
+[[grade]]
+id = "cert-revocation-ocsp"
+fact = 4
+question = "How does a client find out whether a certificate has been revoked, and what do an OCSP request and response contain?"
+answer = """
+The passages do not describe how a client finds out about revocation in general; they only describe certificate status checking via OCSP as carried in the TLS handshake. A client may include a \"status_request\" extension in its client hello to indicate it wants certificate status information, with the extension data being a CertificateStatusRequest containing an OCSPStatusRequest: a responder_id_list of OCSP responders it trusts (zero-length meaning the responders are implicitly known to the server) and request_extensions, a DER encoding of OCSP request extensions. A server may return an OCSP response along with its certificate in a CertificateStatus message, which carries a single DER-encoded OCSPResponse (ASN.1 type from RFC 2560). A client receiving it must check the response and abort the handshake with bad_certificate_status_response(113) if it is unsatisfactory. The passages do not explicitly state that this process determines revocation, nor do they describe the internal contents of an OCSP response beyond it being a complete DER-encoded OCSPResponse; the OCSP nonce extension is mentioned only as a way to help against replay attacks."""
+key_fact = "The answer says the RFCs don't answer what an OCSP request and response contain"
+verdict = "contradicted"
+
+[[grade]]
+id = "problem-details-multiple-errors"
+fact = 4
+question = "How should an API report several validation errors in one response, and how does JSON Pointer syntax locate a value?"
+answer = """
+An API can report several validation errors in one response by using an extension array (such as \"errors\") in the problem details JSON object, where each member is an object containing \"detail\" describing the issue and \"pointer\" locating the problem within the request's content using a JSON Pointer. The passages do not explain the JSON Pointer syntax itself (e.g., how the \"#/age\" or \"#/profile/color\" notation is constructed or interpreted), so that part is not answered."""
+key_fact = "The answer says the RFCs don't answer how JSON Pointer syntax locates a value"
+verdict = "stated"
+
+[[grade]]
+id = "http2-stream-grpc"
+fact = 4
+question = "How does an HTTP/2 request and response map onto a stream, and how does gRPC frame its messages on top of it?"
+answer = """
+The passages answer the first part: in HTTP/2 a client sends each HTTP request on a new stream with a previously unused stream identifier, and the server sends the response on the same stream; an HTTP message consists of a HEADERS frame (plus any CONTINUATION frames) for the header section, zero or more DATA frames for the content, and optionally a HEADERS frame for the trailers. The passages do not say anything about how gRPC frames its messages on top of HTTP/2, so that part of the question is not answered."""
+key_fact = "The answer says the RFCs don't answer how gRPC frames its messages"
+verdict = "stated"
+
+[[grade]]
+id = "tcp-address-change-mptcp"
+fact = 3
+question = "Can a TCP connection switch to a new local IP address, as when a phone moves from Wi-Fi to cellular, and how does Multipath TCP handle the move?"
+answer = """
+The passages answer only part of the question. They state that once a connection has sent or received a segment, TCP MUST continue to use the same local address used in those previous segments, which indicates a TCP connection does not switch local IP addresses mid-connection. They do not address how a phone moving from Wi-Fi to cellular would be handled, and they say nothing about Multipath TCP."""
+key_fact = "The answer says the RFCs don't answer how Multipath TCP moves a connection to a new address"
+verdict = "stated"

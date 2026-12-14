@@ -699,8 +699,9 @@ tokens as the run above, so the request was the same.
   They state more facts on 13 questions and fewer on none, a gap a sign test would call significant
   (p = 0.0002), though nothing in the request changed.
 - **What it means.** One run of Haiku is one sample. Its win in this comparison was 35 and 54 facts,
-  confirmed by hand grades, so the choice stands. A decision that rests on one run per setting, such
-  as change 9's, should expect differences of this size between two runs of the same setting.
+  confirmed by hand grades, so the choice stands. A decision that rests on one run per setting
+  should expect differences of this size between two runs of the same setting, which is why
+  [change 9](#partly-answered-questions) used three runs per setting.
 - **Cost.** The run cost about $0.032 at list prices.
 
 The run and its judged file are in
@@ -712,6 +713,108 @@ is in
 [`eval/experiments/compare-cloud-models-2026-12-12.txt`](../eval/experiments/compare-cloud-models-2026-12-12.txt),
 and with the hand grades in
 [`eval/experiments/compare-cloud-models-2026-12-12-hand-grades.txt`](../eval/experiments/compare-cloud-models-2026-12-12-hand-grades.txt).
+
+## Partly answered questions
+
+Step 4's ninth change tuned the answer prompt for questions the passages answer only in part. The
+prompt said to decline when "the passages do not answer the question", and Haiku 5.5 declined the
+whole question when the missing part was its main point, such as MPTCP or gRPC. Out-of-corpus
+questions needed no tuning: Haiku had declined all 20 in every run.
+
+One candidate wording was fixed before any run, and it was the only one tried:
+
+```
+- If the passages do not answer any part of the question, set found to false, and leave answer and
+  citations empty.
+- If they answer only part of it, set found to true, answer that part, and say which part the
+  passages don't answer.
+```
+
+It replaced the rule "If the passages do not answer the question, set found to false, and leave
+answer and citations empty." The rest of the prompt, the answer schema and the response are
+unchanged, so the part the passages don't answer is said in the answer's prose.
+
+### The rule
+
+Haiku's answers vary from run to run, so each setting had three runs, all scored through the
+package and judged by `mistral-large-4-0`. The baseline was change 7's and change 8's runs and a
+third made on 2026-12-14, the same day as the three candidate runs.
+
+- **A question states its gap** when its gap fact is `stated` in at least 2 of its setting's 3
+  runs.
+- **The bar:** at least 3 more of the 16 `partial` questions state their gap with the candidate,
+  and none that states it with the baseline stops.
+- **Guard 1:** every candidate run declines all 20 out-of-corpus questions.
+- **Guard 2:** no significant loss of key facts. Each answerable question's key facts stated, gap
+  facts left out, are taken as the median of its setting's 3 runs and compared with a two-sided
+  exact sign test. The guard fails only when more questions lose than gain, with p ≤ 0.05.
+- **For review, not gates:** contradicted facts, `wrong` answers, and retrieval misses answered
+  rather than declined.
+
+The bar is a judgment call rather than a significance test. With 16 `partial` questions, a sign
+test would need 5 gains and no losses, more than the 6 questions that could gain were likely to
+show.
+
+### The result
+
+**The candidate passed, and it is the package's prompt.**
+
+| Run | Facts stated | Partial questions stating the gap | Cited an expected section | Out-of-corpus declined | Answerable declined | Median ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline 1 (change 7) | 131/274 | 9/16 | 53/80 | 20/20 | 16 | 1,364 |
+| Baseline 2 (change 8) | 147/274 | 10/16 | 55/80 | 20/20 | 16 | 1,334 |
+| Baseline 3 | 146/274 | 11/16 | 55/80 | 20/20 | 15 | 1,415 |
+| Candidate 1 | 149/274 | 15/16 | 59/80 | 20/20 | 9 | 1,566 |
+| Candidate 2 | 155/274 | 15/16 | 59/80 | 20/20 | 9 | 1,576 |
+| Candidate 3 | 154/274 | 15/16 | 57/80 | 20/20 | 9 | 1,551 |
+
+These are the judge's verdicts. The rule was then computed again with the owner's hand grades:
+
+- **The bar passed, with 4 gains and no losses:** 14 of 16 questions state their gap, against 10.
+  `websocket-compression-deflate`, `http2-stream-grpc` and `tcp-address-change-mptcp` had been
+  declined in every baseline run. `problem-details-multiple-errors` had answered the gap anyway,
+  explaining how a JSON Pointer locates a value.
+- **Guard 1 passed:** every run declined all 20 out-of-corpus questions.
+- **Guard 2 passed:** 6 questions gain key facts and 6 lose, p = 1.0. On the judge's verdicts alone
+  it was 8 and 5. The difference comes from change 7's run, the only one with hand grades on key
+  facts, which raise its key facts from 122 to 130.
+- **The review items didn't change the decision.** Contradicted facts per run were 5, 8 and 6,
+  against 7, 6 and 4. Each candidate run answered 11 of the 20 retrieval misses, against 8 or 9.
+  The ones the baseline always declined are answered in part and say what the passages lack, such
+  as `rfc9111-cached-response`, which says the freshness rules are in sections it wasn't given.
+
+**The hand check.** The judge was calibrated on `llama3.2`'s answers, so the owner graded the 18 gap
+verdicts that decided the bar, with change 7's earlier grades covering its run. The owner disagreed
+with the judge on 3: `cert-revocation-ocsp` in each candidate run. Each answer says the RFCs don't
+describe what an OCSP request and response contain, but first describes the TLS status request's
+`request_extensions` and the DER-encoded response, so its gap is `contradicted`. That question
+states its gap in no run of either setting.
+
+**Two golden gaps were suspected of being wrong** because the judge found them contradicted in both
+of the first Haiku runs. For `problem-details-multiple-errors`, the new prompt shows the gap is
+right: the old prompt answered it from outside the passages. For `cert-revocation-ocsp`, the answers
+draw on RFC 6066, which describes part of what an OCSP status request carries, so whether the gap
+should be narrowed is left for the owner's review of the golden set.
+
+**`llama3.2` gets the same prompt, unmeasured.** The prompt is shared by both answer models, and
+`llama3.2` is no longer the default.
+
+**The partial rule doesn't ask for citations.** Only the rule for a fully answered question asks the
+model to list the passages it used, and an answer that is found but cites no valid passage is
+rejected as not found. Haiku cited every found answer anyway: 213 of 213 in the candidate runs,
+including the 45 to `partial` questions, with none rejected. A model that reads the rules literally
+could lose its partial answers this way, which a scoring run shows as rejected answers. The wording
+that was tested ships unchanged. The [roadmap](roadmap.md#decisions-for-later) keeps the fix for the
+next change to the prompt.
+
+**Cost.** Each candidate run cost about $0.034, with about 1% more input tokens and 30% more output
+tokens than the baseline, since partial answers are longer. The median answer took about 150 ms
+longer.
+
+The runs, the judged files and the hand-check sheets are in
+[`eval/experiments/answer-partial-questions/`](../eval/experiments/answer-partial-questions/). The
+rule's report, with the judge's verdicts and then with the hand grades, is
+[`eval/experiments/answer-partial-questions-2026-12-14.txt`](../eval/experiments/answer-partial-questions-2026-12-14.txt).
 
 ## Comparing embedding models
 
