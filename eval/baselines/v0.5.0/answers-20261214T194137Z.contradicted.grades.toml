@@ -1,0 +1,56 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "answers-20261214T194137Z.jsonl"
+run_sha256 = "d3cd5d9de8c3ba285f0efdf409bfdc3d4c6ed5ba4735b9361232bf62f65937fe"
+# Limited to the facts this judged file graded contradicted: `grades` and `compare` refuse it.
+contradicted_in = "eval/baselines/v0.5.0/answers-20261214T194137Z.judged-mistral-large-4-0.jsonl"
+judged_sha256 = "d14fb0f607ba3983bc4380ad62a257f9fe15fed3e5ad6dfed79baa0ea1178848"
+
+[[grade]]
+id = "websocket-close"
+fact = 3
+question = "What are the reasons that a websocket is closed?"
+answer = """
+The passages describe the closing of a WebSocket connection in general terms but do not list specific reasons a WebSocket is closed. They state that a closing may be initiated by either endpoint, that a Close control frame may carry a status code indicating a reason for closure, and that the connection is considered closed when the underlying TCP connection is closed. They also state that if the WebSocket connection could not be established, it is considered closed but not cleanly. The passages do not enumerate the underlying causes (such as application decisions, attacks, or transport loss) beyond noting that the transport connection can be lost and that an endpoint may close the connection when necessary, such as when under attack."""
+key_fact = "The RFC pre-defines status codes for specific reasons, and naming any of them states this fact: normal closure, going away, protocol error, unacceptable data type, data inconsistent with its message type, policy violation, message too big, missing extension, or an unexpected server condition"
+verdict = "missing"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 2
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+The client sends the name it wants in a \"server_name\" extension (Server Name Indication) in the client hello, carrying a ServerNameList of host names (name_type host_name). A server may use this name to select the certificate it returns. Rules: the list must not contain more than one name of the same name_type; host names are fully qualified DNS names in ASCII without a trailing dot, case-insensitive, and literal IPv4/IPv6 addresses are not permitted; clients are recommended to send the extension whenever they locate a server by a supported name type; a server that uses it must reply with an empty \"server_name\" extension in the server hello. If the server does not recognize the name it should either abort with a fatal unrecognized_name alert or continue, and a warning-level unrecognized_name alert is not recommended. Host name validation by the client remains security-critical and should apply to the leaf certificate, and a name discovered insecurely should not be used as a reference identifier."""
+key_fact = "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 4
+question = "Which TLS versions should a server support?"
+answer = """
+The passages do not state which TLS versions a server should support in general. They do say that implementations of TLS 1.3 that choose to support prior versions SHOULD support TLS 1.2 (P2). They also say that a server that supports TLS 1.0, 1.1, and 1.2 would negotiate TLS 1.0 when legacy_version is TLS 1.0 and no supported_versions extension is present (P1), and that implementations MUST NOT negotiate SSL 2.0, SSL 3.0, TLS 1.0, or TLS 1.1 (P4). The passages do not address which versions a server should support beyond these points."""
+key_fact = "A server must support TLS 1.2"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 5
+question = "Which TLS versions should a server support?"
+answer = """
+The passages do not state which TLS versions a server should support in general. They do say that implementations of TLS 1.3 that choose to support prior versions SHOULD support TLS 1.2 (P2). They also say that a server that supports TLS 1.0, 1.1, and 1.2 would negotiate TLS 1.0 when legacy_version is TLS 1.0 and no supported_versions extension is present (P1), and that implementations MUST NOT negotiate SSL 2.0, SSL 3.0, TLS 1.0, or TLS 1.1 (P4). The passages do not address which versions a server should support beyond these points."""
+key_fact = "A server should support TLS 1.3"
+verdict = "missing"

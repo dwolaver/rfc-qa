@@ -76,41 +76,41 @@
 
 ## 4. Run the baseline
 
-- [ ] 4.1 Make a clean worktree at `v0.5.0`. Check that the index's recorded build settings match the
+- [x] 4.1 Make a clean worktree at `v0.5.0`. Check that the index's recorded build settings match the
   tag's configuration: `embeddinggemma` with digest `85462619ee72`, heading `title`, 1,760
   characters. If they don't match, rebuild the index from that worktree. Then score retrieval once,
   saving its output to `eval/baselines/v0.5.0/retrieval.txt`. Verify that the output's header names
   `vector+status` and that hit@5 is 61/80.
-- [ ] 4.2 Give the owner the batch 1 estimate: three Haiku runs at about $0.034 each, and one judge
+- [x] 4.2 Give the owner the batch 1 estimate: three Haiku runs at about $0.034 each, and one judge
   run of about 245 calls, from counted judge prompts at Mistral's list price on the day. Wait for the
   owner's approval. Then make the three Haiku runs from the tag worktree with `ANTHROPIC_API_KEY`
   set. Verify that each header records the tag's commit, a clean working tree, `anthropic`,
   `claude-haiku-5-5` and the golden set's SHA-256.
-- [ ] 4.3 Make a clean worktree at the judging commit and judge the first run with the default judge
+- [x] 4.3 Make a clean worktree at the judging commit and judge the first run with the default judge
   and `MISTRAL_API_KEY` set. Report its recorded tokens and its cost at the day's prices. Verify that
   every fact records its counts or the printed totals say how many didn't.
-- [ ] 4.4 Ask the owner to approve batch 2, the other two judge runs, with batch 1's measured cost.
+- [x] 4.4 Ask the owner to approve batch 2, the other two judge runs, with batch 1's measured cost.
   After the approval, judge them from the same worktree. Verify that all three judged files record
   the judging commit, a clean working tree and the same reported judge version.
-- [ ] 4.5 Copy the run files and judged files into `eval/baselines/v0.5.0/`. Verify with a grep that
+- [x] 4.5 Copy the run files and judged files into `eval/baselines/v0.5.0/`. Verify with a grep that
   no file there names a home directory or a key, and that the hashes the judged files record match
   the copied run files.
 
 ## 5. Check the contradicted verdicts by hand
 
-- [ ] 5.1 Write a hand-check sheet for each run with `sheet RUN --contradicted JUDGED` into
+- [x] 5.1 Write a hand-check sheet for each run with `sheet RUN --contradicted JUDGED` into
   `eval/baselines/v0.5.0/`, and tell the owner how many entries each has. Verify that the entry
   counts equal the judge's contradicted counts.
-- [ ] 5.2 Pause while the owner grades every entry, with the owner's hand-grading conventions.
+- [x] 5.2 Pause while the owner grades every entry, with the owner's hand-grading conventions.
   Verify that `compare_baselines` reports hand-checked figures with no missing grade.
 
 ## 6. Report the baseline
 
-- [ ] 6.1 Run `compare_baselines` on the v0.5.0 files and the v0.4.0 rescore's sheet and retrieval
+- [x] 6.1 Run `compare_baselines` on the v0.5.0 files and the v0.4.0 rescore's sheet and retrieval
   output, and save its output to `eval/baselines/v0.5.0/compare.txt`. Verify that it lists
   `cert-revocation-ocsp`, `rfc9110-login-required` and the three removed or changed facts as left
   out.
-- [ ] 6.2 Write the `## v0.5.0` section in `docs/baselines.md` above the v0.4.0 rescore, with the
+- [x] 6.2 Write the `## v0.5.0` section in `docs/baselines.md` above the v0.4.0 rescore, with the
   subsections of design decision 7. Every figure comes from `compare.txt` or the retrieval output.
   The section names:
   - both commits, the judge's provider and reported version, and the pull request that holds the
@@ -122,18 +122,18 @@
 
   Update the introduction's list of baselines if it has one. Verify with `pytest tests/test_docs.py`
   and by checking each figure against `compare.txt`.
-- [ ] 6.3 Mark step 4's last change complete in `docs/roadmap.md`, linking the v0.5.0 section.
+- [x] 6.3 Mark step 4's last change complete in `docs/roadmap.md`, linking the v0.5.0 section.
   Verify with `pytest tests/test_docs.py`.
-- [ ] 6.4 Add a `CHANGELOG.md` entry under `[Unreleased]`, Added: the v0.5.0 baseline, with its
+- [x] 6.4 Add a `CHANGELOG.md` entry under `[Unreleased]`, Added: the v0.5.0 baseline, with its
   medians, the hand check and the comparison with the v0.4.0 rescore. Verify that it sits under the
   Added heading from task 3.5.
-- [ ] 6.5 Update `ARCHITECTURE.md`'s evaluation data section to list `eval/baselines/v0.5.0/` and the
+- [x] 6.5 Update `ARCHITECTURE.md`'s evaluation data section to list `eval/baselines/v0.5.0/` and the
   v0.4.0 retrieval file. Set a key decision to Review needed only if the baseline contradicts its
   assumption, with the reason. Verify with `pytest tests/test_docs.py`.
 
 ## 7. Final checks
 
-- [ ] 7.1 Confirm that
+- [x] 7.1 Confirm that
   `git diff <judging commit> HEAD -- scripts/judge_answers.py scripts/hosted_judge.py` is empty.
   Then run `RFC_QA_INSTALL_TESTS=1 pytest`, `pre-commit run --all-files` with the venv on `PATH`,
   and `openspec validate record-baseline-v0-5-0 --strict`. Verify that all pass and that no

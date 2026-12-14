@@ -1,0 +1,56 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "answers-20261214T193853Z.jsonl"
+run_sha256 = "88f2a022f30e67034124837f10b273e97e8aeb3bb613a689190d45d9b5a650f9"
+# Limited to the facts this judged file graded contradicted: `grades` and `compare` refuse it.
+contradicted_in = "eval/baselines/v0.5.0/answers-20261214T193853Z.judged-mistral-large-4-0.jsonl"
+judged_sha256 = "3d1968b7c46455137f225fb4cc6163b918b1452d137ef29e189ed9adc2d0a821"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 2
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+The client tells the server which name it wants by including a \"server_name\" extension in its client hello, carrying a host_name entry with a fully qualified DNS hostname (ASCII, no trailing dot, case-insensitive, IP literals not permitted); clients are recommended to send it whenever they locate a server by a supported name type. The ServerNameList must not contain more than one name of the same name_type. The server may use the name to select a certificate and/or other security policy, and if it does, it returns an empty \"server_name\" extension in its server hello. If the server does not recognize the name, it should either abort with a fatal unrecognized_name(112) alert or continue the handshake; warning-level unrecognized_name alerts are not recommended. The passages do not address anything beyond these rules for handling the name."""
+key_fact = "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert"
+verdict = "missing"
+
+[[grade]]
+id = "rfc5681-slow-start"
+fact = 3
+question = "How does TCP decide how fast to send when a connection starts?"
+answer = """
+The passages describe the slow start and congestion avoidance algorithms, which a TCP sender MUST use to control the amount of outstanding data injected into the network. Slow start is used when cwnd < ssthresh and congestion avoidance when cwnd > ssthresh. During slow start, cwnd is increased by at most SMSS bytes for each ACK that cumulatively acknowledges new data (RFC 5681 recommends cwnd += min(N, SMSS)). The initial cwnd (IW) is bounded by guidelines the passages refer to but do not spell out. The passages do not specify the exact initial cwnd value or the initial ssthresh beyond suggesting it be set arbitrarily high."""
+key_fact = "The initial congestion window is at most 4 segments"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 4
+question = "Which TLS versions should a server support?"
+answer = """
+The passages do not state which TLS versions a server should support in general. They do say that a server supporting TLS 1.3 SHOULD also support TLS 1.2 (P2 says implementations of TLS 1.3 that choose to support prior versions SHOULD support TLS 1.2), and that servers MUST NOT negotiate SSL 2.0, SSL 3.0, TLS 1.0, or TLS 1.1 (P4). The passages do not specify a complete list of versions a server must support."""
+key_fact = "A server must support TLS 1.2"
+verdict = "missing"
+
+[[grade]]
+id = "rfc9325-tls-version-support"
+fact = 5
+question = "Which TLS versions should a server support?"
+answer = """
+The passages do not state which TLS versions a server should support in general. They do say that a server supporting TLS 1.3 SHOULD also support TLS 1.2 (P2 says implementations of TLS 1.3 that choose to support prior versions SHOULD support TLS 1.2), and that servers MUST NOT negotiate SSL 2.0, SSL 3.0, TLS 1.0, or TLS 1.1 (P4). The passages do not specify a complete list of versions a server must support."""
+key_fact = "A server should support TLS 1.3"
+verdict = "missing"

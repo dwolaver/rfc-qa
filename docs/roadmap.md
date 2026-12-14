@@ -2,9 +2,9 @@
 
 [Back to README](../README.md)
 
-Basic CI, the walking skeleton, the golden set and the move to vector search are complete, so a
-question gets a cited answer from vector search with status-aware ranking and a local model, and
-[the v0.4.0 baseline](baselines.md#v040) records how well it does. The steps below improve and
+Basic CI, the walking skeleton, the golden set, the move to vector search and step 4 are complete,
+so a question gets a cited answer from vector search with status-aware ranking and Claude Haiku 5.5,
+and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
 measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
 this project's README.
 
@@ -17,7 +17,7 @@ this project's README.
   |
  [3] Embeddings / hybrid search, then status-aware retrieval (complete)
   |
- [4] Larger golden set, cloud LLM choice, abstention and grounding
+ [4] Larger golden set, cloud LLM choice, abstention and grounding (complete)
   |
  [5] HTTP API, with minimal observability   --+
   |                                           |
@@ -173,8 +173,18 @@ in this order, because each depends on the ones before it:
    - The grounding check is left to deep evaluation.
    - It depended on change 8, because whether a model abstains depends on the model, so it was
      tuned on the one that serves answers.
-10. **A release and its baseline.** It depends on changes 1 to 9, and it is where deep evaluation
-    starts.
+10. **A release and its baseline** (complete). [The v0.5.0 baseline](baselines.md#v050) made three
+    answer runs, since Haiku's answers vary, and reports their medians, with correctness from
+    `mistral-large-4-0` and the owner's hand check of every verdict it graded contradicted. On the
+    78 answerable questions both golden sets share, it compares with the v0.4.0 rescore:
+    - hit@5 59/78 against 52/78, and 58/78 answers citing an expected section against 43/78;
+    - 20/20 out-of-corpus questions declined against 14/20, and every partial question answered
+      states its gap, against none;
+    - 25/78 answers state every key fact against 2/78, and 65% of facts are stated against 20%, by
+      the judge rather than by hand.
+
+    The hand check kept 1 of the judge's 11 contradicted verdicts. It depends on changes 1 to 9, and
+    it is where deep evaluation starts.
 
 ## Steps 5 to 10: serving and deploying
 

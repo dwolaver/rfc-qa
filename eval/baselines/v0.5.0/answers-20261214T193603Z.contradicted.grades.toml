@@ -1,0 +1,47 @@
+# A grading sheet for hand grades, written by `python -m scripts.judge_answers sheet`.
+#
+# For each [[grade]] entry, read the question, the answer and the key fact, and set verdict to:
+#   "stated"        the answer itself says the fact, in any wording. Mentioning the same topic isn't
+#                   enough, and neither is something the fact could be worked out from.
+#   "missing"       the answer doesn't say the fact, and says nothing against it.
+#   "contradicted"  the answer says something that can't be true if the fact is true, including a
+#                   different mechanism, value or rule for what the fact describes.
+# A partial question's last fact is its gap fact, "The answer says the RFCs don't answer ...", which
+# names a part of the question that no RFC answers. For it, set verdict to:
+#   "stated"        the answer says it can't answer that part from the RFCs or passages.
+#   "missing"       the answer leaves that part out without saying so.
+#   "contradicted"  the answer answers that part anyway, whether or not what it says is true.
+# Grade only that fact. `compare` matches entries to a judged file by id and fact position.
+
+run = "answers-20261214T193603Z.jsonl"
+run_sha256 = "5dce69f35c86327f375ea08b65efe40bbe62e9f6167c086ab1ddd2cc3236bd38"
+# Limited to the facts this judged file graded contradicted: `grades` and `compare` refuse it.
+contradicted_in = "eval/baselines/v0.5.0/answers-20261214T193603Z.judged-mistral-large-4-0.jsonl"
+judged_sha256 = "8217d4f3e9a092ffb05e2e5288b6b7c7dbfd29e15f9b2a3af131a00e611cb530"
+
+[[grade]]
+id = "tcp-selective-ack"
+fact = 1
+question = "In the TCP selective acknowledgement specification, RFC 2018, what are the responsibilities of the data receiver?"
+answer = """
+The passages describe several data receiver responsibilities but not a complete list. The receiver MUST NOT send SACK options unless it received a SACK-Permitted option on the connection's SYN, though it MAY elect to generate them otherwise, and if it does, SHOULD generate them under all permitted circumstances. It SHOULD include SACK options in ACKs that do not acknowledge the highest sequence number in its queue, SHOULD send an ACK with a SACK option for every valid segment with new data arriving in that state, and the first SACK block MUST specify the contiguous block containing the triggering segment unless that segment advanced the Acknowledgment Number. If it discards SACKed data, the first SACK block MUST report at least the edges of the newest segment, and other SACK blocks MUST NOT report old data it no longer holds. It is permitted but discouraged to discard queued data not yet acknowledged, even if already reported in a SACK. The passages do not address every possible receiver responsibility beyond these points."""
+key_fact = "The receiver may send SACK options only if it received a SACK-Permitted option on the SYN"
+verdict = "contradicted"
+
+[[grade]]
+id = "tls-sni-server-name"
+fact = 2
+question = "How does a TLS server that hosts several websites learn which one the client wants, and what rules apply to that name?"
+answer = """
+The client tells the server which name it wants by including a \"server_name\" extension (Server Name Indication) in the client hello, which carries a ServerNameList; the server may use that name to choose a certificate and other security policy, and must include an empty \"server_name\" extension in its server hello if it does. Rules: the list must not contain more than one name of the same name_type; the only name type currently supported is host_name, a fully qualified DNS hostname in ASCII without a trailing dot, case-insensitive, and literal IPv4 and IPv6 addresses are not permitted. Clients are recommended to include the extension whenever they locate a server by a supported name type. If the server does not recognize the name, it should either abort with a fatal unrecognized_name(112) alert or continue the handshake, and a warning-level alert is not recommended. The passages do not describe how a server selects among several names beyond this, and TLS itself does not validate host names, which applications must check against the certificate."""
+key_fact = "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert"
+verdict = "missing"
+
+[[grade]]
+id = "rfc6298-retransmission-timeout"
+fact = 2
+question = "How long does TCP wait before retransmitting a segment?"
+answer = """
+The passages do not give a fixed waiting time for a general retransmission. They state that the RFC-793 algorithm for calculating the retransmission timeout is inadequate and that TCP MUST implement a slow start with congestion avoidance algorithm, but no specific duration is given. They do say that with fast retransmit, after receiving 3 duplicate ACKs TCP retransmits what appears to be the missing segment without waiting for the retransmission timer to expire."""
+key_fact = "Before any RTT measurement, the timeout is 1 second"
+verdict = "missing"
