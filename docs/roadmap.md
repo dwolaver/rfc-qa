@@ -198,6 +198,11 @@ These steps turn the measured system into something people can use, then deploy 
 
 Each of these is decided by the step it names, so that none is forgotten:
 
+- **When the answer prompt next changes, or a run shows rejected partial answers: citations for
+  partial answers.** The rule for partly answered questions doesn't ask the model to cite the
+  passages it used, while `generate_answer` rejects a found answer with no valid citation. Haiku
+  cites them anyway, so change 9 shipped the wording it tested. The fix is to ask for citations in
+  every found answer, for example as a rule of its own, measured with the next prompt change.
 - **Later: overlap between chunks.** Chunks split with no overlap, so a passage that crosses a split
   is cut in two. Overlap would repeat text at each split, adding near-duplicate passages, and needs
   its own comparison on the golden set.

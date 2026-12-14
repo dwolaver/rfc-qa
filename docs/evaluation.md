@@ -799,6 +799,14 @@ should be narrowed is left for the owner's review of the golden set.
 **`llama3.2` gets the same prompt, unmeasured.** The prompt is shared by both answer models, and
 `llama3.2` is no longer the default.
 
+**The partial rule doesn't ask for citations.** Only the rule for a fully answered question asks the
+model to list the passages it used, and an answer that is found but cites no valid passage is
+rejected as not found. Haiku cited every found answer anyway: 213 of 213 in the candidate runs,
+including the 45 to `partial` questions, with none rejected. A model that reads the rules literally
+could lose its partial answers this way, which a scoring run shows as rejected answers. The wording
+that was tested ships unchanged. The [roadmap](roadmap.md#decisions-for-later) keeps the fix for the
+next change to the prompt.
+
 **Cost.** Each candidate run cost about $0.034, with about 1% more input tokens and 30% more output
 tokens than the baseline, since partial answers are longer. The median answer took about 150 ms
 longer.

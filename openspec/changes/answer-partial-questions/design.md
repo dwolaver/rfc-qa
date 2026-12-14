@@ -80,7 +80,12 @@ One rule is reworded and one is added. The rest of the prompt is unchanged:
 - **"Say which part the passages don't answer"** matches the wording Haiku already uses when it
   states a gap, and the wording the judge already counts as stating it.
 - **The partial rule sits before "Otherwise".** "Otherwise" then still covers a fully answered
-  question, and its instruction to cite every passage used applies to a partial answer too.
+  question. Its instruction to cite every passage used doesn't, read literally, cover a partial
+  answer, though `generate_answer` rejects a found answer with no valid citation. This was found in
+  review, after the runs. Haiku cited every found answer in the three candidate runs, 213 of 213,
+  with none rejected, so the tested wording ships unchanged. A citation instruction for partial
+  answers is left to the next change to the prompt, or to the first run that shows rejected partial
+  answers.
 
 **Alternative: name the gap with a fixed phrase,** such as "The indexed RFCs don't cover ...". A
 fixed phrase would be easy to detect, but it reads awkwardly inside an answer, and nothing needs to
