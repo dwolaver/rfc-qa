@@ -7,7 +7,7 @@
 rfc-qa answers natural-language questions about a curated set of IETF RFCs, and cites the RFC
 sections each answer came from. It is a retrieval-augmented generation (RAG) pipeline written by hand
 as the installable Python package `rfc_qa`, in `src/rfc_qa/`. Its runtime dependencies are
-`requests`, `platformdirs` and `sqlite-vec`, and it needs Python 3.12 or later.
+`anthropic`, `requests`, `platformdirs` and `sqlite-vec`, and it needs Python 3.12 or later.
 
 The package has one subpackage per stage, `ingestion`, `retrieval` and `generation`, and a few shared
 modules: `chunk.py` (the `Chunk` passed between stages), `embedding.py` (the only code that calls
@@ -69,14 +69,21 @@ most list key facts that a correct answer states:
 - `scripts/judge_answers.py` asks a judge model, through Ollama or a hosted provider, whether each
   answer in a saved run states, leaves out or contradicts each key fact. It also writes grading sheets for hand grades,
   carrying grades over from an earlier sheet, compares a judge's verdicts with them, and reports a
-  run's correctness from hand grades alone. The calibration run, its hand grades and three judged
-  files are committed in `eval/calibration/`, and the v0.3.0 baseline run in `eval/baselines/`.
+  run's correctness from hand grades alone. The calibration run, its hand grades and four judged
+  files are committed in `eval/calibration/`, and the v0.3.0 and v0.4.0 baselines in
+  `eval/baselines/`.
 - `scripts/hosted_judge.py` sends `judge_answers.py`'s judge requests to Mistral, Qwen or DeepSeek,
   each at its own OpenAI-compatible address, with retries and the key from the environment.
 - `scripts/compare_embeddings.py` scores Ollama embedding models, each one's fusion with keyword
   search, and fusions of two models, on the golden set with status-aware ranking, and tests candidates
   against the current model, without changing the index. Its saved outputs, with those of the later
-  ranking experiments, are in `eval/experiments/`.
+  experiments, are in `eval/experiments/`.
+- `scripts/compare_chunk_sizes.py` scores indexes that differ only in chunk size, and tests other
+  sizes against the current one.
+- `scripts/candidate_test.py` holds the exact sign tests that the embedding, chunk size and answer
+  model comparisons share.
+- `scripts/count_tokens.py` counts every chunk's tokens with the embedding model and the Ollama
+  answer model, to measure the characters-per-token ratios the configuration uses.
 
 Development is supported by GitHub Actions workflows in `.github/workflows/` that gate pull
 requests, a pre-commit configuration in `.pre-commit-config.yaml` with lint, format, type and secret
@@ -129,7 +136,10 @@ flowchart LR
     golden --> ja
     ja -->|"read_section_texts"| kidx
     ja <-->|"POST /api/chat"| ollama
+    ja -->|"resolve, chat"| hj["scripts/hosted_judge.py"]
+    hj <-->|"POST /chat/completions"| judges["Mistral, Qwen, DeepSeek"]
     ja --> judged[("Judged file and grading sheet")]
+    judged --> cam["scripts/compare_answer_models.py"]
     golden --> ce["scripts/compare_embeddings.py"]
     ce -->|"read_chunks, search, obsolete_rfcs"| kidx
     ce -->|"demote_obsolete, named_rfcs"| ret
@@ -456,8 +466,10 @@ sequenceDiagram
     S->>S: load_golden_set
     S->>K: check_labels with read_section_texts
     S->>S: load_query_config
-    alt configured model
+    alt configured Ollama model
         S->>O: GET /api/tags (model_digest)
+    else configured Anthropic model
+        S->>S: configured_model, then the check request
     else --answer-model
         S->>S: answer_models.resolve, then the check request
     end
@@ -475,24 +487,28 @@ sequenceDiagram
 1. `main` is run from the repository root as `python -m scripts.score_answers`, because it imports
    from `scripts.score_retrieval`. It resolves `--data-dir` and `--config-dir`, loads and checks the
    golden set as retrieval scoring does, and loads `query.toml` with `load_query_config`.
-2. Without `--answer-model`, `model_digest(settings)` asks Ollama's `/api/tags` for the configured
-   model, also matching `<model>:latest` when no tag is given, and returns its digest. An unreachable
-   Ollama or a missing model raises `ScoringError`. With `--answer-model PROVIDER:MODEL`,
-   `answer_models.resolve` checks the provider, takes the model's fixed entry from `CANDIDATES` and
-   its key from the provider's variable, and builds the backend without sending anything. Then
-   `check_answer_model` asks it `CHECK_QUESTION` with `CHECK_PASSAGE` through `generate_answer`, and
-   needs a structured answer; the backend then holds the version the provider reported. A refusal or
-   a reply that isn't an answer raises `ScoringError`, which shows the reply. Every failure so far
-   exits with status 1 before a question is asked.
+2. Without `--answer-model`, the configured provider answers. For `ollama`, `model_digest(settings)`
+   asks Ollama's `/api/tags` for the configured model, also matching `<model>:latest` when no tag is
+   given, and returns its digest. An unreachable Ollama or a missing model raises `ScoringError`. For
+   `anthropic`, `configured_model` builds the `AnthropicModel` a query would, with its key from
+   `ANTHROPIC_API_KEY`. With `--answer-model PROVIDER:MODEL`, `answer_models.resolve` checks the
+   provider, takes the model's fixed entry from `CANDIDATES` and its key from the provider's
+   variable, and builds the backend without sending anything. A hosted model, configured or named,
+   then gets the check request: `check_answer_model` asks it `CHECK_QUESTION` with `CHECK_PASSAGE`
+   through `generate_answer`, and needs a structured answer; the model then holds the version the
+   provider reported. A refusal or a reply that isn't an answer raises `ScoringError`, which shows
+   the reply. Every failure so far exits with status 1 before a question is asked.
 3. The run file, `--output` or `eval-runs/answers-<UTC time>.jsonl` in the data directory, gets a
-   first line with the run's metadata, including `answer_provider` and, for a candidate,
-   `answer_models.recorded_settings`, the default retrieval's name from `retriever.method_name()`,
-   the commit and whether the working tree had changes from `commit_state`.
+   first line with the run's metadata, including `answer_provider` and, for a hosted model, its
+   settings: `configured_settings` for the configured Anthropic model, or
+   `answer_models.recorded_settings` for a candidate. It also records the default retrieval's name
+   from `retriever.method_name()`, the commit and whether the working tree had changes from
+   `commit_state`.
 4. For each question, an answerable one is first retrieved 20 deep with `retriever.retrieve`, by the
    default method and status-aware setting, as a query retrieves, and ranked with
    `score_question`. Then `query()` is called with the same data directory, with the configuration
-   directory only when it isn't the packaged defaults, and with the candidate's backend as
-   `answer_model` when there is one. A failure with
+   directory only when it isn't the packaged defaults, and with the hosted model as `answer_model`
+   when there is one, so that the version recorded is the one that answered. A failure with
    `MODEL_UNAVAILABLE`, `INDEX_UNAVAILABLE` or `CONFIG_INVALID` (`STOPPING_ERRORS`) stops the run with
    status 1, keeping the lines already written.
 5. `score_answer(question, retrieval, response, retrieval_limit, obsolete_rfcs=...)` gives the outcome: `error` for a
@@ -513,7 +529,7 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["judge_answers.main"] --> B{"Subcommand"}
-    B -- "judge RUN" --> J0["_chosen_judge; hosted_judge.resolve for a hosted provider"]
+    B -- "judge RUN" --> J0["Choose the judge; hosted_judge.resolve for a hosted provider"]
     J0 --> J1["load_golden_set, check_labels, read_run"]
     J1 --> JO{"Provider"}
     JO -- "ollama" --> JL["load_query_config, model_digest"]
@@ -537,10 +553,10 @@ whose statement is `GAP_FACT_PREFIX` followed by the gap.
 
 - **`judge RUN`** uses `DEFAULT_JUDGE`, a `Judge` of provider, model and calibrated version, when
   neither judge flag is given: Mistral's `mistral-large-4-0`, which passed calibration on the v0.4.0
-  rescore. If `DEFAULT_JUDGE` were `None`, `--judge-model` would be required. `_chosen_judge` takes
-  the default judge with neither flag, Ollama with `--judge-model` alone, and refuses
-  `--judge-provider` alone. Without `--output`, `_other_provider` refuses a default judged file whose
-  first line names another provider, since a model name can be the same at two. A
+  rescore. If `DEFAULT_JUDGE` were `None`, `--judge-model` would be required. The judge is the
+  default with neither flag, and Ollama with `--judge-model` alone, and `--judge-provider` alone is
+  refused. Without `--output`, a default judged file whose first line names another provider is
+  refused, since a model name can be the same at two. A
   hosted provider's address and key come from `hosted_judge.resolve` before anything else. It checks
   the golden set and labels as the other scripts do and reads the run with `read_run`. For an Ollama
   judge it takes the Ollama address and timeout from `query.toml`, with the model replaced by the
@@ -663,6 +679,106 @@ It does not use `rfc_qa.embedding`: its own Ollama calls and fusion are kept as 
 chose the model, so a rerun measures the same thing. From `retriever` it takes only status-aware
 ranking, so that its rankings match the ones queries get.
 
+### Comparing answer models
+
+```mermaid
+flowchart TD
+    A["compare_answer_models.main"] --> B["load_golden_set, file_sha256 of the golden set"]
+    B --> C["read_entry for each --candidate and --reference: the judged file and the run it names"]
+    C --> D["check_same_judging, one label per run, read_prices: a price for every candidate"]
+    D --> E["cost_per_question, leaders, decide: a sign_test of each leader against each other candidate"]
+    E --> F{"Basis"}
+    F -- "cost" --> G["Report the cheapest of the pool, exit 0"]
+    F -- "quality, no --hand-grades" --> H["format_hand_check: the sheet commands, exit 0"]
+    F -- "quality, --hand-grades" --> I["apply_hand_grades, ungraded_deciding"]
+    I --> J["decide again with the winner as leader: confirmed or not, exit 0"]
+```
+
+`python -m scripts.compare_answer_models` chooses among judged runs of the candidate answer models,
+by the rule fixed before their runs, from the repository root.
+
+- It needs two or more `--candidate` judged files. `read_entry` reads each judged file and the run
+  file its first line names, through `stored_path`, and refuses a run whose SHA-256 isn't the one the
+  judged file records. A `--reference` run is read the same way and reported beside the candidates,
+  but is never the leader or the winner.
+- `check_same_judging` refuses runs judged by different judges, or on a golden set other than the
+  one given. Two runs with the same answer model label are refused, and so is a candidate with no
+  price in the `--prices` file, which has a `[models."MODEL"]` table per model ID with
+  `input_per_million`, `output_per_million`, `page` and `date`. `cost_per_question` prices each run's
+  recorded input and output tokens over the questions asked.
+- `leaders` are the candidates with the most facts stated over the answerable questions. `decide`
+  runs `sign_test` of each leader against each other candidate: the answerable questions where the
+  leader states more facts and fewer, leaving out a question with a judge error in either run. A
+  leader beats the other at `candidate_test.two_sided_sign_test_p` of at most `ALPHA` (0.05), and
+  wins on quality if it beats every other candidate. Otherwise the cheapest per question wins,
+  among the leader and the candidates it doesn't beat.
+- A quality win needs the owner's hand check. Without `--hand-grades`, `format_hand_check` prints
+  the `judge_answers sheet` command for each run whose deciding questions need hand grades, from
+  `hand_check_sheets`. With them, `apply_hand_grades` replaces the judge's verdicts with each sheet's
+  grades, for the run the sheet grades, `ungraded_deciding` refuses a deciding answer the sheets
+  don't cover, and `decide` runs again with the winner as the leader, to say whether the hand grades
+  confirm the win.
+
+It exits 0 after a decision or the request for the hand check, and 1 when the runs can't be
+compared, a candidate has no price or a deciding answer is ungraded.
+
+### Comparing chunk sizes
+
+```mermaid
+flowchart TD
+    A["compare_chunk_sizes.main"] --> B["read_index for each DIR, ordered by SIZES"]
+    B --> C["check_indexes: only the chunk size differs, each size once, the current size there"]
+    C --> D["load_golden_set, check_labels against each index"]
+    D --> E["load_query_config for the embedding service"]
+    E --> F["score_index for each: retrieve 20 deep as a query does, score_question, distinct_sections"]
+    F --> G["format_header, format_totals, format_ranks"]
+    G --> H["format_test: the tested sizes in SIZES order against the current one, choose"]
+```
+
+`python -m scripts.compare_chunk_sizes DIR [DIR ...]` compares indexes built by `rfc-ingest` with
+different `max_chunk_chars`, one data directory each, from the repository root. It needs Ollama with
+the indexes' embedding model, and never changes an index.
+
+- `read_index` reads each index's recorded `max_chunk_chars`, chunks, metadata and obsolete RFCs.
+  The size names the index and gives its role from `SIZES`, and a size not in `SIZES` is for
+  information.
+- `check_indexes` refuses indexes that differ in any `SHARED_SETTINGS` value, their RFCs or their
+  obsolete RFCs, a size given twice, and a set without the current size. Every index must pass
+  `check_labels`.
+- `score_index` retrieves each answerable question with `retriever.retrieve`, `SEARCH_DEPTH` (20)
+  deep, by the default method with status-aware ranking, as a query retrieves, and scores it with
+  `score_question`. It also counts the distinct sections in the first `NEAR_TOP` (5) and times each
+  question.
+- `format_test` runs `candidate_test.format_test`: the tested sizes, in `SIZES` order, each against
+  the current size with the one-sided exact sign test on questions found in the first 5, in a fixed
+  sequence at `ALPHA`, with the review triggers. When a size passes, `choose` names the passing size
+  with the higher hit@5, and the first in `SIZES` among equals.
+
+It exits 0 once every index is scored, and 1 when the indexes, the labels or Ollama stop it.
+
+### Counting tokens
+
+`python -m scripts.count_tokens` measures the characters-per-token ratios the configuration uses,
+from the repository root. It needs a built index and Ollama with both models, and never changes the
+index.
+
+1. It reads the index's metadata and chunks, and `query.toml` for Ollama's address and the Ollama
+   answer model in `[llm.ollama]`, whichever `llm.provider` names, since Claude's tokenizer can't be
+   reached through Ollama. `model_info` checks both models, and an embedding model whose digest
+   isn't the one the index records stops the count.
+2. Each chunk is counted twice, one Ollama call per text, because Ollama counts a whole call. The
+   embedding model counts `embedding.document_text` with the index's document prefix and heading
+   setting, through `/api/embed`. The answer model counts `answer_generator.passage_text` after the
+   separator between passages, less the separator's own tokens, with `generate_tokens`.
+3. `count_all` counts every chunk in an order shuffled with `SHUFFLE_SEED`, and `recount` counts the
+   `RECOUNTED` (10) longest again. A count that differs stops the run with no ratio.
+4. For each model it prints the chunk with the most tokens, its length, and `ratio`: the index's
+   `max_chunk_chars` divided by that count, rounded down to two decimal places, the largest
+   characters-per-token ratio at which every chunk fits.
+
+It exits 0 once both models have counted every chunk, and 1 when the index, the configuration or
+Ollama stop it.
+
 ### Showing progress with `-v`
 
 Each command's `main` calls `add_verbose_argument` and then `configure_logging(args.verbose)` from
@@ -682,8 +798,9 @@ Each module logs to `logging.getLogger(__name__)`:
   each search, the context budget, the model request and the model's token counts and durations.
 
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
-`rfc_qa.score_answers`, `rfc_qa.judge_answers`, `rfc_qa.hosted_judge`, `rfc_qa.answer_models` and
-`rfc_qa.compare_embeddings`, so the same handler shows them. With `-v`, retrieval scoring shows each
+`rfc_qa.score_answers`, `rfc_qa.judge_answers`, `rfc_qa.hosted_judge`, `rfc_qa.answer_models`,
+`rfc_qa.compare_embeddings`, `rfc_qa.compare_chunk_sizes` and `rfc_qa.count_tokens`, so the same
+handler shows them. `compare_answer_models` logs nothing. With `-v`, retrieval scoring shows each
 question's top 5 results, and a hosted judge or answer candidate logs each retry. The vendor SDKs'
 own loggers aren't under `rfc_qa`, so `-v` doesn't show them.
 
@@ -789,8 +906,8 @@ the built-in `TypeError` or `ValueError` instead.
 | `IngestError` | A stored RFC can't be read, produces no chunks, or has a chunk the embedding model can't embed whole |
 | `IndexUnavailableError` | The index is missing or can't be read, was built before vector search or status-aware ranking, no longer matches the embedding model Ollama has, or needs `sqlite-vec`, which this Python's `sqlite3` can't load |
 | `IndexBuildError` | The index couldn't be written |
-| `ModelUnavailableError` | Ollama couldn't produce a response or an embedding; the message says how to fix it, such as `ollama serve` or `ollama pull <model>`. `rfc_qa.embedding.EmbeddingRejectedError`, a subclass, means Ollama refused to embed a text whole |
-| `ModelResponseError` | Ollama responded, but its output can't be used |
+| `ModelUnavailableError` | Ollama or Anthropic couldn't produce a response, or Ollama an embedding; the message says how to fix it, such as `ollama serve`, `ollama pull <model>` or setting `ANTHROPIC_API_KEY`. `rfc_qa.embedding.EmbeddingRejectedError`, a subclass, means Ollama refused to embed a text whole |
+| `ModelResponseError` | Ollama or Anthropic responded, but its output can't be used |
 
 ### Command lines
 
@@ -810,9 +927,11 @@ show progress on standard error.
 | `python -m scripts.judge_answers grades SHEET RUN` | `main` | `sheet`, not limited to named questions; `run`, the graded run or another with the same answers; `--golden` | Prints the correctness table and totals from the hand grades; exits 0, or 1 with every problem when the grades don't fit the run |
 | `python -m scripts.compare_answer_models` | `main` | `--candidate JUDGED`, repeatable, two or more; `--reference JUDGED`, repeatable, for information; `--prices`, the prices file; `--hand-grades SHEET`, repeatable, for the hand check; `--golden` | Prints each run's measures, the leader, each test and the decision, on quality or on cost, and the hand check's sheet commands after a quality win; exits 0 after a decision, or 1 when the runs can't be compared, a candidate has no price, or hand grades leave a deciding answer ungraded |
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
+| `python -m scripts.compare_chunk_sizes DIR [DIR ...]` | `main` | `data_dirs`, a data directory per index; `--golden`; `--config-dir`, for Ollama's address | Prints the indexes and golden set compared, the totals, the ranks by question and the test against the current size; exits 0 once every index is scored, or 1 otherwise |
+| `python -m scripts.count_tokens` | `main` | `--data-dir`; `--config-dir`, for Ollama's address and the Ollama answer model | Prints, for the embedding model and the Ollama answer model, the chunk with the most tokens, its length and the characters-per-token ratio; exits 0 once both have counted every chunk, or 1 otherwise |
 
-The `-m` scripts must be run from the repository root. The four evaluation scripts also take `-v`,
-and `judge_answers` takes it after the subcommand. `argparse` errors exit with status 2.
+The `-m` scripts must be run from the repository root. The evaluation scripts also take `-v`, and
+`judge_answers` takes it after the subcommand. `argparse` errors exit with status 2.
 
 ### Environment variables
 
@@ -941,9 +1060,10 @@ A **run file** from `score_answers` is JSON Lines. Its first line has `type` `"r
 lack it and are read as `ollama` by `answer_provider`), `ollama_base_url`, `retrieval_limit`,
 `retrieval_method` (the default's name from `retriever.method_name`, such as `vector` or
 `vector+status`; older run files lack it), `commit`, `working_tree_changed`, `golden` and `index`. A
-candidate's run also has `answer_model_version`, `answer_reasoning`, `answer_temperature` and
-`answer_max_tokens`, with `model_digest` `null`, and its `timings` hold the provider's input and
-billed output tokens and the call's time. Each later line has `type` `"question"`, `id`, `kind`, `question`,
+hosted model's run, a candidate's or the configured Anthropic model's, also has
+`answer_model_version`, `answer_reasoning`, `answer_temperature` and `answer_max_tokens`, with
+`model_digest` `null`, and its `timings` hold the provider's input and billed output tokens and the
+call's time. Each later line has `type` `"question"`, `id`, `kind`, `question`,
 `retrieval_rank`, `response` (every `QueryResponse` field, with `error_code` as its name),
 `outcome`, `cause`, `stale_citation`, `cited_expected` and `expected_sections`.
 
@@ -966,10 +1086,16 @@ Saved files record paths with `recorded_path`: relative to the repository root i
 with `~` inside the home directory, and absolute otherwise, so committed files name no user.
 
 - `eval/calibration/` holds the calibration run `answers-20261128T144235Z.jsonl`, its hand-graded
-  sheet, and judged files from `gemma3:12b`, `gemma3:27b` and `qwen2.5:14b`.
-- `eval/baselines/v0.3.0/` holds the v0.3.0 baseline run, which `docs/baselines.md` reports.
-- `eval/experiments/` holds the saved output of the embedding comparison, the hybrid-search grid and
-  the status-aware ranking measurement, each named for its date.
+  sheet, and judged files from `gemma3:12b`, `gemma3:27b`, `qwen2.5:14b` and `mistral-large-4-0`.
+- `eval/baselines/v0.3.0/` holds the v0.3.0 baseline run, and `eval/baselines/v0.4.0/` the v0.4.0
+  baseline run and its rescore on the 100-question set, with their hand-graded sheets and the
+  rescore's two judged files from the hosted judge's calibration. `docs/baselines.md` reports them.
+- `eval/experiments/` holds the saved output of each comparison and measurement, named for its date:
+  the embedding comparisons, the hybrid-search grids, status-aware ranking, chunk sizes, token
+  counts, the hosted judge's calibration, the answer model comparison and the partial-answer
+  prompt. The answer model work keeps its runs, judged files and hand-check sheets in folders named
+  for its changes: `compare-cloud-models/`, with its `prices.toml`, `switch-answer-model/`, the
+  check run after the switch, and `answer-partial-questions/`.
 
 ## Internal interfaces
 
@@ -1162,8 +1288,8 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   that should follow the schema. It raises `ModelUnavailableError` when the model can't be reached or
   refuses the request, and `ModelResponseError` when its reply can't be used.
 - `OllamaModel(settings)` (frozen dataclass): the `AnswerModel` for `llm.provider = "ollama"`, the
-  configured model through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`.
-  `_post_chat` is its only network call.
+  configured model through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`. One
+  private function makes its only network call, which tests replace.
 - `GenerationResult` (frozen dataclass): `found: bool`, `answer: str | None`, `cited: list[Chunk]`
   of the cited chunks, `answer_rejected: bool`, then `model_load_ms`, `generation_ms`,
   `prompt_tokens` and `answer_tokens`, each `int | None`. When `found` is false, `answer` is `None`
@@ -1175,8 +1301,8 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 - `generate_answer(question, chunks, settings, model=None) -> GenerationResult`: one model call
   through `model`, by default `OllamaModel(settings)`, with checked citations. Raises
   `ModelUnavailableError` or `ModelResponseError` when no usable answer comes back.
-- `parse_answer(text) -> tuple[bool, str, list[str]]`: `found`, `answer` and the cited labels from a
-  reply's structured output, or `ModelResponseError`.
+- `parse_answer(content) -> tuple[bool, str, list[str]]`: `found`, `answer` and the cited labels from
+  a reply's structured output, or `ModelResponseError`.
 - `SYSTEM_PROMPT` and `NOT_FOUND_ANSWER`.
 
 ### `rfc_qa.generation.anthropic_model`
@@ -1187,8 +1313,8 @@ query never load it.
 
 - `AnthropicSettings` (frozen dataclass): `[llm.anthropic]`: `model: str`, `effort: str`,
   `timeout_seconds: float`, `chars_per_token: float` and `max_prompt_tokens: int`.
-- `AnthropicModel(settings, api_key)`: builds the client with `_client`, the only way to Anthropic,
-  which tests replace, with `max_retries=MAX_RETRIES` (2) and the configured timeout. `request(messages,
+- `AnthropicModel(settings, api_key)`: builds the client through one private function, the only way
+  to Anthropic, which tests replace, with `max_retries=MAX_RETRIES` (2) and the configured timeout. `request(messages,
   schema, max_tokens) -> dict` gives the keyword arguments of the one `messages.create` call: the
   model, `max_tokens`, the system prompt, the user message, `thinking: {type: disabled}` and
   `output_config` with the effort and the strict answer schema as `json_schema`, with no temperature.
@@ -1293,6 +1419,31 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - Constants: the outcomes `CORRECT`, `WRONG_CITE`, `ABSTAINED`, `ANSWERED`, `REJECTED` and `ERROR`,
   the causes `RETRIEVAL` and `GENERATION`, `RUNS_FOLDER` (`eval-runs`) and `STOPPING_ERRORS`.
 
+### `scripts/hosted_judge.py`
+
+The hosted judges' providers and requests. `scripts.judge_answers` imports it, and
+`scripts.answer_models` reuses its retry schedule and `redact`.
+
+- `Provider` (frozen dataclass): `name`, `default_base_url` (`None` when there's no default),
+  `base_url_env`, `key_env` and `reply_format`. `PROVIDERS` holds `mistral` (`MISTRAL_API_KEY`,
+  `json_schema`), `qwen` (`DASHSCOPE_API_KEY`, `json_schema`, no default address) and `deepseek`
+  (`DEEPSEEK_API_KEY`, `json_object`).
+- `HostedSettings` (frozen dataclass): `provider`, `model`, `base_url`, `api_key` and
+  `reply_format`, with the property `recorded_reply_format`, which names `json_object` as
+  `json_object+format-line`. Its `repr` leaves out the key.
+- `HostedJudgeError`: a provider that can't be used, or stopped answering.
+- `resolve(provider, model, environ=None) -> HostedSettings`: the address, from the provider's
+  variable or its default, and the key from the environment. Raises `HostedJudgeError` for an
+  unknown provider, a missing address or a missing key.
+- `strict_schema(schema)`, `request_body(settings, messages, schema)` and `redact(text, api_key)`:
+  the request, with no temperature, reasoning effort or token limit, and the key taken out of text.
+- `chat(settings, messages, schema) -> tuple[object, str | None]`: one judge request, retried, with
+  the reply's content and the model version the provider reported. Raises `HostedJudgeError`. One
+  private function makes its only network call, which tests replace.
+- Constants: the reply formats `JSON_SCHEMA`, `JSON_OBJECT` and `JSON_OBJECT_WITH_FORMAT_LINE`,
+  `FORMAT_LINE`, `TIMEOUT_SECONDS` (300), `RETRY_WAITS` (5, 20 and 60), `RETRY_AFTER_LIMIT` (120) and
+  `RETRY_STATUSES` (429, 500, 502, 503, 504).
+
 ### `scripts/answer_models.py`
 
 - `Provider` (frozen dataclass): `name`, `key_env` and `reasoning_keys`, the SDK settings a
@@ -1307,8 +1458,8 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   model not in `CANDIDATES` or not fixed, a setting the provider doesn't take, and a key that isn't
   set.
 - `HostedModel(entry, api_key, timeout_seconds)`: an `AnswerModel`. `answer` builds the request with
-  `anthropic_request`, `openai_request` or `google_request`, sends it through the client from
-  `_client`, the one way to a provider, which tests replace, and reads the text, the reported
+  `anthropic_request`, `openai_request` or `google_request`, sends it through a client built by one
+  private function, the one way to a provider, which tests replace, and reads the text, the reported
   version (kept as `version`), the input tokens and the billed output tokens. It retries on
   `hosted_judge.RETRY_WAITS`, raises `ModelUnavailableError` for a refusal or when the tries run
   out, with the key taken out by `hosted_judge.redact`, and `ModelResponseError` for a reply with no
@@ -1317,6 +1468,10 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 
 ### `scripts/judge_answers.py`
 
+- `Judge` (frozen dataclass): `provider`, `model` and `version`, the version it was calibrated with:
+  an Ollama digest, or the model version a hosted provider reported. `judge_label(provider, model)
+  -> str` names a judge in output: the model alone for Ollama, otherwise the provider and the model.
+  `compare_answer_models` reuses it.
 - `FactVerdict` (frozen dataclass): `fact: str`, `verdict: str`, `reason: str`.
 - `RunAnswer` (frozen dataclass): `id: str`, `answer: str | None`, `outcome: str`.
 - `JudgedQuestion` (frozen dataclass): `question`, `answer_outcome: str`, `outcome: str`,
@@ -1328,7 +1483,11 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   `summarize(judged) -> CorrectnessSummary`.
 - `build_messages(question, answer, fact) -> list[dict[str, str]]`,
   `judge_fact(question, answer, fact, settings) -> FactVerdict`, which raises `JudgingError`, and
-  `judge_question(question, run_answer, settings) -> JudgedQuestion`.
+  `judge_question(question, run_answer, settings) -> JudgedQuestion`. `settings` is an Ollama judge's
+  `ModelSettings` or a hosted judge's `hosted_judge.HostedSettings`.
+- `check_hosted_judge(settings) -> str`: the check request, asking whether `CHECK_ANSWER` to
+  `CHECK_QUESTION` states `CHECK_FACT`, and the model version the provider reported. Raises
+  `JudgingError` for a reply that isn't a verdict.
 - `read_run(path) -> tuple[dict[str, Any], list[RunAnswer]]`,
   `read_judged(path) -> tuple[dict[str, Any], dict[tuple[str, int], FactVerdict]]` and
   `read_sheet(path) -> dict[str, Any]`, each raising `JudgingError`.
@@ -1342,6 +1501,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
   `grades` and `compare` refuse a sheet limited to named questions.
 - `format_sheet(run_path, run_sha256, selected, carried=None, limited_to=None) -> str`, `default_sheet_path(run_path)`,
   `default_judged_path(run_path, judge_model)`, `file_sha256(path)` and `question_record(judged)`.
+  `compare_answer_models` reuses `file_sha256`, `read_run` and `read_sheet`.
 - `grade_run(sheet, selected) -> tuple[list[JudgedQuestion] | None, list[str]]`: each selected
   question's outcome from the hand grades, or `None` and every problem.
 - `Grade` (frozen dataclass): `id`, `position`, `fact`, `hand`, `judge`, `reason`. `Comparison`
@@ -1351,7 +1511,7 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `id_width`, `format_header`, `format_row` and `format_totals`: the printed table.
 - `run_judge(args)`, `run_sheet(args)`, `run_compare(args)`, `run_grades(args)` and
   `main(argv=None) -> int`.
-- Constants: `DEFAULT_JUDGE` (`Judge("mistral", "mistral-large-4-0", "mistral-large-4-0")`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
+- Constants: `OLLAMA` (`ollama`), `DEFAULT_JUDGE` (`Judge("mistral", "mistral-large-4-0", "mistral-large-4-0")`), the verdicts `STATED`, `MISSING`, `CONTRADICTED`, `VERDICTS`
   and `JUDGE_ERROR`, the outcomes `CORRECT`, `PARTIAL`, `INCOMPLETE`, `WRONG`, `NOT_ATTEMPTED` and
   `OUTCOMES`, `JUDGED_ANSWER_OUTCOMES`, `JUDGE_SYSTEM_PROMPT`, `JUDGE_MAX_TOKENS` (200),
   `JUDGE_NUM_CTX` (4096), `GAP_VERDICTS`, `SHEET_HEADER`, `AGREEMENT_BAR` and `RECALL_BAR`.
@@ -1360,8 +1520,8 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 
 - `Entry` (dataclass): one judged run, with its label from `answer_model_label`, role (`candidate`
   or `reference`), run path and SHA-256, judge, golden set hash, each answerable question's
-  verdicts, and the run's counts, median `generation_ms` and per-question tokens. `stated(id)`,
-  `judge_error(id)` and `total_stated()`.
+  verdicts, and the run's counts, median `generation_ms` and per-question tokens. `stated(question_id)`,
+  `judge_error(question_id)` and `total_stated()`.
 - `read_entry(path, role, questions) -> Entry` reads a judged file and the run it names, with
   `stored_path` turning a recorded path back into one to open. `check_same_judging(entries,
   golden_sha256)` refuses different judges or golden sets. Both raise `ComparisonError`.
@@ -1375,6 +1535,8 @@ The golden set's loader and checks, which the other two evaluation scripts impor
 - `apply_hand_grades(entries, sheets, questions)`, `ungraded_deciding(tests, entries, questions)`,
   `hand_check_sheets(decision, entries)` and `hand_check_sheet_path(run_path)`: the hand check.
 - `format_measures`, `format_tests`, `format_decision` and `format_hand_check`: the report.
+- `main(argv=None) -> int`: the command line.
+- Constants: the roles `CANDIDATE` and `REFERENCE`, and the bases `QUALITY` and `COST`.
 
 ### `scripts/compare_embeddings.py`
 
@@ -1478,14 +1640,14 @@ Nothing imports it.
 | `corpus.toml` records number, family and title, and no status | A manifest is easy to review. Cover pages vary too much to read titles from. Status needs its own source of truth | Status-aware retrieval still hasn't been built, and the 59 RFCs and their obsolete pairs still match the RFC Editor's index | Review needed: status is now read from each RFC's `Obsoletes:` header at ingestion and stored in the index | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Section headings are found by shape and by section order, with fixed lists of unnumbered titles | Order rejects numbered lists without a rule per era. Tested against all 59 RFCs, with a fixture for each layout | The corpus uses only the four layouts sampled, and no new RFC breaks the order or title rules | Current | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunk size is a character limit derived from `ingest.toml`, so ingestion doesn't need Ollama | Keeps ingestion, tests and CI free of a model service, and keeps the hard ceiling apart from the tunable target | No embeddings are made yet. Once they are, `max_tokens` should be checked against Ollama and `truncate: false` passed | Review needed: ingestion now embeds every chunk through Ollama, checks `max_tokens` against the context Ollama reports and passes `truncate: false`, so it needs Ollama. The chunk size is now set directly as `max_chunk_chars`, and checked against `max_tokens` with the embedding model's ratio | v0.2.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
-| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Review needed: `chars_per_token` is now the embedding model's ratio only, 1.4 as measured for `embeddinggemma` by counting every chunk at five sizes, and the answer model has its own `llm.chars_per_token` in `query.toml` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
+| `chars_per_token` is 1.6 | The lowest ratio measured across every chunk, rounded down, because dense ASCII tables reached 1.67 | Same corpus and embedding model, and dense tables still justify smaller chunks for everything | Review needed: `chars_per_token` is now the embedding model's ratio only, 1.4 as measured for `embeddinggemma` by counting every chunk at five sizes, and the answer model has its own `llm.ollama.chars_per_token` in `query.toml` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Chunks split at paragraphs, then lines, with no overlap, and IDs like `rfc9110-s15.5.1-p0` derived from the document | Overlap adds near-duplicate text. Document-derived IDs are readable and stable for citations | The golden set doesn't show a need for overlap or semantic chunking, and nothing outside stores chunk IDs that a format change would break | Review needed: the golden set and retrieval scoring now exist, so the need for overlap can be measured | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | SQLite FTS5 with BM25 for keyword search, in one index file | One file, BM25 built in and no new dependency. `rank_bm25` needs a dependency and loads everything into memory | Local Chroma still lacks BM25, as of chromadb 1.5.9, and FTS5 is present in every Python build used | Review needed: queries now rank by vector similarity with `sqlite-vec` in the same file, and FTS5 serves only the `keyword` and `hybrid` methods | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | The retrieval boundary is `build_index` and `search`, with all SQL in `keyword_index.py` | Keyword, vector and hybrid search differ in inputs and scores, so a generic database interface wouldn't fit. A formal interface waits for a second backend | Only one retrieval backend exists | Review needed: `keyword_index` now also exposes `list_sections` and `read_section_texts` for evaluation, so the boundary is wider than `build_index` and `search` | v0.1.0 | [add-rfc-ingestion design](openspec/changes/archive/2026-11-07-add-rfc-ingestion/design.md) |
 | Ollama's `/api/chat` is called directly with `requests`, using a JSON schema for structured output | One request, no new dependency, and the spike showed the schema produces valid JSON reliably | Ollama's structured output stays reliable for the configured model, and its API keeps the `format` field and duration fields | Review needed: the package now answers through Anthropic's SDK by default, with `output_config` and the answer's strict JSON Schema, and calls `/api/chat` only when `llm.provider` is `ollama` | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Passages are labeled `P1` to `Pn`, and code maps cited labels back to chunks | The only format where good answers cited correctly in the spike. Full IDs broke good answers | `llama3.2` remains the model. A citation proves retrieval, not support, and invented answers can cite real labels | Review needed: `claude-haiku-5-5` is now the default model, answering with the same labels and prompt | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Not found is a success, and an answer with no valid citations is treated as not found | The system worked correctly, and step 2 can score not found separately from failures | Callers and evaluation still treat not found as an outcome rather than an error | Review needed: `answer_rejected` now marks a not-found response whose answer was rejected, and answer scoring counts it apart from abstentions. Not found now means the passages answer no part of the question: a partly answered question is found, and its answer says which part the passages don't answer | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
-| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Review needed: the budget now counts each passage as the index's `max_chunk_chars` divided by `llm.chars_per_token`, the answer model's ratio, since `target_chunk_tokens` no longer exists. Each provider now has its own ratio and limit: Ollama's measured `llm.ollama.chars_per_token` against `num_ctx`, and for Anthropic a bound of 1.0 against `max_prompt_tokens`, 100,000, where no silent truncation happens | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
+| The prompt budget is checked before the model call, using `target_chunk_tokens` from the index, and a `prompt_eval_count` at `num_ctx` fails the query | Ollama shortens an over-long prompt without an error, so the service must not answer from a partial prompt | The 512-token allowance covers the instructions and question, and Ollama still truncates silently and reports `prompt_eval_count` | Review needed: the budget now counts each passage as the index's `max_chunk_chars` divided by `llm.ollama.chars_per_token`, the answer model's ratio, since `target_chunk_tokens` no longer exists. Each provider now has its own ratio and limit: Ollama's measured `llm.ollama.chars_per_token` against `num_ctx`, and for Anthropic a bound of 1.0 against `max_prompt_tokens`, 100,000, where no silent truncation happens | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `QueryErrorCode` values are retired when removed, never reused or renumbered, since the v0.1.0 release | Once a release exists, callers outside the repository can depend on the values. Before v0.1.0 no outside caller did, so values were renumbered to stay consecutive | Callers outside the repository may store or compare the numeric values, so the codes stay part of the public interface | Current | v0.2.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | Ollama loads the model on demand, and a load of at least 500 ms marks a cold start | A preliminary check would add a call to every query, and the request already reports its load time | Measured loads stay far from 500 ms: about 2 ms warm and 4,852 ms cold. `keep_alive` stays at Ollama's default | Review needed: by default the answer comes from Anthropic's API, which has no load time, so a cold start is reported only for an Ollama answer model | v0.1.0 | [add-answer-generation design](openspec/changes/archive/2026-11-07-add-answer-generation/design.md) |
 | `scripts/update_architecture.py` enforces the pinned model by checking `modelUsage` after a headless run | A skill's `model` field fails open when a policy blocks the model, and a fallback model can take over | Claude Code skills still can't refuse to run on a model mismatch. A helper model may still appear in `modelUsage`, but with less output | Superseded by [simplify-architecture-updates](openspec/changes/archive/2026-12-05-simplify-architecture-updates/design.md) | v0.1.0 | [add-architecture-generator design](openspec/changes/archive/2026-11-07-add-architecture-generator/design.md) |
@@ -1500,10 +1662,10 @@ Nothing imports it.
 | `replaced_by` names the RFC with the latest publication month among those whose `Obsoletes:` header names the obsolete RFC, with a tie going to the lowest number | Anyone can apply the rule from the headers alone, and two labelers agree. Following the section's subject would make every label a judgment call | Nothing reads `replaced_by` in scoring yet, and it's checked only in review, not against the headers | New | - | [expand-golden-question-set design](openspec/changes/archive/2026-11-25-expand-golden-question-set/design.md) |
 | `GenerationResult` and `QueryResponse` gain `answer_rejected: bool`, leaving `found`, `answer` and `citations` as they were | Existing callers see no change, and a blank found answer to an out-of-corpus question isn't scored as a correct abstention. A three-way outcome in place of `found` would break callers | Callers only need to know that an answer was rejected, not its text | New | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
 | Answer scoring gets each question's retrieval rank from its own search, and blames retrieval for a miss when the rank is above `retrieval.limit` | Search is deterministic and `query()` sends the first `retrieval.limit` results of the same search, so `query()` needs no evaluation hooks | `query()` keeps searching exactly as `search` does with the same query text, and a second search per question stays cheap next to generation | Review needed: answer scoring and `query()` now both retrieve through `retriever.retrieve`, by vector search with status-aware ranking, rather than `search` | - | [score-answer-citations design](openspec/changes/archive/2026-11-28-score-answer-citations/design.md) |
-| Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | New | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
+| Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | Review needed: a question can now list up to five key facts, and a `partial` question's gap is graded as one more fact | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | Review needed: the bar is now measured on the v0.4.0 rescore's 259 hand-graded facts, 24 of them contradicted, and a judge must pass it in two runs. A hosted judge, which has no digest, is calibrated again when the provider reports a new model version | v0.4.0 | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
-| Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
+| Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings. The owner confirmed at the v0.5.0 check that there will be no GPU node in the cloud, so the 17.0 ms a question measured on an RTX 4090 doesn't hold where it will be served | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it. Ollama now serves only the embedding model by default, from its own `[ollama]` section, and the answer model too only when `llm.provider` is `ollama` | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
@@ -1515,4 +1677,4 @@ Nothing imports it.
 
 ---
 
-Checked against the code for release v0.4.0.
+Checked against the code for release v0.5.0.
