@@ -1,8 +1,10 @@
 """Answer with Claude through Anthropic's API, as an :class:`~rfc_qa.generation.answer_generator.AnswerModel`.
 
-The request is the one change 7 measured when it chose ``claude-haiku-5-5``: thinking off, the
-configured effort, no temperature, and the answer schema as strict structured output. The key comes
-from ``ANTHROPIC_API_KEY`` and never appears in a message, a log record or a ``repr``.
+A query's request is the one change 7 measured when it chose ``claude-haiku-5-5``: thinking off, the
+configured effort, no temperature, and the answer schema as strict structured output. An answer
+without the RFCs has a second request, the same settings with the question alone: no system prompt
+and no schema. The key comes from ``ANTHROPIC_API_KEY`` and never appears in a message, a log record
+or a ``repr``.
 
 The SDK takes over a second to import, so it's imported only when a client is built. Choosing the
 Ollama provider, or searching, never loads it.
@@ -10,11 +12,11 @@ Ollama provider, or searching, never loads it.
 
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError
-from rfc_qa.generation.answer_generator import ModelReply
+from rfc_qa.generation.answer_generator import ModelReply, PlainReply
 
 ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
 
@@ -82,7 +84,7 @@ class AnthropicModel:
     def request(
         self, messages: list[dict[str, str]], schema: Mapping[str, Any], max_tokens: int
     ) -> dict[str, Any]:
-        """The keyword arguments of the one ``messages.create`` call for ``messages``."""
+        """The keyword arguments of a query's one ``messages.create`` call for ``messages``."""
         roles = [message["role"] for message in messages]
         if roles != ["system", "user"]:
             raise ValueError(f"Expected a system and a user message, got {roles}.")
@@ -99,7 +101,32 @@ class AnthropicModel:
         }
 
     def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
-        request = self.request(messages, schema, max_tokens)
+        response, elapsed_ms = self._send(self.request(messages, schema, max_tokens))
+        if getattr(response, "stop_reason", None) == "max_tokens":
+            raise ModelResponseError(
+                f"The answer reached the {max_tokens}-token limit (llm.max_answer_tokens) and was cut off."
+            )
+        return self._reply(response, elapsed_ms)
+
+    def plain_request(self, question: str, max_tokens: int) -> dict[str, Any]:
+        """The keyword arguments of the one ``messages.create`` call for an answer without the RFCs."""
+        return {
+            "model": self.settings.model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": question}],
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": self.settings.effort},
+        }
+
+    def answer_plain(self, question: str, max_tokens: int) -> PlainReply:
+        response, elapsed_ms = self._send(self.plain_request(question, max_tokens))
+        reply = self._reply(response, elapsed_ms)
+        stop_reason = getattr(response, "stop_reason", None)
+        if not reply.text.strip():
+            raise ModelResponseError(f"Anthropic's reply has no text (stop reason {stop_reason}).")
+        return PlainReply(**asdict(reply), cut_off=stop_reason == "max_tokens")
+
+    def _send(self, request: dict[str, Any]) -> tuple[Any, int]:
         start = time.perf_counter()
         try:
             response = self._client.messages.create(**request)
@@ -109,15 +136,10 @@ class AnthropicModel:
                 raise
             # from None: the SDK's exception holds the request, so it stays out of any traceback.
             raise failure from None
-        elapsed_ms = round((time.perf_counter() - start) * 1000)
-        return self._reply(response, max_tokens, elapsed_ms)
+        return response, round((time.perf_counter() - start) * 1000)
 
-    def _reply(self, response: Any, max_tokens: int, elapsed_ms: int) -> ModelReply:
+    def _reply(self, response: Any, elapsed_ms: int) -> ModelReply:
         stop_reason = getattr(response, "stop_reason", None)
-        if stop_reason == "max_tokens":
-            raise ModelResponseError(
-                f"The answer reached the {max_tokens}-token limit (llm.max_answer_tokens) and was cut off."
-            )
         if stop_reason == "refusal":
             raise ModelResponseError(f"The model {self.settings.model!r} declined to answer the question.")
         texts = [block.text for block in response.content or [] if getattr(block, "type", None) == "text"]

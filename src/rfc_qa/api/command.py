@@ -40,6 +40,16 @@ def _slots(text: str) -> int:
     return value
 
 
+def _answers(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {value}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     default_data_dir = paths.default_data_dir()
     parser = argparse.ArgumentParser(description="Serve the HTTP API that answers questions about RFCs.")
@@ -61,6 +71,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Questions worked on at once, from 1 to "
         f"{limits.MAX_IN_FLIGHT_LIMIT}. A question past it gets BUSY at once. Defaults to "
         f"{limits.DEFAULT_MAX_IN_FLIGHT}.",
+    )
+    parser.add_argument(
+        "--memory-answers",
+        type=_answers,
+        metavar="N",
+        default=limits.DEFAULT_MEMORY_ANSWERS,
+        help="Answers without the RFCs this server run makes at most, for information, each of them a "
+        f"model call that may be paid. 0 turns them off. Defaults to {limits.DEFAULT_MEMORY_ANSWERS}.",
     )
     parser.add_argument(
         "--config-dir",
@@ -126,6 +144,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         data_dir=data_dir.path,
         timeout_seconds=args.timeout,
         max_in_flight=args.max_in_flight,
+        memory_answers=args.memory_answers,
     )
     uvicorn.run(app, host=args.host, port=args.port, access_log=False)
     return 0

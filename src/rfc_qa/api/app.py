@@ -1,4 +1,5 @@
-"""The FastAPI application: ``POST /api/query``, ``/healthz`` and ``/readyz``.
+"""The FastAPI application: ``POST /api/query``, ``/healthz`` and ``/readyz``, and, only when turned
+on, ``POST /api/query/{query_id}/without-rfcs``.
 
 Every question is answered by :func:`rfc_qa.query.query`, unchanged, in a worker thread, so that one
 visitor's wait for a model never holds up another's. A question waits at most ``timeout_seconds``
@@ -10,6 +11,10 @@ A response never carries ``query()``'s detailed failure message, which can name 
 configuration and a provider's reply. The visitor gets the error code's name and a fixed message,
 and the request log keeps the detail under the request's ID. That holds for every response to an
 ``/api`` route: a body over the byte cap, a route or method the API doesn't have, and a bug.
+
+With ``memory_answers`` above 0, the server remembers found answers' questions for a short time, and
+answers one of them without the RFCs when it's named by its ID, at most that many times a run. That
+path never takes question text from the request, and is the only one that doesn't call ``query()``.
 """
 
 import asyncio
@@ -32,8 +37,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rfc_qa import embedding, paths
 from rfc_qa.api import limits
+from rfc_qa.api.recent import RecentAnswers
 from rfc_qa.errors import ConfigError, RfcQaError
-from rfc_qa.generation.answer_generator import AnswerModel
+from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
+from rfc_qa.memory_answer import MemoryAnswer, answer_without_rfcs
 from rfc_qa.query import (
     OLLAMA,
     QueryConfig,
@@ -67,6 +74,9 @@ ErrorCode = Literal[
     "METHOD_NOT_ALLOWED",
     "INTERNAL_ERROR",
 ]
+# The codes of the route for answers without the RFCs. Its two own aren't in ErrorCode, so that the
+# schema is the same as ever while that route is off.
+MemoryErrorCode = Literal[ErrorCode, "ANSWER_NOT_AVAILABLE", "MEMORY_LIMIT_REACHED"]
 
 EMPTY_QUESTION = "The question is empty."
 QUESTION_TOO_LONG = f"The question is longer than {limits.QUESTION_MAX_CHARS} characters."
@@ -76,6 +86,8 @@ BUSY = "The server is busy. Try again in a moment."
 NOT_FOUND = "The API has no such route."
 METHOD_NOT_ALLOWED = "This route doesn't accept that method."
 INTERNAL_ERROR = "Something went wrong on the server."
+ANSWER_NOT_AVAILABLE = "There's no recent answer with that ID to compare."
+MEMORY_LIMIT_REACHED = "The server has used up its answers without the RFCs."
 
 # The routing errors an /api route answers with the error body; any other keeps FastAPI's.
 ROUTING_ERRORS: dict[int, tuple[ErrorCode, str]] = {
@@ -148,6 +160,30 @@ class ErrorBody(BaseModel):
     error: ErrorDetail
 
 
+class MemoryAnswerBody(BaseModel):
+    """An answer without the RFCs, for information: it has no sources, isn't checked and may be
+    wrong. Show it as text, never as HTML. ``query_id`` is the earlier answer's ID, and ``cut_off``
+    is whether the text was cut off at the answer limit."""
+
+    id: str
+    query_id: str
+    answer: str
+    cut_off: bool
+    timings: TimingsBody
+
+
+class MemoryErrorDetail(BaseModel):
+    code: MemoryErrorCode
+    message: str
+
+
+class MemoryErrorBody(BaseModel):
+    """A failure of a request for an answer without the RFCs."""
+
+    id: str
+    error: MemoryErrorDetail
+
+
 class Readiness(BaseModel):
     """Whether the server can answer now, and each check's result: ``ok`` or a fixed word."""
 
@@ -164,6 +200,7 @@ class _Server:
     answer_model: AnswerModel | None
     timeout_seconds: float
     slots: asyncio.Semaphore
+    memory_model: MemoryModel | None = None
     # Work that outlived its request but is still running, kept so its tasks aren't garbage collected.
     running: set["asyncio.Task[Any]"] = field(default_factory=set)
     # The readiness check in progress, which every probe shares, and the results it has so far.
@@ -206,16 +243,19 @@ def log_request(
     *,
     question: str | None,
     response: QueryResponse | None = None,
+    timings: Timings | None = None,
     error_code: str | None = None,
     error_detail: str | None = None,
     late: bool = False,
 ) -> None:
     """Write the request log's line for one request, as one JSON object. At most
-    ``QUESTION_MAX_CHARS`` characters of the question are kept; ``question_chars`` is its length."""
+    ``QUESTION_MAX_CHARS`` characters of the question are kept; ``question_chars`` is its length.
+    A ``response`` gives the timings and the error; a request that has none passes them itself."""
     if response is not None and not response.success and response.error_code is not None:
         error_code = response.error_code.name
     if response is not None:
         error_detail = response.error_string
+        timings = response.timings
     line = {
         "id": request_id,
         "method": request.method,
@@ -228,7 +268,7 @@ def log_request(
         "answer_rejected": response.answer_rejected if response is not None else False,
         "question": question[: limits.QUESTION_MAX_CHARS] if question is not None else None,
         "question_chars": len(question) if question is not None else None,
-        **_timing_fields(response.timings if response is not None else None),
+        **_timing_fields(timings),
     }
     request_logger.info("%s", json.dumps(line, ensure_ascii=False))
 
@@ -242,8 +282,38 @@ def error_response(
     )
 
 
+def memory_error_response(
+    request_id: str, status: int, code: MemoryErrorCode, message: str, **headers: str
+) -> JSONResponse:
+    body = MemoryErrorBody(id=request_id, error=MemoryErrorDetail(code=code, message=message))
+    return JSONResponse(
+        body.model_dump(), status_code=status, headers={"X-Request-ID": request_id, **headers}
+    )
+
+
+def _timings_body(timings: Timings | None) -> TimingsBody:
+    timings = timings or Timings(total_ms=0)
+    return TimingsBody(
+        total_ms=timings.total_ms,
+        retrieval_ms=timings.retrieval_ms,
+        generation_ms=timings.generation_ms,
+        prompt_tokens=timings.prompt_tokens,
+        answer_tokens=timings.answer_tokens,
+    )
+
+
+def memory_answer_response(request_id: str, query_id: str, result: MemoryAnswer) -> JSONResponse:
+    body = MemoryAnswerBody(
+        id=request_id,
+        query_id=query_id,
+        answer=result.answer or "",
+        cut_off=result.cut_off,
+        timings=_timings_body(result.timings),
+    )
+    return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
+
+
 def answer_response(request_id: str, response: QueryResponse) -> JSONResponse:
-    timings = response.timings or Timings(total_ms=0)
     body = AnswerBody(
         id=request_id,
         found=bool(response.found),
@@ -260,13 +330,7 @@ def answer_response(request_id: str, response: QueryResponse) -> JSONResponse:
             )
             for c in response.citations
         ],
-        timings=TimingsBody(
-            total_ms=timings.total_ms,
-            retrieval_ms=timings.retrieval_ms,
-            generation_ms=timings.generation_ms,
-            prompt_tokens=timings.prompt_tokens,
-            answer_tokens=timings.answer_tokens,
-        ),
+        timings=_timings_body(response.timings),
     )
     return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
 
@@ -401,12 +465,132 @@ def _readiness(server: _Server, checks: dict[str, str]) -> None:
             checks["answer_model"] = "no_key"
 
 
+async def _compare(server: _Server, recent: RecentAnswers, query_id: str, request: Request) -> JSONResponse:
+    """Answer a remembered question without the RFCs.
+
+    From the lookup to storing the task nothing awaits, apart from taking a slot known to be free,
+    which doesn't suspend. So two requests can't both start the last call, or two for one ID.
+    """
+    request_id = new_request_id()
+    entry = recent.get(query_id)
+    if entry is None:
+        code: MemoryErrorCode = "ANSWER_NOT_AVAILABLE"
+        log_request(request_id, request, 404, "failed", question=None, error_code=code)
+        return memory_error_response(request_id, 404, code, ANSWER_NOT_AVAILABLE)
+    question = entry.question
+    if entry.saved is not None:
+        log_request(request_id, request, 200, "saved", question=question)
+        return memory_answer_response(request_id, query_id, entry.saved)
+
+    task = entry.task
+    started_call = task is None
+    timed_out = False
+    if task is None:
+        # The limit before the slot: BUSY invites a retry, which couldn't work once it's used up.
+        if recent.used_up:
+            code = "MEMORY_LIMIT_REACHED"
+            log_request(request_id, request, 503, "limited", question=question, error_code=code)
+            return memory_error_response(request_id, 503, code, MEMORY_LIMIT_REACHED)
+        if server.slots.locked():
+            log_request(request_id, request, 503, "busy", question=question, error_code="BUSY")
+            return memory_error_response(
+                request_id, 503, "BUSY", BUSY, **{"Retry-After": str(limits.RETRY_AFTER_SECONDS)}
+            )
+        await server.slots.acquire()
+        # Never taken back: a call that failed, or that nobody waited for, may still have been billed.
+        recent.calls += 1
+
+        def finished(done: "asyncio.Task[MemoryAnswer]") -> None:
+            # Added before any request waits on the task, so it runs before any of them resumes.
+            server.slots.release()
+            server.running.discard(done)
+            entry.task = None
+            if done.cancelled():
+                return
+            exc = done.exception()
+            result = done.result() if exc is None else None
+            if result is not None and result.success:
+                entry.saved = result
+            if timed_out:
+                _log_call(request_id, request, 504, question, result, exc, late=True)
+
+        task = asyncio.ensure_future(
+            run_in_threadpool(
+                answer_without_rfcs, question, config_dir=server.config_dir, model=server.memory_model
+            )
+        )
+        entry.task = task
+        server.running.add(task)
+        task.add_done_callback(finished)
+
+    try:
+        # shield: one visitor's deadline doesn't cancel the call that others may be waiting for.
+        result = await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
+    except Exception:
+        # The deadline only if the work is still going: the work can raise a TimeoutError itself.
+        if not task.done():
+            timed_out = True
+            log_request(request_id, request, 504, "timed_out", question=question, error_code="TIMED_OUT")
+            return memory_error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
+        bug = task.exception()
+        if bug is not None:
+            # answer_without_rfcs() reports every expected failure in its result, so this is a bug.
+            _log_call(request_id, request, 500, question, None, bug)
+            return memory_error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
+        result = task.result()  # It ended just as the deadline passed.
+
+    if result.success:
+        if started_call:
+            _log_call(request_id, request, 200, question, result)
+        else:
+            log_request(request_id, request, 200, "saved", question=question)
+        return memory_answer_response(request_id, query_id, result)
+    failure = result.error_code or QueryErrorCode.CONFIG_INVALID
+    status, message = QUERY_ERRORS[failure]
+    _log_call(request_id, request, status, question, result, with_timings=started_call)
+    return memory_error_response(request_id, status, cast(ErrorCode, failure.name), message)
+
+
+def _log_call(
+    request_id: str,
+    request: Request,
+    status: int,
+    question: str,
+    result: MemoryAnswer | None,
+    exc: BaseException | None = None,
+    *,
+    with_timings: bool = True,
+    late: bool = False,
+) -> None:
+    """The request log's line for how a call for an answer without the RFCs ended. Only the request
+    that started the call gives its timings, so that adding up the log counts each paid call once."""
+    error_code = error_detail = None
+    if exc is not None:
+        error_code, error_detail = "INTERNAL_ERROR", _traceback(exc)
+    elif result is not None and not result.success:
+        error_code = result.error_code.name if result.error_code is not None else None
+        error_detail = result.error_string
+    log_request(
+        request_id,
+        request,
+        status,
+        "answered" if result is not None and result.success else "failed",
+        question=question,
+        timings=result.timings if result is not None and with_timings else None,
+        error_code=error_code,
+        error_detail=error_detail,
+        late=late,
+    )
+
+
 def create_app(
     config_dir: str | None = None,
     data_dir: str | None = None,
     answer_model: AnswerModel | None = None,
     timeout_seconds: float | None = None,
     max_in_flight: int | None = None,
+    memory_answers: int | None = None,
+    memory_model: MemoryModel | None = None,
 ) -> FastAPI:
     """Build the API's application.
 
@@ -415,8 +599,13 @@ def create_app(
     for an answer, and ``max_in_flight`` how many questions are worked on at once. Each defaults to
     the value in :mod:`rfc_qa.api.limits`.
 
-    Raises :class:`ValueError` for a timeout that isn't a positive finite number, or a cap that isn't
-    a whole number from 1 to ``limits.MAX_IN_FLIGHT_LIMIT``, as ``rfc-serve``'s flags do.
+    ``memory_answers`` is how many answers without the RFCs the application makes in its life. At
+    0, the default, there's no route for them and nothing is remembered. ``memory_model`` gives
+    those answers in place of the configured model, as ``answer_model`` does a question's.
+
+    Raises :class:`ValueError` for a timeout that isn't a positive finite number, a cap that isn't
+    a whole number from 1 to ``limits.MAX_IN_FLIGHT_LIMIT``, or ``memory_answers`` that isn't a
+    whole number of 0 or more, as ``rfc-serve``'s flags do.
     """
     timeout = limits.DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     cap = limits.DEFAULT_MAX_IN_FLIGHT if max_in_flight is None else max_in_flight
@@ -427,12 +616,17 @@ def create_app(
         raise ValueError(
             f"max_in_flight must be a whole number from 1 to {limits.MAX_IN_FLIGHT_LIMIT}, not {cap!r}"
         )
+    allowed = limits.DEFAULT_MEMORY_ANSWERS if memory_answers is None else memory_answers
+    if isinstance(allowed, bool) or not isinstance(allowed, int) or allowed < 0:
+        raise ValueError(f"memory_answers must be a whole number of 0 or more, not {allowed!r}")
+    recent = RecentAnswers(allowed) if allowed else None
     server = _Server(
         config_dir=config_dir,
         data_dir=data_dir,
         answer_model=answer_model,
         timeout_seconds=float(timeout),
         slots=asyncio.Semaphore(cap),
+        memory_model=memory_model,
     )
     app = FastAPI(
         title="rfc-qa",
@@ -555,11 +749,30 @@ def create_app(
 
         if response.success:
             log_request(request_id, request, 200, outcome(response), question=question, response=response)
-            return answer_response(request_id, response)
+            answer = answer_response(request_id, response)
+            # Only here, so that a declined answer, a failure or a late answer is never remembered.
+            if recent is not None and response.found:
+                recent.remember(request_id, question)
+            return answer
         code = response.error_code or QueryErrorCode.CONFIG_INVALID
         status, message = QUERY_ERRORS[code]
         log_request(request_id, request, status, "failed", question=question, response=response)
         return error_response(request_id, status, cast(ErrorCode, code.name), message)
+
+    if recent is not None:
+        memory_errors: dict[int | str, dict[str, Any]] = {
+            status: {"model": MemoryErrorBody} for status in (400, 404, 500, 502, 503, 504)
+        }
+
+        @app.post(
+            "/api/query/{query_id}/without-rfcs", response_model=MemoryAnswerBody, responses=memory_errors
+        )
+        async def ask_without_rfcs(query_id: str, request: Request) -> JSONResponse:
+            """Answer an earlier found answer's question from the model's memory alone, for information.
+
+            Takes no body: the question is the one the server remembers under the answer's ID. Each
+            new call may be paid, and counts toward the server's limit."""
+            return await _compare(server, recent, query_id, request)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

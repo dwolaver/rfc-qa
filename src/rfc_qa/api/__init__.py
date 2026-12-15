@@ -8,7 +8,7 @@ the application is built, so that ``rfc-serve`` can say which extra to install w
 from typing import TYPE_CHECKING
 
 from rfc_qa.api.command import main
-from rfc_qa.generation.answer_generator import AnswerModel
+from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -22,6 +22,8 @@ def create_app(
     answer_model: AnswerModel | None = None,
     timeout_seconds: float | None = None,
     max_in_flight: int | None = None,
+    memory_answers: int | None = None,
+    memory_model: MemoryModel | None = None,
 ) -> "FastAPI":
     """Build the API's FastAPI application. See :func:`rfc_qa.api.app.create_app`."""
     from rfc_qa.api import app
@@ -32,4 +34,6 @@ def create_app(
         answer_model=answer_model,
         timeout_seconds=timeout_seconds,
         max_in_flight=max_in_flight,
+        memory_answers=memory_answers,
+        memory_model=memory_model,
     )

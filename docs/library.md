@@ -30,6 +30,37 @@ in the order first cited. Each `Citation` has seven fields:
 `query(question, config_dir=..., data_dir=...)` takes either directory ahead of its variable, which
 otherwise chooses it as described in [Configuration](configuration.md).
 
+## Answering without the RFCs
+
+`rfc_qa.memory_answer.answer_without_rfcs()` shows what the configured model says about a question
+from its memory alone, to compare with `query()`'s answer. **It's for information only: it has no
+sources, nothing checks it, and it may be wrong.**
+
+```python
+from rfc_qa.memory_answer import answer_without_rfcs
+
+result = answer_without_rfcs("What does a 404 status code mean?")
+if result.success:
+    print(result.answer, "[cut off]" if result.cut_off else "")
+```
+
+The model is sent the question as given and nothing else: no system prompt, no passages and no
+answer schema. The provider, the model and the answer limit, `llm.max_answer_tokens`, come from the
+query configuration, read on each call. The index isn't read and nothing is embedded. With the
+default provider each call is paid, and needs `ANTHROPIC_API_KEY` as `query()` does.
+
+The `MemoryAnswer` returned has:
+
+- `success`, and on success `answer`, the model's text. It may be Markdown or any other text, so
+  show it as text, never as HTML.
+- `cut_off`, true when the model was stopped at the answer limit. Without instructions to be brief
+  that can happen often, so it isn't an error here, though it is for `query()`.
+- `timings`, as for a query, with `retrieval_ms` always `None`.
+- on failure, `error_code` and `error_string`, as for a query.
+
+`answer_without_rfcs(question, config_dir=..., model=...)` also takes a model to answer in place of
+the configured one: a `MemoryModel` from `rfc_qa.generation.answer_generator`.
+
 ## Handling errors
 
 The library never prints. A failure caused by the user, the configuration or the environment raises
@@ -43,9 +74,10 @@ A mistake in the calling code raises the built-in `TypeError` or `ValueError` in
 `except RfcQaError` doesn't catch. For example, `download_rfc("9110", ...)` raises `TypeError`, and
 `download_rfc(0, ...)` raises `ValueError`.
 
-`query()` is the exception. It returns a `QueryResponse` for every expected failure, with an
-`error_code` and the error's message as its `error_string`, and only raises `TypeError` for a query
-that isn't a string. An empty query is user input, so it's returned as `INVALID_QUERY`.
+`query()` and `answer_without_rfcs()` are the exceptions. Each returns its result, a `QueryResponse`
+or a `MemoryAnswer`, for every expected failure, with an `error_code` and the error's message as its
+`error_string`, and only raises `TypeError` for a question that isn't a string. An empty question is
+user input, so it's returned as `INVALID_QUERY`.
 
 ```python
 from rfc_qa.errors import IndexUnavailableError

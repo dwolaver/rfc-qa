@@ -41,6 +41,13 @@ All notable changes to this project are recorded here. The format follows
   answers and the run files answer scoring writes. A link opens at the section where the page has
   an anchor for it, and otherwise at the top of the document. The index needn't be rebuilt. See
   [Using the library](docs/library.md#asking-a-question).
+- Answers without the RFCs, for information: the configured model's answer to a question from its
+  memory alone, with no passages, system prompt or answer format. They have no sources, aren't
+  checked and may be wrong. In the library it's `rfc_qa.memory_answer.answer_without_rfcs`. In the
+  API it's switched off by default: `rfc-serve --memory-answers N` adds
+  `POST /api/query/{id}/without-rfcs`, which answers a found answer's question by that answer's ID
+  for 15 minutes, with at most N model calls in one run of the server. Each call may be paid. See
+  [The HTTP API](docs/api.md#answers-without-the-rfcs).
 
 ### Changed
 

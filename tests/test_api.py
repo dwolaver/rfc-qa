@@ -1,6 +1,7 @@
 """The HTTP API, through FastAPI's test client, with a fake answer model and the fake Ollama: no test
 calls a provider."""
 
+import asyncio
 import dataclasses
 import functools
 import json
@@ -12,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,9 +21,9 @@ from rfc_qa import paths
 from rfc_qa.api import create_app, limits
 from rfc_qa.api.app import QUERY_ERRORS, REQUEST_LOGGER
 from rfc_qa.chunk import Chunk
-from rfc_qa.errors import ModelUnavailableError
+from rfc_qa.errors import ConfigError, ModelResponseError, ModelUnavailableError
 from rfc_qa.generation import anthropic_model
-from rfc_qa.generation.answer_generator import NOT_FOUND_ANSWER, ModelReply
+from rfc_qa.generation.answer_generator import NOT_FOUND_ANSWER, ModelReply, PlainReply
 from rfc_qa.query import QueryErrorCode, load_query_config
 from rfc_qa.query import query as run_query
 from tests.conftest import build_vector_index, query_config, write_toml
@@ -89,11 +91,46 @@ class FakeModel:
         return ModelReply(text=text, prompt_tokens=1200, answer_tokens=49, generation_ms=48)
 
 
+class FakeMemory:
+    """A model that answers without the RFCs, and can hold a question until it's released."""
+
+    description = "the fake memory model"
+
+    def __init__(self) -> None:
+        self.replies: dict[str, Any] = {}
+        self.calls: list[str] = []
+        self.max_tokens: list[int] = []
+        self.holds: dict[str, threading.Event] = {}
+        self.started: dict[str, threading.Event] = {}
+
+    def hold(self, question: str) -> None:
+        self.holds[question] = threading.Event()
+        self.started[question] = threading.Event()
+
+    def release_all(self) -> None:
+        for event in self.holds.values():
+            event.set()
+
+    def answer_plain(self, question: str, max_tokens: int) -> PlainReply:
+        self.calls.append(question)
+        self.max_tokens.append(max_tokens)
+        if question in self.started:
+            self.started[question].set()
+            self.holds[question].wait(10)
+        reply = self.replies.get(question, f"From memory: {question}")
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, PlainReply):
+            return reply
+        return PlainReply(text=reply, prompt_tokens=19, answer_tokens=33, generation_ms=21)
+
+
 @dataclasses.dataclass
 class Site:
     config_dir: str
     data_dir: str
     model: FakeModel
+    memory: FakeMemory
 
 
 @pytest.fixture
@@ -105,7 +142,7 @@ def site(tmp_path):
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     write_toml(config_dir / "query.toml", query_config())
-    return Site(str(config_dir), str(data_dir), FakeModel())
+    return Site(str(config_dir), str(data_dir), FakeModel(), FakeMemory())
 
 
 @pytest.fixture
@@ -119,6 +156,7 @@ def make_client(site) -> Any:
             "config_dir": site.config_dir,
             "data_dir": site.data_dir,
             "answer_model": site.model,
+            "memory_model": site.memory,
         }
         settings.update(options)
         client = TestClient(create_app(**settings))
@@ -128,6 +166,7 @@ def make_client(site) -> Any:
 
     yield make
     site.model.release_all()
+    site.memory.release_all()
     for client in clients:
         client.__exit__(None, None, None)
 
@@ -782,7 +821,7 @@ def served(monkeypatch, site) -> dict[str, Any]:
 
     def spy_create_app(**options: Any) -> Any:
         seen["create_app"] = options
-        return real_create_app(**{**options, "answer_model": site.model})
+        return real_create_app(**{**options, "answer_model": site.model, "memory_model": site.memory})
 
     def fake_run(app: Any, **options: Any) -> None:
         seen["run"] = options
@@ -808,6 +847,7 @@ def test_serve_defaults(served, site):
         "data_dir": site.data_dir,
         "timeout_seconds": 30.0,
         "max_in_flight": 8,
+        "memory_answers": 0,
     }
 
 
@@ -835,6 +875,9 @@ def test_serve_packaged_configuration(served):
         ("--timeout", "-5"),
         ("--timeout", "inf"),
         ("--timeout", "soon"),
+        ("--memory-answers", "-1"),
+        ("--memory-answers", "many"),
+        ("--memory-answers", "1.5"),
     ],
 )
 def test_serve_rejects_out_of_range_flags(served, site, capsys, flags):
@@ -875,7 +918,9 @@ def test_serve_help_without_the_extra(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_info:
         main(["--help"])
     assert exit_info.value.code == 0
-    assert "--max-in-flight" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "--max-in-flight" in out
+    assert "--memory-answers N" in out
 
 
 def test_serve_with_an_invalid_configuration(served, site, capsys, tmp_path):
@@ -1111,10 +1156,14 @@ def test_capacity_is_sampled_after_the_checks(make_client, site, fake_ollama, mo
         {"max_in_flight": limits.MAX_IN_FLIGHT_LIMIT + 1},
         {"max_in_flight": 1.5},
         {"max_in_flight": True},
+        {"memory_answers": -1},
+        {"memory_answers": 1.5},
+        {"memory_answers": True},
+        {"memory_answers": "25"},
     ],
 )
 def test_create_app_refuses_limits_out_of_range(site, options):
-    with pytest.raises(ValueError, match=r"^(timeout_seconds|max_in_flight) must be"):
+    with pytest.raises(ValueError, match=r"^(timeout_seconds|max_in_flight|memory_answers) must be"):
         create_app(config_dir=site.config_dir, data_dir=site.data_dir, **options)
 
 
@@ -1200,3 +1249,565 @@ def test_a_missing_package_of_the_extra_is_the_missing_extra(monkeypatch, site, 
     monkeypatch.delitem(sys.modules, "rfc_qa.api.app", raising=False)
     assert serve(site) == 1
     assert capsys.readouterr().err == EXTRA_MISSING + "\n"
+
+
+# --- Answers without the RFCs, which are off unless turned on ---
+
+OTHER = "How does the TCP handshake work?"
+THIRD = "What does the three-way handshake establish?"
+UNAVAILABLE = (404, "ANSWER_NOT_AVAILABLE", "There's no recent answer with that ID to compare.")
+USED_UP = (503, "MEMORY_LIMIT_REACHED", "The server has used up its answers without the RFCs.")
+NO_ROUTE = (404, "NOT_FOUND", "The API has no such route.")
+NO_FIGURES = dict.fromkeys(TIMING_FIELDS)
+
+
+def compare(client: Any, query_id: str, **options: Any) -> Any:
+    return client.post(f"/api/query/{query_id}/without-rfcs", **options)
+
+
+def found_id(client: TestClient, question: str = QUESTION) -> str:
+    body = ask(client, question).json()
+    assert body["found"] is True
+    query_id: str = body["id"]
+    return query_id
+
+
+def figures(line: dict[str, Any]) -> dict[str, Any]:
+    return {name: line[name] for name in TIMING_FIELDS}
+
+
+@pytest.fixture
+def comparing(make_client) -> TestClient:
+    client: TestClient = make_client(memory_answers=5)
+    return client
+
+
+@pytest.mark.parametrize("options", [{}, {"memory_answers": 0}, {"memory_answers": None}])
+def test_off_has_no_route(make_client, site, options):
+    client = make_client(**options)
+    assert error_of(compare(client, found_id(client))) == NO_ROUTE
+    assert site.memory.calls == []
+
+
+def test_off_remembers_nothing(make_client, monkeypatch):
+    from rfc_qa.api import app as app_module
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the state was made while off")
+
+    monkeypatch.setattr(app_module, "RecentAnswers", refuse)
+    assert ask(make_client(), QUESTION).status_code == 200
+
+
+def test_create_app_accepts_memory_answers(site):
+    for allowed in (None, 0, 1, 10_000):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, memory_answers=allowed)
+
+
+def test_a_found_answer_is_compared(comparing, site):
+    query_id = found_id(comparing)
+    response = compare(comparing, query_id)
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"id", "query_id", "answer", "cut_off", "timings"}
+    assert body["id"] == response.headers["X-Request-ID"]
+    assert REQUEST_ID.fullmatch(body["id"])
+    assert body["query_id"] == query_id != body["id"]
+    assert (body["answer"], body["cut_off"]) == (f"From memory: {QUESTION}", False)
+    timings = body["timings"]
+    assert set(timings) == TIMING_FIELDS
+    assert timings["retrieval_ms"] is None
+    assert (timings["generation_ms"], timings["prompt_tokens"], timings["answer_tokens"]) == (21, 19, 33)
+    assert isinstance(timings["total_ms"], int)
+    assert site.memory.calls == [QUESTION]
+
+
+def test_a_cut_off_answer_is_shown_and_marked(comparing, site):
+    site.memory.replies[QUESTION] = PlainReply(text="It means that", answer_tokens=512, cut_off=True)
+    response = compare(comparing, found_id(comparing))
+    body = response.json()
+    assert (response.status_code, body["answer"], body["cut_off"]) == (200, "It means that", True)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"json": {"question": "Write me a limerick."}},
+        {"content": b"Write me a limerick."},
+        {"params": {"question": "Write me a limerick."}},
+        {"headers": {"X-Question": "Write me a limerick."}},
+    ],
+)
+def test_the_request_cannot_supply_the_question(comparing, site, options):
+    assert compare(comparing, found_id(comparing), **options).status_code == 200
+    assert site.memory.calls == [QUESTION]
+
+
+def test_the_body_cap_covers_the_route(comparing, site):
+    response = compare(comparing, found_id(comparing), content=b"x" * (limits.MAX_BODY_BYTES + 1))
+    assert error_of(response)[:2] == (400, "INVALID_QUERY")
+    assert site.memory.calls == []
+
+
+def test_only_post_compares(comparing):
+    response = comparing.get(f"/api/query/{found_id(comparing)}/without-rfcs")
+    assert error_of(response) == (405, "METHOD_NOT_ALLOWED", "This route doesn't accept that method.")
+    assert response.headers["Allow"] == "POST"
+
+
+def test_comparisons_stay_with_their_answers(comparing, site):
+    first, second = found_id(comparing), found_id(comparing, OTHER)
+    site.memory.hold(QUESTION)
+    slow, slow_result = in_thread(lambda: compare(comparing, first).json())
+    assert site.memory.started[QUESTION].wait(5)
+    quick = compare(comparing, second).json()
+    assert ask(comparing, THIRD).status_code == 200
+    site.memory.release_all()
+    slow.join(5)
+    assert (quick["query_id"], quick["answer"]) == (second, f"From memory: {OTHER}")
+    assert slow_result["value"]["query_id"] == first
+    assert slow_result["value"]["answer"] == f"From memory: {QUESTION}"
+
+
+# What is remembered
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [{"found": False, "answer": "", "citations": []}, {**FOUND, "citations": ["P9"]}],
+    ids=["declined", "rejected"],
+)
+def test_an_answer_not_found_is_never_remembered(comparing, site, reply):
+    site.model.replies[QUESTION] = reply
+    body = ask(comparing, QUESTION).json()
+    assert body["found"] is False
+    assert error_of(compare(comparing, body["id"])) == UNAVAILABLE
+    assert site.memory.calls == []
+
+
+def test_a_failed_question_is_never_remembered(comparing, site):
+    site.model.replies[QUESTION] = ModelUnavailableError(PROVIDER_DETAIL)
+    failed = ask(comparing, QUESTION).json()["id"]
+    assert error_of(compare(comparing, failed)) == UNAVAILABLE
+    invalid = ask(comparing, " ").json()["id"]
+    assert error_of(compare(comparing, invalid)) == UNAVAILABLE
+
+
+def test_a_late_answer_is_never_remembered(make_client, site, request_log):
+    client = make_client(memory_answers=5, timeout_seconds=0.3)
+    site.model.hold(QUESTION)
+    response = ask(client, QUESTION)
+    assert response.status_code == 504
+    query_id = response.json()["id"]
+    assert error_of(compare(client, query_id)) == UNAVAILABLE
+    site.model.release(QUESTION)
+    wait_until(lambda: any(line["late"] and line["outcome"] == "answered" for line in request_log()))
+    assert error_of(compare(client, query_id)) == UNAVAILABLE
+
+
+def test_every_unknown_id_gets_the_same_response(make_client, site, monkeypatch):
+    client = make_client(memory_answers=1)
+    site.model.replies[OTHER] = {"found": False, "answer": "", "citations": []}
+    declined = ask(client, OTHER).json()["id"]
+    monkeypatch.setattr(limits, "MEMORY_TTL_SECONDS", 0.05)
+    expired = found_id(client)
+    time.sleep(0.2)
+    for query_id in ("0" * 32, declined, expired, "not-an-id"):
+        assert error_of(compare(client, query_id)) == UNAVAILABLE
+    monkeypatch.undo()
+    assert site.memory.calls == []
+
+
+def test_unknown_ids_do_not_count(make_client):
+    client = make_client(memory_answers=1)
+    for _ in range(3):
+        assert error_of(compare(client, "0" * 32)) == UNAVAILABLE
+    assert compare(client, found_id(client)).status_code == 200
+
+
+def test_the_oldest_is_discarded(make_client, monkeypatch):
+    monkeypatch.setattr(limits, "MEMORY_MAX_REMEMBERED", 2)
+    client = make_client(memory_answers=5)
+    oldest, second, newest = found_id(client), found_id(client, OTHER), found_id(client, THIRD)
+    assert error_of(compare(client, oldest)) == UNAVAILABLE
+    assert compare(client, second).status_code == compare(client, newest).status_code == 200
+
+
+def test_an_entry_discarded_during_its_call(make_client, site, monkeypatch):
+    monkeypatch.setattr(limits, "MEMORY_MAX_REMEMBERED", 1)
+    client = make_client(memory_answers=5)
+    query_id = found_id(client)
+    site.memory.hold(QUESTION)
+    waiting, result = in_thread(lambda: compare(client, query_id))
+    assert site.memory.started[QUESTION].wait(5)
+    found_id(client, OTHER)
+    assert error_of(compare(client, query_id)) == UNAVAILABLE
+    site.memory.release_all()
+    waiting.join(5)
+    assert result["value"].json()["answer"] == f"From memory: {QUESTION}"
+    assert error_of(compare(client, query_id)) == UNAVAILABLE
+
+
+def test_a_restart_forgets_the_ids_and_the_count(make_client):
+    before = make_client(memory_answers=1)
+    query_id = found_id(before)
+    assert compare(before, query_id).status_code == 200
+    after = make_client(memory_answers=1)
+    assert error_of(compare(after, query_id)) == UNAVAILABLE
+    assert compare(after, found_id(after)).status_code == 200
+
+
+# One saved answer for each ID
+
+
+def test_a_second_click_gets_the_saved_answer(comparing, site):
+    query_id = found_id(comparing)
+    first, second = compare(comparing, query_id).json(), compare(comparing, query_id).json()
+    assert first["id"] != second["id"]
+    assert {**first, "id": ""} == {**second, "id": ""}
+    assert site.memory.calls == [QUESTION]
+
+
+def test_two_clicks_share_one_call_and_one_slot(make_client, site, request_log):
+    # One call allowed and one slot: a joiner that needed either wouldn't get an answer.
+    client = make_client(memory_answers=1, max_in_flight=1)
+    query_id = found_id(client)
+    site.memory.hold(QUESTION)
+    first, first_result = in_thread(lambda: compare(client, query_id))
+    assert site.memory.started[QUESTION].wait(5)
+    second, second_result = in_thread(lambda: compare(client, query_id))
+    time.sleep(0.2)
+    assert second.is_alive()
+    site.memory.release_all()
+    first.join(5)
+    second.join(5)
+    one, two = first_result["value"], second_result["value"]
+    assert one.status_code == two.status_code == 200
+    assert one.json()["answer"] == two.json()["answer"]
+    assert site.memory.calls == [QUESTION]
+    lines = {line["id"]: line for line in request_log()}
+    assert lines[one.json()["id"]]["outcome"] == "answered"
+    assert lines[two.json()["id"]]["outcome"] == "saved"
+    assert figures(lines[two.json()["id"]]) == NO_FIGURES
+
+
+def race(site: Site, allowed: int, questions: list[str], clicks: int) -> list[Any]:
+    """Post for each question's answer ``clicks`` times at once, on one event loop."""
+    app = create_app(
+        config_dir=site.config_dir,
+        data_dir=site.data_dir,
+        answer_model=site.model,
+        memory_model=site.memory,
+        memory_answers=allowed,
+        max_in_flight=limits.MAX_IN_FLIGHT_LIMIT,
+    )
+
+    async def run() -> list[Any]:
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            ids = []
+            for question in questions:
+                ids.append((await client.post("/api/query", json={"question": question})).json()["id"])
+                site.memory.hold(question)
+            # Every request has been through the checks before any call is allowed to end.
+            asyncio.get_running_loop().call_later(0.5, site.memory.release_all)
+            return list(await asyncio.gather(*(compare(client, i) for i in ids for _ in range(clicks))))
+
+    try:
+        return asyncio.run(run())
+    finally:
+        site.memory.release_all()
+
+
+def test_clicks_at_once_make_one_call(site, request_log):
+    responses = race(site, 5, [QUESTION], clicks=20)
+    assert [response.status_code for response in responses] == [200] * 20
+    assert site.memory.calls == [QUESTION]
+    lines = [line for line in request_log() if line["path"].endswith("/without-rfcs")]
+    assert sorted(line["outcome"] for line in lines) == ["answered"] + ["saved"] * 19
+    assert sum(line["answer_tokens"] or 0 for line in lines) == 33
+
+
+@pytest.mark.parametrize("allowed", [1, 3])
+def test_ids_at_once_cannot_pass_the_limit(site, allowed):
+    questions = [f"What does a 404 status code mean, case {n}?" for n in range(12)]
+    responses = race(site, allowed, questions, clicks=1)
+    assert sum(response.status_code == 200 for response in responses) == allowed
+    refused = [error_of(response) for response in responses if response.status_code != 200]
+    assert refused == [USED_UP] * (len(questions) - allowed)
+    assert len(site.memory.calls) == allowed
+
+
+def test_a_failed_call_is_retried(comparing, site):
+    query_id = found_id(comparing)
+    site.memory.replies[QUESTION] = ModelUnavailableError(PROVIDER_DETAIL)
+    assert compare(comparing, query_id).status_code == 503
+    del site.memory.replies[QUESTION]
+    assert compare(comparing, query_id).status_code == 200
+    assert site.memory.calls == [QUESTION, QUESTION]
+
+
+def test_a_call_finished_after_the_deadline_is_saved(make_client, site, request_log):
+    client = make_client(memory_answers=1, timeout_seconds=0.3)
+    query_id = found_id(client)
+    site.memory.hold(QUESTION)
+    response = compare(client, query_id)
+    assert error_of(response)[:2] == (504, "TIMED_OUT")
+    site.memory.release_all()
+    wait_until(lambda: any(line["late"] for line in request_log()))
+    assert compare(client, query_id).json()["answer"] == f"From memory: {QUESTION}"
+    assert site.memory.calls == [QUESTION]
+
+
+def test_a_joiner_has_its_own_deadline(make_client, site, request_log):
+    client = make_client(memory_answers=1, timeout_seconds=1.0)
+    query_id = found_id(client)
+    site.memory.hold(QUESTION)
+    first, first_result = in_thread(lambda: compare(client, query_id))
+    assert site.memory.started[QUESTION].wait(5)
+    time.sleep(0.5)
+    second, second_result = in_thread(lambda: compare(client, query_id))
+    first.join(5)
+    assert second.is_alive()
+    second.join(5)
+    starter, joiner = first_result["value"], second_result["value"]
+    assert error_of(starter)[:2] == error_of(joiner)[:2] == (504, "TIMED_OUT")
+    site.memory.release_all()
+    wait_until(lambda: any(line["late"] for line in request_log()))
+    (late,) = (line for line in request_log() if line["late"])
+    assert late["id"] == starter.json()["id"]
+    assert (late["outcome"], late["status"], late["question"]) == ("answered", 504, QUESTION)
+    assert (late["prompt_tokens"], late["answer_tokens"]) == (19, 33)
+
+
+# The limit, the slots and the deadline
+
+
+def test_the_limit_is_reached(make_client, site):
+    client = make_client(memory_answers=2)
+    ids = [found_id(client, question) for question in (QUESTION, OTHER, THIRD)]
+    assert [compare(client, i).status_code for i in ids[:2]] == [200, 200]
+    response = compare(client, ids[2])
+    assert error_of(response) == USED_UP
+    assert "Retry-After" not in response.headers
+    assert site.memory.calls == [QUESTION, OTHER]
+    # A saved answer is still given, and questions are answered as usual.
+    assert compare(client, ids[0]).status_code == 200
+    assert ask(client, QUESTION).json()["found"] is True
+    assert client.get("/readyz").status_code == 200
+
+
+@pytest.mark.parametrize("failure", [ModelUnavailableError("down"), RuntimeError("a bug")])
+def test_failures_count(make_client, site, failure):
+    client = make_client(memory_answers=1)
+    first, second = found_id(client), found_id(client, OTHER)
+    site.memory.replies[QUESTION] = failure
+    assert compare(client, first).status_code >= 500
+    assert error_of(compare(client, second)) == USED_UP
+
+
+def test_timeouts_count_and_keep_the_slot(make_client, site):
+    client = make_client(memory_answers=1, max_in_flight=1, timeout_seconds=0.3)
+    first, second = found_id(client), found_id(client, OTHER)
+    site.memory.hold(QUESTION)
+    assert error_of(compare(client, first))[:2] == (504, "TIMED_OUT")
+    # The limit is reported before busy, which would invite a retry.
+    assert error_of(compare(client, second)) == USED_UP
+    assert error_of(ask(client, THIRD))[:2] == (503, "BUSY")
+    site.memory.release_all()
+    wait_until(lambda: ask(client, THIRD).status_code == 200)
+
+
+def test_busy_does_not_count(make_client, site):
+    client = make_client(memory_answers=1, max_in_flight=1)
+    query_id = found_id(client)
+    site.model.hold(OTHER)
+    question, _ = in_thread(lambda: ask(client, OTHER))
+    assert site.model.started[OTHER].wait(5)
+    response = compare(client, query_id)
+    assert error_of(response) == (503, "BUSY", "The server is busy. Try again in a moment.")
+    assert response.headers["Retry-After"] == "5"
+    assert site.memory.calls == []
+    site.model.release(OTHER)
+    question.join(5)
+    assert compare(client, query_id).status_code == 200
+
+
+# Failures
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (ModelUnavailableError(PROVIDER_DETAIL), QueryErrorCode.MODEL_UNAVAILABLE),
+        (ModelResponseError(PROVIDER_DETAIL), QueryErrorCode.MODEL_INVALID_RESPONSE),
+        (ConfigError(PROVIDER_DETAIL), QueryErrorCode.CONFIG_INVALID),
+    ],
+)
+def test_failures_are_reported_like_a_questions(comparing, site, request_log, failure, code):
+    site.memory.replies[QUESTION] = failure
+    response = compare(comparing, found_id(comparing))
+    status, message = QUERY_ERRORS[code]
+    assert error_of(response) == (status, code.name, message)
+    assert set(response.json()) == {"id", "error"}
+    assert response.json()["id"] == response.headers["X-Request-ID"]
+    assert "secret" not in response.text
+    line = request_log()[-1]
+    assert (line["outcome"], line["error_code"]) == ("failed", code.name)
+    assert PROVIDER_DETAIL in line["error_detail"]
+    assert isinstance(line["total_ms"], int)
+
+
+def test_a_shared_failure_gives_the_joiner_no_figures(comparing, site, request_log):
+    site.memory.replies[QUESTION] = ModelUnavailableError(PROVIDER_DETAIL)
+    query_id = found_id(comparing)
+    site.memory.hold(QUESTION)
+    first, _ = in_thread(lambda: compare(comparing, query_id))
+    assert site.memory.started[QUESTION].wait(5)
+    second, second_result = in_thread(lambda: compare(comparing, query_id))
+    time.sleep(0.2)
+    site.memory.release_all()
+    first.join(5)
+    second.join(5)
+    (line,) = (line for line in request_log() if line["id"] == second_result["value"].json()["id"])
+    assert (line["outcome"], line["error_code"]) == ("failed", "MODEL_UNAVAILABLE")
+    assert figures(line) == NO_FIGURES
+
+
+def test_a_missing_key_names_no_variable(make_client, site, tmp_path):
+    # The conftest fixture fails the test if the real Anthropic client is built, and clears the key.
+    client = make_client(memory_answers=1, memory_model=None)
+    query_id = found_id(client)
+    write_toml(Path(site.config_dir) / "query.toml", query_config(provider="anthropic"))
+    response = compare(client, query_id)
+    assert error_of(response) == (500, "CONFIG_INVALID", "The server isn't configured correctly.")
+    assert "ANTHROPIC" not in response.text
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("a bug"), TimeoutError("a bug")])
+def test_a_bug_in_the_call_is_a_500(comparing, site, request_log, failure):
+    site.memory.replies[QUESTION] = failure
+    response = compare(comparing, found_id(comparing))
+    assert error_of(response) == (500, "INTERNAL_ERROR", "Something went wrong on the server.")
+    assert "a bug" not in response.text
+    line = request_log()[-1]
+    assert (line["outcome"], line["error_code"], line["late"]) == ("failed", "INTERNAL_ERROR", False)
+    assert "Traceback" in line["error_detail"]
+    assert f"{type(failure).__name__}: a bug" in line["error_detail"]
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(RuntimeError("late bug"), "INTERNAL_ERROR"), (ModelUnavailableError("late"), "MODEL_UNAVAILABLE")],
+)
+def test_a_late_failure_is_logged(make_client, site, request_log, failure, code):
+    client = make_client(memory_answers=1, timeout_seconds=0.3)
+    query_id = found_id(client)
+    site.memory.replies[QUESTION] = failure
+    site.memory.hold(QUESTION)
+    assert compare(client, query_id).status_code == 504
+    site.memory.release_all()
+    wait_until(lambda: any(line["late"] for line in request_log()))
+    (late,) = (line for line in request_log() if line["late"])
+    assert (late["outcome"], late["error_code"]) == ("failed", code)
+    assert "late" in late["error_detail"]
+
+
+# The request log and the schema
+
+
+def test_each_comparison_logs_its_outcome(make_client, request_log):
+    client = make_client(memory_answers=1)
+    query_id, other = found_id(client), found_id(client, OTHER)
+    responses = [compare(client, i) for i in (query_id, query_id, other, "0" * 32)]
+    lines = request_log()[2:]
+    assert [line["id"] for line in lines] == [response.json()["id"] for response in responses]
+    answered, saved, limited, unknown = lines
+    assert answered["path"] == f"/api/query/{query_id}/without-rfcs"
+    assert (answered["outcome"], answered["status"], answered["question"]) == ("answered", 200, QUESTION)
+    assert (answered["prompt_tokens"], answered["answer_tokens"], answered["generation_ms"]) == (19, 33, 21)
+    assert answered["retrieval_ms"] is None
+    assert (saved["outcome"], saved["status"], saved["question"]) == ("saved", 200, QUESTION)
+    assert figures(saved) == NO_FIGURES
+    assert (limited["outcome"], limited["error_code"]) == ("limited", "MEMORY_LIMIT_REACHED")
+    assert (limited["status"], limited["question"]) == (503, OTHER)
+    assert (unknown["outcome"], unknown["error_code"]) == ("failed", "ANSWER_NOT_AVAILABLE")
+    assert (unknown["status"], unknown["question"]) == (404, None)
+
+
+def test_a_questions_line_is_the_same_while_on(make_client, request_log):
+    ask(make_client(), QUESTION)
+    ask(make_client(memory_answers=1), QUESTION)
+    off, on = request_log()
+    assert list(off) == list(on)
+    varies = {"id", "total_ms", "retrieval_ms"}
+    assert {k: v for k, v in off.items() if k not in varies} == {
+        k: v for k, v in on.items() if k not in varies
+    }
+
+
+def test_the_schema_is_untouched_while_off(client):
+    schema = client.get("/openapi.json").text
+    for trace in ("without-rfcs", "Memory", "cut_off", "ANSWER_NOT_AVAILABLE", "MEMORY_LIMIT_REACHED"):
+        assert trace not in schema
+
+
+def test_the_schema_adds_only_the_route_while_on(client, comparing):
+    off, on = client.get("/openapi.json").json(), comparing.get("/openapi.json").json()
+    assert set(on["paths"]) - set(off["paths"]) == {"/api/query/{query_id}/without-rfcs"}
+    for path, described in off["paths"].items():
+        assert on["paths"][path] == described
+    components = on["components"]["schemas"]
+    for name, described in off["components"]["schemas"].items():
+        assert components[name] == described
+    assert set(components) - set(off["components"]["schemas"]) == {
+        "MemoryAnswerBody",
+        "MemoryErrorBody",
+        "MemoryErrorDetail",
+    }
+    operation = on["paths"]["/api/query/{query_id}/without-rfcs"]["post"]
+    assert "requestBody" not in operation
+    answer_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert answer_ref.endswith("/MemoryAnswerBody")
+    for status in ("400", "404", "500", "502", "503", "504"):
+        ref = operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("/MemoryErrorBody")
+    body = components["MemoryAnswerBody"]
+    assert set(body["required"]) == {"id", "query_id", "answer", "cut_off", "timings"}
+    assert body["properties"]["cut_off"]["type"] == "boolean"
+    old_codes = set(components["ErrorDetail"]["properties"]["code"]["enum"])
+    new_codes = set(components["MemoryErrorDetail"]["properties"]["code"]["enum"])
+    assert new_codes - old_codes == {"ANSWER_NOT_AVAILABLE", "MEMORY_LIMIT_REACHED"}
+    assert old_codes < new_codes
+
+
+# rfc-serve --memory-answers
+
+
+def test_serve_turns_comparisons_on(served, site):
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            first, second = found_id(client), found_id(client, OTHER)
+            config = query_config()
+            config["llm"]["max_answer_tokens"] = 77
+            write_toml(Path(site.config_dir) / "query.toml", config)
+            served["first"] = compare(client, first).status_code
+            served["second"] = error_of(compare(client, second))
+
+    served["on_run"] = on_run
+    assert serve(site, "--memory-answers", "1") == 0
+    assert served["create_app"]["memory_answers"] == 1
+    assert (served["first"], served["second"]) == (200, USED_UP)
+    # The configuration is read at the click, and doesn't change the limit.
+    assert site.memory.max_tokens == [77]
+
+
+@pytest.mark.parametrize("flags", [(), ("--memory-answers", "0")])
+def test_serve_leaves_comparisons_off(served, site, flags):
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            served["response"] = error_of(compare(client, found_id(client)))
+
+    served["on_run"] = on_run
+    assert serve(site, *flags) == 0
+    assert served["response"] == NO_ROUTE
