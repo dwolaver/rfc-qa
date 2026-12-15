@@ -431,8 +431,11 @@ sequenceDiagram
 
 1. `create_app(config_dir, data_dir, answer_model, timeout_seconds, max_in_flight)` in
    `rfc_qa/api/app.py` builds the FastAPI application once, with the directories `rfc-serve`
-   resolved at startup, an `asyncio.Semaphore` of `max_in_flight` slots, and a handler that turns a
-   request FastAPI can't validate into 400 `INVALID_QUERY`.
+   resolved at startup and an `asyncio.Semaphore` of `max_in_flight` slots, raising `ValueError`
+   for limits out of range. The `BodyCap` middleware turns away a POST to `/api` whose body passes
+   `MAX_BODY_BYTES`, reading no further. Handlers turn a request FastAPI can't validate into 400
+   `INVALID_QUERY`, a routing error under `/api` into `NOT_FOUND` or `METHOD_NOT_ALLOWED`, and any
+   other exception under `/api` into 500 `INTERNAL_ERROR`, each with an ID and a log line.
 2. `ask` is an `async` endpoint. It gives the request an ID with `new_request_id`, and turns away a
    blank or over-long question with `invalid_reason`. When the semaphore is `locked()`, every slot is
    taken, and it answers `BUSY` at once; it never waits for a slot.
@@ -441,12 +444,16 @@ sequenceDiagram
    at the deadline but not the thread, which can't be cancelled.
 4. A response that succeeded becomes `answer_response`, with status 200, whether it was found or
    not. A failure becomes `error_response`, with the status and fixed message in `QUERY_ERRORS` for
-   its code. `log_request` writes the request log's line, with `query()`'s detailed message.
+   its code. `log_request` writes the request log's line, with `query()`'s detailed message. An
+   exception from `query()` is a bug: it becomes 500 `INTERNAL_ERROR`, with the traceback logged.
 5. The task's `finished` callback releases the slot only when the thread finishes. For a question
-   that timed out, it writes a second line marked `late`, with the outcome the question had.
+   that timed out, it writes a second line marked `late`, with the outcome the question had, or the
+   traceback when its work ended in a bug.
 6. `readyz` runs its checks the same way, in a worker thread under the same deadline, and reports
-   any check that hadn't finished as `timed_out`. `healthz` runs on the event loop and needs no
-   thread.
+   any check that hadn't finished as `timed_out`. Only one set of checks runs at a time: a probe
+   that comes while one runs awaits the same task. The checks read the index as a question does,
+   including `obsolete_rfcs`, and test the prompt budget with `budget_error`; capacity is read once
+   they end. `healthz` runs on the event loop and needs no thread.
 
 `rfc-serve`'s `main` in `rfc_qa/api/command.py` parses its flags, imports uvicorn and the
 application, or reports the missing extra, resolves the two directories, loads `query.toml` to
@@ -1050,8 +1057,11 @@ The error body, `ErrorBody`: `id` and `error`, with `code` and a fixed `message`
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `INVALID_QUERY` | The body isn't an object with a `question` string, or the question is blank or over `QUESTION_MAX_CHARS` (500) characters; checked before any model is called |
+| 400 | `INVALID_QUERY` | The body isn't an object with a `question` string, is over `MAX_BODY_BYTES` (16 KiB), or the question is blank or over `QUESTION_MAX_CHARS` (500) characters; checked before any model is called |
+| 404 | `NOT_FOUND` | A path under `/api` the API doesn't have |
+| 405 | `METHOD_NOT_ALLOWED` | A method the route doesn't accept, with its `Allow` header |
 | 500 | `CONFIG_INVALID` | `query()` returned `CONFIG_INVALID`, including a missing `ANTHROPIC_API_KEY` |
+| 500 | `INTERNAL_ERROR` | A bug: an exception `query()` or the API didn't handle |
 | 502 | `MODEL_INVALID_RESPONSE` | `query()` returned `MODEL_INVALID_RESPONSE` |
 | 503 | `INDEX_UNAVAILABLE`, `MODEL_UNAVAILABLE` | `query()` returned that code |
 | 503 | `BUSY` | Every slot is taken; sent at once with `Retry-After: 5` |
@@ -1060,13 +1070,15 @@ The error body, `ErrorBody`: `id` and `error`, with `code` and a fixed `message`
 Every `/api` response carries its `id` in the `X-Request-ID` header too. `/readyz`'s checks are
 `index` (`ok` or `unavailable`), `embedding_model` (`ok`, `unavailable`, `changed` or `unchecked`),
 `answer_model` (`ok`, `unavailable`, `no_key`, `invalid_config` or `unchecked`) and `capacity` (`ok`
-or `busy`); the first three are `timed_out` when unfinished at the deadline.
+or `busy`); the first three are `timed_out` when unfinished at the deadline. Paths outside `/api`
+keep FastAPI's own error responses.
 
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
 request: `id`, `method`, `path`, `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
-`timed_out` or `busy`), `late`, `error_code`, `error_detail` (`query()`'s `error_string`),
-`answer_rejected`, `question`, `question_chars`, and all seven `Timings` fields. A timed-out question
-gets a second line with `late` true when its thread finishes.
+`timed_out` or `busy`), `late`, `error_code`, `error_detail` (`query()`'s `error_string`, or a bug's
+traceback), `answer_rejected`, `question` (at most its first 500 characters), `question_chars`, and
+all seven `Timings` fields. A timed-out question gets a second line with `late` true when its thread
+finishes.
 
 ### Errors (`rfc_qa.errors`)
 
@@ -1527,33 +1539,38 @@ query never load it.
 
 ### `rfc_qa.api.app`
 
-- `create_app(...) -> FastAPI`: as above; each limit defaults to `rfc_qa.api.limits`'s.
+- `create_app(...) -> FastAPI`: as above; each limit defaults to `rfc_qa.api.limits`'s, and one out
+  of range raises `ValueError`.
+- `BodyCap`: the ASGI middleware that turns away an oversized `/api` POST body.
 - `new_request_id() -> str`: 32 lowercase hexadecimal characters, from `uuid4`.
 - `outcome(response) -> str`: `answered`, `declined`, `rejected` or `failed` for a `QueryResponse`.
 - `log_request(request_id, request, status, outcome, *, question, response=None, error_code=None,
-  late=False) -> None`: writes one request log line.
+  error_detail=None, late=False) -> None`: writes one request log line; a `response` supplies the
+  error code and detail.
 - `error_response(request_id, status, code, message, **headers) -> JSONResponse` and
   `answer_response(request_id, response) -> JSONResponse`: the two bodies, with `X-Request-ID`.
 - `invalid_reason(question) -> str | None`: the fixed message for a blank or over-long question.
 - The Pydantic models `Question`, `AnswerBody`, `CitationBody`, `TimingsBody`, `ErrorBody`,
   `ErrorDetail` and `Readiness`; the type `ErrorCode`; `QUERY_ERRORS`, each `QueryErrorCode`'s status
-  and fixed message; `READINESS_CHECKS`; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
+  and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
+  `READINESS_CHECKS`; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
 
 ### `rfc_qa.api.limits`
 
 Needs no FastAPI, so `rfc-serve` reads it before importing the application.
 
-- Constants: `QUESTION_MAX_CHARS` (500), `DEFAULT_TIMEOUT_SECONDS` (30.0), `DEFAULT_MAX_IN_FLIGHT`
-  (8), `MAX_IN_FLIGHT_LIMIT` (32), `RETRY_AFTER_SECONDS` (5), and `SDK_INITIAL_RETRY_DELAY` and
-  `SDK_MAX_RETRY_DELAY`, the Anthropic SDK's own waits between tries.
+- Constants: `QUESTION_MAX_CHARS` (500), `MAX_BODY_BYTES` (16,384), `DEFAULT_TIMEOUT_SECONDS`
+  (30.0), `DEFAULT_MAX_IN_FLIGHT` (8), `MAX_IN_FLIGHT_LIMIT` (32), `RETRY_AFTER_SECONDS` (5), and
+  `SDK_INITIAL_RETRY_DELAY` and `SDK_MAX_RETRY_DELAY`, the Anthropic SDK's own waits between tries.
 - `slot_bound_seconds(config) -> float`: the longest a question can hold its slot under a
   `QueryConfig`: two Ollama calls, then the answer model's tries and the SDK's waits between them.
 - `bound_line(config) -> str`: the startup line stating it.
 
 ### `rfc_qa.api.command`
 
-- `build_parser() -> argparse.ArgumentParser`, `main(argv=None) -> int` and `EXTRA_MISSING`, the
-  message for a missing extra.
+- `build_parser() -> argparse.ArgumentParser`, `main(argv=None) -> int`, `EXTRA_MISSING`, the
+  message for a missing extra, and `EXTRA_PACKAGES`, the packages whose absence means the extra is
+  missing; any other import failure is raised.
 - `show_request_log() -> None`: sends the request log to standard error, as described under
   Workflows.
 
@@ -1572,6 +1589,8 @@ Besides the public API above:
   included, applies `OLLAMA_BASE_URL`, and raises `ConfigError`.
 - `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
   each passage, rounded up.
+- `budget_error(config, max_chunk_chars) -> str | None`: why the configuration doesn't fit its prompt
+  budget with an index of that chunk size, or `None`. `query()` and `/readyz` both call it.
 - `configured_model(config, environ=None) -> AnswerModel`: the configured provider's step, sending
   nothing: `OllamaModel(config.model)`, or `AnthropicModel(config.anthropic, key)` with the key from
   `ANTHROPIC_API_KEY`, raising `ConfigError` when it's unset or empty. `scripts/score_answers.py`

@@ -67,7 +67,8 @@ The API is `rfc_qa.api`, built on FastAPI and served by uvicorn. Both are in an 
 
 ### An application factory, with the directories fixed at startup
 
-`create_app(config_dir=None, data_dir=None, answer_model=None)` returns the FastAPI application.
+`create_app(config_dir=None, data_dir=None, answer_model=None, timeout_seconds=None,
+max_in_flight=None)` returns the FastAPI application.
 
 - **The directories:** `rfc-serve` resolves the configuration and data directories once, with the
   existing `paths.resolve_config_dir` and `paths.resolve_data_dir`, and passes the resolved paths to
@@ -79,6 +80,10 @@ The API is `rfc_qa.api`, built on FastAPI and served by uvicorn. Both are in an 
   `query.toml` takes effect at the next question without a restart.
 - **`answer_model`** is passed through to `query()`. The tests use it, with the existing fake Ollama
   fixture for the embedding, so no test calls a provider.
+- **The limits are checked here too.** `create_app` raises `ValueError` for a deadline that isn't a
+  positive finite number or a cap outside 1 to 32, the same ranges `rfc-serve`'s flags accept. A cap
+  of 0 would make every question `BUSY`, and one above 32 would take the threads kept for readiness.
+  Raised in the pull request's review.
 
 ### The routes
 
@@ -243,6 +248,10 @@ Each request to an `/api` route gets a random 128-bit ID, written as 32 lowercas
 | configuration invalid, or the answer model's key missing | 500 | `CONFIG_INVALID` |
 | no answer within the deadline | 504 | `TIMED_OUT` |
 | every slot taken | 503, with `Retry-After` | `BUSY` |
+| body over 16 KiB | 400 | `INVALID_QUERY`, with the too-long message |
+| a path under `/api` the API doesn't have | 404 | `NOT_FOUND` |
+| a method the route doesn't accept | 405, with `Allow` | `METHOD_NOT_ALLOWED` |
+| a bug: an exception `query()` doesn't report | 500 | `INTERNAL_ERROR` |
 
 The fixed message for each code, and for each `INVALID_QUERY` reason, is in the `http-api` spec.
 
@@ -261,8 +270,19 @@ The fixed message for each code, and for each `INVALID_QUERY` reason, is in the 
   `configured_model()` raises `ConfigError` for it before anything is retrieved or sent. A missing
   secret is the server's misconfiguration, not an outage. The log says which key, and `/readyz`
   reports it before any visitor does.
-- **An unexpected exception** is not caught by the endpoint. FastAPI returns its plain 500, and
-  the server logs the traceback. The error-handling spec's rule that bugs show their traceback holds.
+- **A body over 16 KiB is turned away before it's read whole.** A middleware reads a POST to an
+  `/api` route up to the cap, from `Content-Length` or as the chunks arrive, and answers
+  `INVALID_QUERY` with the too-long message once the body passes it. A 500-character question is
+  at most about 6 KiB even with every character escaped, so only an overlong question reaches the
+  cap. Without it, a body of any size would be read and parsed on the event loop, then logged.
+  Raised in the pull request's review, with the next three.
+- **A routing error under `/api` uses the error body,** with an ID and a log line: 404 `NOT_FOUND`
+  and 405 `METHOD_NOT_ALLOWED`, which keeps the `Allow` header. A client then handles one body shape
+  for every `/api` response. Other paths keep FastAPI's own response.
+- **A bug is answered 500 `INTERNAL_ERROR`,** with the ID, and its traceback goes to the request
+  log as the detail. The endpoint catches it around `query()`, and a handler catches any other
+  under `/api`; Starlette then raises it again, so uvicorn logs it as well. The error-handling
+  spec's rule that bugs show their traceback holds: the traceback is in the log, not the response.
 
 ### Readiness without a paid call
 
@@ -274,14 +294,16 @@ The fixed message for each code, and for each `INVALID_QUERY` reason, is in the 
 ```
 
 - **`capacity`:** `busy` while every slot is taken, so that step 8's load balancer can stop sending
-  questions to a full server. It reads the count of free slots and takes none.
+  questions to a full server. It reads the count of free slots and takes none, after the other
+  checks, which can take most of the deadline.
 
-- **`index`:** the index exists and records the settings `query()` needs. This uses the same reads
-  `query()` makes before retrieving.
+- **`index`:** the index exists and records the settings `query()` needs, including its record of
+  obsolete RFCs, which status-aware retrieval reads. This uses the same reads `query()` makes.
 - **`embedding_model`:** Ollama answers and has the configured embedding model installed. This
   uses `embedding.model_digest`, which asks Ollama for the model list and embeds nothing.
-- **`answer_model`:** the configured model can be built, which is how `query()` finds a missing
-  key before retrieval. For Anthropic this reads the key from the environment and sends nothing.
+- **`answer_model`:** the configuration fits its prompt budget with the index, through the
+  `budget_error` that `query()` calls, or the check is `invalid_config`; and the configured model can
+  be built, which is how `query()` finds a missing key before retrieval. For Anthropic this reads the key from the environment and sends nothing.
   For an Ollama answer model it checks that the model is installed, the same way as the embedding
   model.
 - **Each check reports `ok` or a fixed word,** never the detail. The detail goes to the log at
@@ -291,12 +313,16 @@ The fixed message for each code, and for each `INVALID_QUERY` reason, is in the 
 - **The same deadline as a question.** The checks run in a worker thread, awaited with `--timeout`.
   A hung Ollama would otherwise hold a probe for its own 120-second timeout, just when readiness
   matters most. Past the deadline, `/readyz` answers 503 with each unfinished check `timed_out`.
-  The thread runs on until Ollama's timeout, like an abandoned question, but probes take no slot,
-  so they can't keep questions out. Found in task 3.2's hang check.
+  The thread runs on until Ollama's timeout, like an abandoned question. Found in task 3.2's hang
+  check.
+- **One set of checks at a time.** A probe that arrives while a set runs waits for it, within its
+  own deadline, rather than starting another. Otherwise probes every few seconds during a hang would
+  each keep a worker thread for Ollama's timeout, and soon take the threads questions need, though a
+  probe takes no slot. Raised in the pull request's review.
 
 ### The request log
 
-Each request to an `/api` route produces one record on the `rfc_qa.api` logger at `INFO`. Its
+Each request to an `/api` route produces one record on the `rfc_qa.api.requests` logger at `INFO`. Its
 message is one JSON object on one line, for example:
 
 ```
@@ -310,6 +336,10 @@ message is one JSON object on one line, for example:
 - **A timed-out question gets a second line** when its thread finishes, with the same ID,
   `"late": true`, and the outcome and timings `query()` returned. Every other line has
   `"late": false`.
+- **A bug's detail is its traceback,** on the line for the request, or on the late line when it ends
+  a timed-out question's work. Without `-v`, nothing else would show it.
+- **At most 500 characters of a question are logged,** with `question_chars` giving its full
+  length, so an overlong question can't fill the log.
 - **The probe routes are not logged,** so a probe every few seconds doesn't bury the questions.
 - **The library only emits the record.** `rfc-serve` attaches the handler:
   - It always writes the request records to standard error, because a server's request log is its
@@ -318,7 +348,7 @@ message is one JSON object on one line, for example:
     format, as for the other commands.
 - **uvicorn's own access log is turned off,** because it would repeat every request without the
   ID or outcome. uvicorn's startup and error messages stay.
-- **The question is recorded in full.** Until step 8 only the owner asks questions. Before the
+- **The question is recorded as typed, up to 500 characters.** Until step 8 only the owner asks questions. Before the
   public link, this is revisited: a setting, a retention period, or the length only. It's recorded
   in the roadmap's "Decisions for later", due by step 8.
 
@@ -337,6 +367,9 @@ message is one JSON object on one line, for example:
   describes.
 - **At startup** it writes the bound on a question's slot to standard error, as one line, with or
   without `-v`.
+- **Only the extra's own packages missing** (`fastapi`, `uvicorn` or `starlette`) is reported as the
+  missing extra. Any other import failure is raised with its traceback, so a broken install isn't
+  mistaken for a missing extra. Raised in the pull request's review.
 
 ## Risks / Trade-offs
 

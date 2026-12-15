@@ -734,6 +734,9 @@ def test_the_schema_describes_the_query(client):
         "CONFIG_INVALID",
         "TIMED_OUT",
         "BUSY",
+        "NOT_FOUND",
+        "METHOD_NOT_ALLOWED",
+        "INTERNAL_ERROR",
     }
 
 
@@ -939,3 +942,236 @@ def test_readiness_answers_at_the_deadline_when_a_check_hangs(make_client, fake_
         "answer_model": "timed_out",
         "capacity": "ok",
     }
+
+
+# --- Review fixes (task 6) ---
+
+
+def _body_of(size: int) -> bytes:
+    return json.dumps({"question": "a" * size}).encode()
+
+
+@pytest.mark.parametrize("chunked", [False, True], ids=["content-length", "chunked"])
+def test_a_body_over_the_cap_is_turned_away(client, site, request_log, chunked):
+    body = _body_of(limits.MAX_BODY_BYTES)
+    content: Any = iter([body[i : i + 4096] for i in range(0, len(body), 4096)]) if chunked else body
+    response = client.post("/api/query", content=content, headers={"Content-Type": "application/json"})
+    assert error_of(response) == (400, "INVALID_QUERY", "The question is longer than 500 characters.")
+    assert REQUEST_ID.fullmatch(response.headers["X-Request-ID"])
+    (line,) = request_log()
+    assert (line["id"], line["status"], line["question"]) == (response.json()["id"], 400, None)
+    assert site.model.calls == []
+
+
+def test_the_cap_stops_reading_the_body(request_log):
+    """The middleware reads no more than the cap: it stops at the chunk that crosses it."""
+    import asyncio
+
+    from rfc_qa.api.app import BodyCap
+
+    chunk = b"x" * 4096
+    received: list[int] = []
+
+    async def receive() -> dict[str, Any]:
+        received.append(len(chunk))
+        return {"type": "http.request", "body": chunk, "more_body": True}
+
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        raise AssertionError("an oversized body reached the application")
+
+    scope = {"type": "http", "method": "POST", "path": "/api/query", "headers": [], "query_string": b""}
+    asyncio.run(BodyCap(app)(scope, receive, send))  # type: ignore[arg-type]
+    assert sum(received) == limits.MAX_BODY_BYTES + len(chunk)
+    assert sent[0]["status"] == 400
+
+
+def test_a_body_within_the_cap_reaches_the_endpoint_whole(client):
+    body = json.dumps({"question": QUESTION}).encode()
+    chunks = iter([body[:10], body[10:]])
+    response = client.post("/api/query", content=chunks, headers={"Content-Type": "application/json"})
+    assert (response.status_code, response.json()["found"]) == (200, True)
+
+
+def test_the_log_keeps_at_most_the_longest_question(client, request_log):
+    question = "b" * (limits.QUESTION_MAX_CHARS + 300)
+    assert ask(client, question).status_code == 400
+    (line,) = request_log()
+    assert line["question"] == question[: limits.QUESTION_MAX_CHARS]
+    assert line["question_chars"] == len(question)
+
+
+def _hang_ollama(monkeypatch: Any, fake_ollama: Any, hangs: int) -> tuple[threading.Event, list[str]]:
+    """Make the first ``hangs`` calls to Ollama's JSON endpoints hang until the returned event is set,
+    and the rest answer at once. Returns the event and the URLs called."""
+    from rfc_qa import embedding
+
+    release = threading.Event()
+    calls: list[str] = []
+
+    def get_json(url: str, timeout: float) -> tuple[int, object]:
+        calls.append(url)
+        if len(calls) <= hangs:
+            release.wait(10)
+        answer: tuple[int, object] = fake_ollama.get_json(url, timeout)
+        return answer
+
+    monkeypatch.setattr(embedding, "_get_json", get_json)
+    return release, calls
+
+
+def test_probes_share_one_readiness_check(make_client, fake_ollama, monkeypatch):
+    release, calls = _hang_ollama(monkeypatch, fake_ollama, hangs=1)
+    client = make_client(timeout_seconds=0.3)
+    try:
+        for _ in range(3):
+            status, checks = readiness(client)
+            assert (status, checks["embedding_model"]) == (503, "timed_out")
+        assert len(calls) == 1, "every probe waited for the one check in progress"
+    finally:
+        release.set()
+    wait_until(lambda: readiness(client)[0] == 200)
+    assert len(calls) > 1, "once the check ended, the next probe started a new one"
+
+
+def test_not_ready_with_an_index_a_question_cannot_use(make_client, site):
+    import sqlite3
+
+    with sqlite3.connect(Path(site.data_dir) / "index.db") as connection:
+        connection.execute("DROP TABLE obsolete_rfcs")
+    client = make_client()
+    status, checks = readiness(client)
+    assert (status, checks["index"]) == (503, "unavailable")
+    assert error_of(ask(client, QUESTION))[:2] == (503, "INDEX_UNAVAILABLE")
+
+
+def test_not_ready_when_the_prompt_budget_does_not_fit(make_client, site):
+    write_toml(Path(site.config_dir) / "query.toml", query_config(limit=20))
+    client = make_client()
+    status, checks = readiness(client)
+    assert (status, checks["answer_model"], checks["index"]) == (503, "invalid_config", "ok")
+    assert error_of(ask(client, QUESTION))[:2] == (500, "CONFIG_INVALID")
+
+
+def test_capacity_is_sampled_after_the_checks(make_client, site, fake_ollama, monkeypatch):
+    release, calls = _hang_ollama(monkeypatch, fake_ollama, hangs=1)
+    client = make_client(max_in_flight=1)
+    probe, result = in_thread(lambda: readiness(client))
+    wait_until(lambda: len(calls) == 1)
+    site.model.hold(QUESTION)
+    question, _ = in_thread(lambda: ask(client, QUESTION))
+    assert site.model.started[QUESTION].wait(5)
+    release.set()
+    probe.join(5)
+    status, checks = result["value"]
+    assert (status, checks["capacity"]) == (503, "busy")
+    site.model.release(QUESTION)
+    question.join(5)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"timeout_seconds": 0},
+        {"timeout_seconds": -1.0},
+        {"timeout_seconds": float("inf")},
+        {"timeout_seconds": float("nan")},
+        {"timeout_seconds": True},
+        {"timeout_seconds": "30"},
+        {"max_in_flight": 0},
+        {"max_in_flight": limits.MAX_IN_FLIGHT_LIMIT + 1},
+        {"max_in_flight": 1.5},
+        {"max_in_flight": True},
+    ],
+)
+def test_create_app_refuses_limits_out_of_range(site, options):
+    with pytest.raises(ValueError, match=r"^(timeout_seconds|max_in_flight) must be"):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, **options)
+
+
+def test_create_app_accepts_the_limits_edges(site):
+    for cap in (1, limits.MAX_IN_FLIGHT_LIMIT):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, timeout_seconds=0.1, max_in_flight=cap)
+
+
+def test_a_method_the_route_lacks_gets_an_id(client, request_log):
+    response = client.get("/api/query")
+    assert error_of(response) == (405, "METHOD_NOT_ALLOWED", "This route doesn't accept that method.")
+    assert response.headers["Allow"] == "POST"
+    assert response.headers["X-Request-ID"] == response.json()["id"]
+    (line,) = request_log()
+    assert (line["id"], line["status"], line["error_code"], line["method"]) == (
+        response.json()["id"],
+        405,
+        "METHOD_NOT_ALLOWED",
+        "GET",
+    )
+
+
+def test_an_unknown_api_route_gets_an_id(client, request_log):
+    response = client.post("/api/nowhere", json={"question": QUESTION})
+    assert error_of(response) == (404, "NOT_FOUND", "The API has no such route.")
+    assert REQUEST_ID.fullmatch(response.headers["X-Request-ID"])
+    assert [line["error_code"] for line in request_log()] == ["NOT_FOUND"]
+
+
+def test_an_unknown_route_outside_the_api_keeps_fastapis_body(client, request_log):
+    response = client.get("/nowhere")
+    assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})
+    assert "X-Request-ID" not in response.headers
+    assert request_log() == []
+
+
+def test_a_bug_gets_an_id_and_its_traceback_is_logged(client, monkeypatch, request_log):
+    from rfc_qa.api import app as app_module
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("a bug in the query")
+
+    monkeypatch.setattr(app_module, "query", broken)
+    response = ask(client, QUESTION)
+    assert error_of(response) == (500, "INTERNAL_ERROR", "Something went wrong on the server.")
+    assert "a bug" not in response.text
+    (line,) = request_log()
+    assert (line["id"], line["outcome"], line["error_code"]) == (
+        response.json()["id"],
+        "failed",
+        "INTERNAL_ERROR",
+    )
+    assert "Traceback" in line["error_detail"]
+    assert "RuntimeError: a bug in the query" in line["error_detail"]
+
+
+def test_a_bug_after_the_deadline_is_logged_late(make_client, site, request_log):
+    client = make_client(timeout_seconds=0.3)
+    site.model.replies[QUESTION] = RuntimeError("a bug after the deadline")
+    site.model.hold(QUESTION)
+    request_id = ask(client, QUESTION).json()["id"]
+    site.model.release(QUESTION)
+    wait_until(lambda: len([line for line in request_log() if line["id"] == request_id]) == 2)
+    late = [line for line in request_log() if line["id"] == request_id][1]
+    assert (late["late"], late["outcome"], late["error_code"]) == (True, "failed", "INTERNAL_ERROR")
+    assert "RuntimeError: a bug after the deadline" in late["error_detail"]
+
+
+def test_a_broken_import_is_not_reported_as_the_missing_extra(monkeypatch, site):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "rfc_qa.api.app", None)
+    with pytest.raises(ModuleNotFoundError):
+        serve(site)
+
+
+def test_a_missing_package_of_the_extra_is_the_missing_extra(monkeypatch, site, capsys):
+    import sys
+
+    from rfc_qa.api.command import EXTRA_MISSING
+
+    monkeypatch.setitem(sys.modules, "starlette.concurrency", None)
+    monkeypatch.delitem(sys.modules, "rfc_qa.api.app", raising=False)
+    assert serve(site) == 1
+    assert capsys.readouterr().err == EXTRA_MISSING + "\n"

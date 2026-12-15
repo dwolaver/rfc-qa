@@ -233,6 +233,32 @@
   add-http-api --strict`. Check that no changed or new file names a home directory or contains a
   key. Verify that all pass.
 
+## 6. Review fixes
+
+The pull request's review raised nine points; the owner chose to fix all nine, with a 400 for an
+oversized body, a new `INTERNAL_ERROR` code for a bug, and the error body for routing errors.
+
+- [x] 6.1 Turn away a POST to `/api` whose body passes 16 KiB, with `Content-Length` or in chunks,
+  reading no further, as 400 `INVALID_QUERY` with the too-long message; log at most the first 500
+  characters of a question, with its full length. Test both ways of sending, that the middleware
+  stops reading at the cap, and the cut log line.
+- [x] 6.2 Run one set of readiness checks at a time, with every probe that comes meanwhile waiting
+  for it. Test that repeated probes during a hang start one set.
+- [x] 6.3 Make readiness read the index as a question does, including its record of obsolete RFCs,
+  and check the prompt budget through `budget_error`, now public in `rfc_qa.query`; read capacity
+  after the checks. Test each against what a question gets, and a slot taken during the checks.
+- [x] 6.4 Make `create_app` raise `ValueError` for a deadline that isn't positive and finite or a
+  cap outside 1 to 32. Test the values on both sides of each limit.
+- [x] 6.5 Answer a routing error under `/api` with the error body, an ID and a log line: 404
+  `NOT_FOUND` and 405 `METHOD_NOT_ALLOWED` with `Allow`. Answer a bug with 500 `INTERNAL_ERROR` and
+  log its traceback, also on the late line of a timed-out question. Test each, and that a path
+  outside `/api` keeps FastAPI's response.
+- [x] 6.6 Report the missing extra only when one of its packages is missing, and raise any other
+  import failure. Test both.
+- [x] 6.7 Update the spec, the design, `docs/api.md` and `ARCHITECTURE.md` for 6.1 to 6.6. Verify
+  with `openspec validate add-http-api --strict` and `pytest tests/test_docs.py`.
+- [x] 6.8 Repeat the final checks of 5.1.
+
 ## Workflow follow-up
 
 - Work on the branch `add-http-api`. Open a pull request. The `test`, `quality` and `secrets` checks

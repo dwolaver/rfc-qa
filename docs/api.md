@@ -120,7 +120,10 @@ provider's reply. The detailed message goes to the request log, under the same I
 | Status | Code | Message |
 | --- | --- | --- |
 | 400 | `INVALID_QUERY` | `The question is empty.`, `The question is longer than 500 characters.` or `The request must be a JSON object with a question string.` |
+| 404 | `NOT_FOUND` | `The API has no such route.` |
+| 405 | `METHOD_NOT_ALLOWED` | `This route doesn't accept that method.`, with the header `Allow` |
 | 500 | `CONFIG_INVALID` | `The server isn't configured correctly.` |
+| 500 | `INTERNAL_ERROR` | `Something went wrong on the server.` |
 | 502 | `MODEL_INVALID_RESPONSE` | `The answer model gave a reply that couldn't be used. Try asking again.` |
 | 503 | `INDEX_UNAVAILABLE` | `The RFC index isn't available right now. Try again later.` |
 | 503 | `MODEL_UNAVAILABLE` | `The answer model isn't available right now. Try again later.` |
@@ -128,8 +131,13 @@ provider's reply. The detailed message goes to the request log, under the same I
 | 504 | `TIMED_OUT` | `The answer took too long. Try again later.` |
 
 A question is checked before any model is called: it must be a string, not blank, and at most 500
-characters as Python counts them. A missing key for the answer model is `CONFIG_INVALID`, since the
-server's configuration has to change before any question can be answered.
+characters as Python counts them. A body over 16 KiB is turned away as too long before the server
+reads the rest of it. A missing key for the answer model is `CONFIG_INVALID`, since the server's
+configuration has to change before any question can be answered.
+
+`NOT_FOUND` and `METHOD_NOT_ALLOWED` answer a path under `/api` the API doesn't have, or a method its
+route doesn't accept, such as `GET /api/query`; paths outside `/api` get FastAPI's own response.
+`INTERNAL_ERROR` means a bug in the server: its traceback goes to the request log.
 
 ## The deadline and the cap
 
@@ -158,9 +166,9 @@ When a dependency hangs, for example Ollama accepting connections but never repl
 
 ## The request's ID
 
-Every request to `/api/query` gets a random ID of 32 lowercase hexadecimal characters. It's in the
-body, as `id`, and in the `X-Request-ID` response header, whether the question was answered or not,
-and it's the `id` of the request's line in the log. A visitor reporting a problem can quote it to
+Every request to a path under `/api` gets a random ID of 32 lowercase hexadecimal characters. It's in
+the body, as `id`, and in the `X-Request-ID` response header, whether the question was answered or
+not, and it's the `id` of the request's line in the log. A visitor reporting a problem can quote it to
 find the detailed message.
 
 ## Health and the schema
@@ -169,7 +177,8 @@ find the detailed message.
   nothing else, and answers even when every place under the cap is held.
 - **`GET /readyz`** answers 200 when a question could be answered now, and 503 otherwise, with each
   check's result. It never calls a paid provider: for Anthropic it only checks that the key is set.
-  It answers within the same deadline as a question.
+  It answers within the same deadline as a question. Only one set of checks runs at a time: a probe
+  that comes while one runs waits for it, so frequent probes during a hang don't pile up.
 
   ```json
   {"ready": false, "checks": {"index": "ok", "embedding_model": "ok", "answer_model": "no_key", "capacity": "ok"}}
@@ -177,10 +186,10 @@ find the detailed message.
 
   | Check | Results other than `ok` |
   | --- | --- |
-  | `index` | `unavailable`: no index, or one that can't be read |
+  | `index` | `unavailable`: no index, or one a question can't use, such as one with no record of obsolete RFCs |
   | `embedding_model` | `unavailable`: Ollama can't be reached; `changed`: Ollama's model isn't the one the index was built with; `unchecked`: there's no index or configuration to check it against |
-  | `answer_model` | `unavailable`: a local answer model can't be reached; `no_key`: the provider's key isn't set; `invalid_config`: the configuration can't be read; `unchecked` |
-  | `capacity` | `busy`: every place under the cap is held |
+  | `answer_model` | `unavailable`: a local answer model can't be reached; `no_key`: the provider's key isn't set; `invalid_config`: the configuration can't be read, or doesn't fit its prompt budget with the index; `unchecked` |
+  | `capacity` | `busy`: every place under the cap is held, when the checks end |
 
   The first three can also be `timed_out`, when the check didn't finish by the deadline.
 - **`GET /openapi.json`** is the API's OpenAPI schema, with the question, answer and error bodies, so
@@ -188,8 +197,8 @@ find the detailed message.
 
 ## The request log
 
-The server writes one line of JSON to standard error for each request to `/api/query`, with or
-without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
+The server writes one line of JSON to standard error for each request to a path under `/api`, with
+or without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
 
 ```json
 {"id": "59895ffe6cba408cb7e7e8f0486fc4e7", "method": "POST", "path": "/api/query", "status": 500, "outcome": "failed", "late": false, "error_code": "CONFIG_INVALID", "error_detail": "Set ANTHROPIC_API_KEY to your Anthropic API key ...", "answer_rejected": false, "question": "What is TCP?", "question_chars": 12, "total_ms": null, "retrieval_ms": null, "model_load_ms": null, "generation_ms": null, "prompt_tokens": null, "answer_tokens": null, "cold_start": null}
@@ -201,9 +210,9 @@ without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
 | `method`, `path`, `status` | The request and the status it was answered with |
 | `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy` |
 | `late` | `true` on the extra line for a timed-out question, written when its work finishes |
-| `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see |
+| `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the traceback |
 | `answer_rejected` | Whether the model's answer was rejected |
-| `question`, `question_chars` | The question as the visitor sent it, and its length; `null` for a request that wasn't a question |
+| `question`, `question_chars` | The question as the visitor sent it, cut to its first 500 characters, and its full length; `null` for a request that wasn't a question |
 | `total_ms`, `retrieval_ms`, `model_load_ms`, `generation_ms`, `prompt_tokens`, `answer_tokens`, `cold_start` | Every timing the question measured, or `null` |
 
 **The log records each visitor's question as they typed it.** Keep that in mind before sharing the
@@ -211,4 +220,5 @@ log or running the server where others ask questions. Whether to keep it, and in
 the roadmap's [decisions for later](roadmap.md#decisions-for-later).
 
 A timed-out question gets a second line with `late` true when its work finishes, with the outcome it
-would have had, so the log shows how long the hang lasted.
+would have had, so the log shows how long the hang lasted. When the work ends in a bug, that line
+has `INTERNAL_ERROR` and the traceback.

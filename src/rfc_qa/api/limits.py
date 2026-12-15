@@ -9,6 +9,10 @@ if TYPE_CHECKING:
 # The longest question the API accepts, in characters as Python's len() counts them.
 QUESTION_MAX_CHARS = 500
 
+# The largest body a POST to an /api route may have, in bytes. A 500-character question, each
+# character escaped in JSON as a surrogate pair (12 bytes), fits well within it.
+MAX_BODY_BYTES = 16 * 1024
+
 # How long a visitor waits for an answer before getting TIMED_OUT, in seconds.
 DEFAULT_TIMEOUT_SECONDS = 30.0
 

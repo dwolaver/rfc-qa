@@ -15,6 +15,8 @@ from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.query import load_query_config
 
+# The packages the api extra brings, by top-level name.
+EXTRA_PACKAGES = frozenset({"fastapi", "uvicorn", "starlette"})
 EXTRA_MISSING = "rfc-serve needs the api extra: install it with pip install 'rfc-qa[api]'."
 
 
@@ -99,7 +101,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         import uvicorn
 
         from rfc_qa.api.app import create_app
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        # Only the extra's own packages missing means the extra is missing; anything else is a real
+        # failure, and its traceback says what.
+        if (exc.name or "").partition(".")[0] not in EXTRA_PACKAGES:
+            raise
         return report_error(EXTRA_MISSING)
 
     # Resolved once, here, so that a missing directory stops the server before it starts, with the

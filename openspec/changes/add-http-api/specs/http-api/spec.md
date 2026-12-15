@@ -110,6 +110,16 @@ seconds. It SHALL NOT wait for a slot, or reach a model.
 - **WHEN** every slot is taken
 - **THEN** `/healthz` still returns 200 at once
 
+### Requirement: Refuse limits out of range when the application is built
+
+The application factory SHALL refuse, with a `ValueError`, a deadline that isn't a positive finite
+number of seconds or a cap that isn't a whole number from 1 to 32, as `rfc-serve`'s flags do.
+
+#### Scenario: Factory given limits out of range
+
+- **WHEN** the application is built in code with a cap of 0 or 33, or a deadline of 0, a negative number or infinity
+- **THEN** building it raises `ValueError`
+
 ### Requirement: State how long a question can hold its slot
 
 At startup, `rfc-serve` SHALL write on standard error, as one line, the longest time a question can
@@ -129,7 +139,8 @@ and answer models.
 ### Requirement: Identify every API request
 
 The server SHALL give each request to a route under `/api` a random ID of 32 lowercase hexadecimal
-characters. It SHALL return the ID in the response body, success or failure, and in the `X-Request-ID`
+characters, including a request for a route or method the API doesn't have and a request that meets a
+bug. It SHALL return the ID in the response body, success or failure, and in the `X-Request-ID`
 response header, and SHALL record it in the request log.
 
 #### Scenario: ID in an answer
@@ -141,6 +152,11 @@ response header, and SHALL record it in the request log.
 
 - **WHEN** a request fails
 - **THEN** the error body's `id` and the `X-Request-ID` header hold the request's ID
+
+#### Scenario: ID for a method the route lacks
+
+- **WHEN** a client sends `GET /api/query`
+- **THEN** the response has an error body with an ID, the same ID in `X-Request-ID`, and the request log has a line with it
 
 #### Scenario: IDs differ
 
@@ -196,6 +212,33 @@ mapping SHALL be: `INVALID_QUERY` 400, `INDEX_UNAVAILABLE` 503, `MODEL_UNAVAILAB
 - **WHEN** a question is asked and the query configuration is invalid
 - **THEN** the response has status 500, code `CONFIG_INVALID` and the message "The server isn't configured correctly."
 
+### Requirement: Answer routing errors and bugs under /api with the error body
+
+A request under `/api` for a route the API doesn't have SHALL get status 404 with code `NOT_FOUND`;
+one with a method its route doesn't accept, status 405 with code `METHOD_NOT_ALLOWED` and the
+route's `Allow` header; and one that meets a bug, status 500 with code `INTERNAL_ERROR`. Each SHALL
+use the error body with a fixed message. Routes outside `/api` SHALL keep the framework's responses.
+
+#### Scenario: Unknown API route
+
+- **WHEN** a client requests a path under `/api` that the API doesn't have
+- **THEN** the response has status 404, code `NOT_FOUND` and the message "The API has no such route."
+
+#### Scenario: Method not allowed
+
+- **WHEN** a client sends `GET /api/query`
+- **THEN** the response has status 405, code `METHOD_NOT_ALLOWED`, the message "This route doesn't accept that method." and the header `Allow: POST`
+
+#### Scenario: Bug in the server
+
+- **WHEN** answering a question raises an exception that the programmatic query doesn't report in its response
+- **THEN** the response has status 500, code `INTERNAL_ERROR` and the message "Something went wrong on the server."
+
+#### Scenario: Unknown route outside the API
+
+- **WHEN** a client requests a path outside `/api` that the server doesn't have
+- **THEN** the response is the framework's own 404, with no request ID and no request log line
+
 ### Requirement: Keep failure details out of responses
 
 No response SHALL contain the detailed failure message of the programmatic query, a file path, a
@@ -207,6 +250,11 @@ be recorded in the request log under the request's ID.
 - **WHEN** a question fails because the index doesn't exist
 - **THEN** no part of the response names the index's path or `rfc-ingest`, and the request log's line for that request holds the detailed message
 
+#### Scenario: Bug's traceback hidden
+
+- **WHEN** answering a question meets a bug
+- **THEN** the response holds only the fixed message, and the request log's line holds the traceback
+
 #### Scenario: Provider reply hidden
 
 - **WHEN** the answer model's provider refuses the request with its own message
@@ -217,7 +265,8 @@ be recorded in the request log under the request's ID.
 The server SHALL reject a request with status 400 and code `INVALID_QUERY`, without embedding the
 question or calling the answer model, when the body isn't a JSON object with a `question` string, when
 the question is empty or only whitespace, or when it is longer than 500 characters. Each reason SHALL
-have its own fixed message.
+have its own fixed message. A body larger than 16 KiB SHALL be rejected as too long without reading
+more of it than that, whether or not it declares its length.
 
 #### Scenario: Empty question
 
@@ -228,6 +277,11 @@ have its own fixed message.
 
 - **WHEN** a client posts a question of 501 characters
 - **THEN** the response has status 400, code `INVALID_QUERY` and the message "The question is longer than 500 characters.", and no model is called
+
+#### Scenario: Body over the cap
+
+- **WHEN** a client posts a body larger than 16 KiB, with a `Content-Length` header or sent in chunks
+- **THEN** the response has status 400, code `INVALID_QUERY` and the message "The question is longer than 500 characters.", the body is read no further than the chunk that passes 16 KiB, and it is never parsed
 
 #### Scenario: Longest question accepted
 
@@ -251,11 +305,11 @@ model.
 
 ### Requirement: Report readiness without a paid call
 
-`GET /readyz` SHALL check that the index is usable, that the embedding model is reachable and
-installed, that the configured answer model can be built, and that a slot is free. It SHALL return
-200 when all pass and 503 otherwise, naming each check with `ok` or a fixed word. It SHALL respond
-within the question deadline, and SHALL NOT call a paid provider, take a slot, or return a check's
-detailed message.
+`GET /readyz` SHALL check that the index is usable as a question uses it, that the embedding model
+is reachable and installed, that the configuration fits its prompt budget and the answer model can
+be built, and, when it responds, that a slot is free. It SHALL return 200 when all pass and 503
+otherwise, naming each check with `ok` or a fixed word. It SHALL respond within the question
+deadline, and SHALL NOT call a paid provider, take a slot, or return a check's detailed message.
 
 #### Scenario: Ready
 
@@ -286,6 +340,32 @@ detailed message.
 
 - **WHEN** `/readyz` is requested while every slot is taken
 - **THEN** it returns status 503 with the capacity check `busy`, and the other checks still run
+
+#### Scenario: Slot taken during the checks
+
+- **WHEN** the last slot is taken while `/readyz`'s checks run
+- **THEN** it returns status 503 with the capacity check `busy`
+
+#### Scenario: Index a question can't use
+
+- **WHEN** the index has its vectors but no record of obsolete RFCs
+- **THEN** `/readyz` returns status 503 with the index check `unavailable`, as a question fails with `INDEX_UNAVAILABLE`
+
+#### Scenario: Prompt budget doesn't fit
+
+- **WHEN** the query configuration doesn't fit its prompt budget with the index
+- **THEN** `/readyz` returns status 503 with the answer model check `invalid_config`, as a question fails with `CONFIG_INVALID`
+
+### Requirement: Run one readiness check at a time
+
+At most one set of readiness checks SHALL run at a time. A `/readyz` request that arrives while one
+runs SHALL wait for that set, within its own deadline, rather than start another, so that probes
+during a hang can't take the worker threads that questions need.
+
+#### Scenario: Probes while a check hangs
+
+- **WHEN** `/readyz` is requested again and again while Ollama never replies
+- **THEN** each request returns status 503 at the deadline, and only one set of checks runs until it ends
 
 ### Requirement: Log each API request as JSON lines
 
@@ -319,6 +399,22 @@ A timed-out question SHALL get one more line, marked late, when its work finishe
 
 - **WHEN** `/healthz` or `/readyz` is requested
 - **THEN** the request log gains no line
+
+### Requirement: Keep the request log bounded and complete
+
+A request log line SHALL hold at most the first 500 characters of a question, with the question's
+full length. A bug SHALL be logged with its traceback as the detailed message, also when it ends a
+question's work after the deadline.
+
+#### Scenario: Long question cut
+
+- **WHEN** a question of 800 characters is turned away
+- **THEN** its line holds the question's first 500 characters and the length 800
+
+#### Scenario: Bug after the deadline
+
+- **WHEN** a question times out and its work later ends in a bug
+- **THEN** the log gains a second line with the same ID, marked late, with outcome `failed`, code `INTERNAL_ERROR` and the traceback
 
 ### Requirement: Publish the API's schema
 
@@ -365,9 +461,15 @@ startup and use them for every question. It SHALL start when the index doesn't e
 
 When the project is installed without the `api` extra, `rfc-serve` SHALL exit with status 1 and one
 line on standard error naming the extra to install, rather than a traceback. `rfc-serve --help`
-SHALL work without the extra.
+SHALL work without the extra. Only a missing package of the extra SHALL be reported this way; any
+other import failure SHALL be raised with its traceback.
 
 #### Scenario: Extra not installed
 
 - **WHEN** `rfc-serve` is run in an environment where the project is installed without the `api` extra
 - **THEN** it prints one line naming `rfc-qa[api]` to standard error and exits with status 1
+
+#### Scenario: A broken import isn't the missing extra
+
+- **WHEN** the extra is installed but one of the package's own modules fails to import
+- **THEN** `rfc-serve` raises that failure with its traceback, rather than naming the extra

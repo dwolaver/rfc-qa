@@ -33,7 +33,8 @@ All notable changes to this project are recorded here. The format follows
   `found` false, not an error. An error is a status, a code and a fixed message, and its detail goes
   only to the request log. Every request has an ID, in the body and the `X-Request-ID` header. A
   question waits at most 30 seconds, and at most 8 are worked on at once, with the next turned away
-  as busy. `/healthz` and `/readyz` report health without a paid call. A JSON request log records
+  as busy. A body over 16 KiB is turned away before it's read whole. `/healthz` and `/readyz`
+  report health without a paid call. A JSON request log records
   each question, its outcome and its timings. See [The HTTP API](docs/api.md).
 
 ## [0.5.0] - 2026-12-14
