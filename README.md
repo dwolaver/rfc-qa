@@ -98,17 +98,17 @@ To answer questions over HTTP instead, install the `api` extra with `pip install
   |
  [4] Larger golden set, cloud LLM choice, abstention and grounding
   |
- [5] HTTP API, with minimal observability   --+
-  |                                           |
- [6] Web UI                                   |
-  |                                           |
- [7] Docker                                   |
-  |                                           |  Deep evaluation, from the
- [8] Cloud + CD                               |  end of step 4 onward
-  |                                           |
- [9] Observability                            |
-  |                                           |
-[10] Kubernetes (optional)                  --+
+ [5] HTTP API, with minimal observability (complete)  --+
+  |                                                     |
+ [6] Web UI                                             |
+  |                                                     |
+ [7] Docker                                             |
+  |                                                     |  Deep evaluation, from the
+ [8] Cloud + CD                                         |  end of step 4 onward
+  |                                                     |
+ [9] Observability                                      |
+  |                                                     |
+[10] Kubernetes (optional)                            --+
 ```
 
 [The roadmap](docs/roadmap.md) explains the order and lists the decisions left for later.
@@ -120,7 +120,7 @@ To answer questions over HTTP instead, install the `api` extra with `pip install
 | [How this was built](docs/how-it-was-built.md) | Who wrote the code, what the owner directed, and every decision that shaped it |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system works, from an overview down to its interfaces, and its key decisions |
 | [Usage](docs/usage.md) | Installing, building the index, searching, asking a question, `-v`, and exit statuses |
-| [The HTTP API](docs/api.md) | Running `rfc-serve`, asking a question over HTTP, the errors, the deadline and the cap, health checks and the request log |
+| [The HTTP API](docs/api.md) | Running `rfc-serve`, asking a question over HTTP, answers without the RFCs when switched on, the errors, the deadline and the cap, health checks and the request log |
 | [Configuration](docs/configuration.md) | The configuration files, the query settings, and choosing the configuration and data directories |
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
 | [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the decisions left for later |

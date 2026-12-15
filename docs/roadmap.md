@@ -6,8 +6,8 @@ Basic CI, the walking skeleton, the golden set, the move to vector search and st
 so a question gets a cited answer from vector search with status-aware ranking and Claude Haiku 5.5,
 and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
 measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
-this project's README. Step 5's first two changes, the HTTP API and citations a page can use, are
-complete.
+this project's README. Step 5 is complete too: the HTTP API, citations a page can use, and an
+answer without the RFCs, which ships switched off, for information.
 
 ```
  [0] Basic CI (complete)
@@ -20,17 +20,17 @@ complete.
   |
  [4] Larger golden set, cloud LLM choice, abstention and grounding (complete)
   |
- [5] HTTP API, with minimal observability   --+
-  |                                           |
- [6] Web UI                                   |
-  |                                           |
- [7] Docker                                   |
-  |                                           |  Deep evaluation, from the
- [8] Cloud + CD                               |  end of step 4 onward
-  |                                           |
- [9] Observability                            |
-  |                                           |
-[10] Kubernetes (optional)                  --+
+ [5] HTTP API, with minimal observability (complete)  --+
+  |                                                     |
+ [6] Web UI                                             |
+  |                                                     |
+ [7] Docker                                             |
+  |                                                     |  Deep evaluation, from the
+ [8] Cloud + CD                                         |  end of step 4 onward
+  |                                                     |
+ [9] Observability                                      |
+  |                                                     |
+[10] Kubernetes (optional)                            --+
 ```
 
 The golden set comes early so that each retrieval change can be measured against it. Deep
@@ -205,12 +205,15 @@ order, because each depends on the ones before it:
    a stale one. A link opens at the cited section where the RFC Editor's page has an anchor for it,
    and otherwise at the top of the document. Obsolete means that another RFC in the corpus replaces
    it. What the model is sent didn't change, so the v0.5.0 baseline still describes the answers.
-3. **The answer without the RFCs, on a click.** A visitor who has an answer can ask to see the
-   configured model answer the same question from memory alone, with no system prompt and no
-   passages, to see what retrieval adds. The request names the earlier answer by its ID, never the
-   question's text, so this path can't become an open chat on the owner's bill; the server remembers
-   recent IDs for a limited time. One golden-set run through it measures the difference. It depends
-   on change 1's IDs.
+3. **The answer without the RFCs, on a click** (complete). A visitor who has a found answer can ask
+   to see the configured model answer the same question from memory alone, with no system prompt and
+   no passages. It ships switched off, for information: `rfc-serve --memory-answers N` turns it on
+   for at most N calls in one run of the server, and nothing grades what it says. The request names
+   the earlier answer by its ID, never the question's text, and the server remembers recent IDs for
+   a limited time. The ID and the limit narrow this path but don't prevent open chat on the owner's
+   bill, since a question that mixes an RFC topic with another request can get a found answer.
+   Whether to ship or disable it is [decided by step 6](#decisions-for-later). It depends on change
+   1's IDs.
 
 ## Steps 6 to 10: the page and deploying
 
@@ -252,6 +255,10 @@ Each of these is decided by the step it names, so that none is forgotten:
   question the passages don't answer, but nothing checks that each sentence of an answer is
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
+- **By step 6: ship or disable the answer without the RFCs.** It is switched off by default, for
+  the owner to compare by hand. Its answers have no sources, aren't checked and can be used as open
+  chat, so shipping it needs a label on the page and, before the public link, a real limit on what
+  it can cost. Disabling it means leaving it off or removing it.
 - **By step 6: the first page's scope.** Whether it is a question box with the answer and its
   citations, or more; and how an abstention and an answer from an obsolete RFC are shown.
 - **By step 6: the page's toolchain:** the package manager, the Node version, the test runner and

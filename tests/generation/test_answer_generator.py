@@ -12,6 +12,7 @@ from rfc_qa.generation import answer_generator
 from rfc_qa.generation.answer_generator import (
     NOT_FOUND_ANSWER,
     ModelSettings,
+    OllamaModel,
     build_messages,
     generate_answer,
 )
@@ -447,3 +448,59 @@ def test_ollama_is_the_default_step():
     assert answer_generator.OllamaModel(SETTINGS).description == (
         "'llama3.2' at http://localhost:11434/api/chat"
     )
+
+
+# --- Answers without the RFCs ---
+
+
+def _plain(model, text="SYN opens a connection.", **extra):
+    model.response = FakeResponse(200, _ollama(text, **extra))
+    return OllamaModel(SETTINGS).answer_plain("  What is a SYN?\n", 64)
+
+
+def test_plain_request_body_is_the_question_alone(model):
+    _plain(model)
+    (request,) = model.requests
+    assert request["body"] == {
+        "model": "llama3.2",
+        "messages": [{"role": "user", "content": "  What is a SYN?\n"}],
+        "stream": False,
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 64},
+    }
+    assert request["timeout"] == 120
+
+
+def test_the_querys_body_keeps_its_format_and_key_order(model):
+    _answer_with(model, {"found": True, "answer": "Gone.", "citations": ["P1"]})
+    (request,) = model.requests
+    assert list(request["body"]) == ["model", "messages", "format", "stream", "options"]
+
+
+@pytest.mark.parametrize(("done_reason", "cut_off"), [("length", True), ("stop", False), (None, False)])
+def test_plain_reply_is_marked_when_cut_off(model, done_reason, cut_off):
+    reply = _plain(model, done_reason=done_reason)
+    assert (reply.text, reply.cut_off) == ("SYN opens a connection.", cut_off)
+    assert (reply.prompt_tokens, reply.answer_tokens, reply.generation_ms, reply.model_load_ms) == (
+        1200,
+        49,
+        48,
+        2,
+    )
+
+
+@pytest.mark.parametrize("extra", [{}, {"done_reason": "length"}, {"message": {}}, {"message": None}])
+def test_plain_reply_without_text_is_rejected(model, extra):
+    with pytest.raises(ModelResponseError, match=r"^The model's reply has no text\.$"):
+        _plain(model, " \n", **extra)
+
+
+def test_plain_question_filling_the_context_window_is_rejected(model):
+    with pytest.raises(ModelResponseError, match="context"):
+        _plain(model, prompt_eval_count=8192, done_reason="length")
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError(), requests.Timeout()])
+def test_plain_call_with_ollama_unreachable(model, error):
+    model.response = error
+    with pytest.raises(ModelUnavailableError):
+        OllamaModel(SETTINGS).answer_plain("What is a SYN?", 64)

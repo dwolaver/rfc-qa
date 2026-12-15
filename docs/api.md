@@ -4,7 +4,9 @@
 
 `rfc-serve` answers questions over HTTP, the same way `rfc-query` does: with the same configuration,
 the same index and the same answers. It's for a web page or another program to ask questions; the
-commands in [Usage](usage.md) work as before.
+commands in [Usage](usage.md) work as before. Switched off unless you ask for it, it can also give a
+found answer's question to the same model [without the RFCs](#answers-without-the-rfcs), for
+information.
 
 ## Installing and running it
 
@@ -35,6 +37,7 @@ INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 | `--port` | The port to listen on | `8000` |
 | `--timeout` | Seconds a visitor waits for an answer before getting `TIMED_OUT` | `30` |
 | `--max-in-flight` | Questions worked on at once, from 1 to 32 | `8` |
+| `--memory-answers` | The most [answers without the RFCs](#answers-without-the-rfcs) one run of the server makes; 0 turns them off | `0` |
 | `--config-dir` | The directory holding `query.toml` | as for the commands, in [Configuration](configuration.md#choosing-the-configuration-directory) |
 | `--data-dir` | The directory holding `index.db` | as for the commands, in [Configuration](configuration.md#choosing-the-data-directory) |
 | `-v`, `-vv` | The library's progress and details on standard error, as in [Usage](usage.md#seeing-what-the-commands-are-doing) | off |
@@ -117,6 +120,97 @@ The same holds when the model's answer is rejected: when it says it found an ans
 its citations names a passage it was given, or the answer is blank. The request log tells the two
 apart.
 
+## Answers without the RFCs
+
+With `--memory-answers` above 0, the server can also show what the same model says to a found
+answer's question from its memory alone: no passages, no system prompt and no answer format, only
+the question. **These answers are for information. They have no sources, nothing checks them, and
+they may be wrong.** They can be off-topic or hold markup too, as the model has no rules to follow,
+so show them as text, never as HTML.
+
+They are off by default. Then the route doesn't exist (404 `NOT_FOUND`), the schema doesn't have it,
+and the server remembers no question.
+
+### Comparing by hand
+
+Start the server with a small limit:
+
+```
+rfc-serve --memory-answers 5
+```
+
+With Anthropic as the provider, every question and every new answer without the RFCs is a paid call.
+The server's process needs the key for as long as it runs, so stop the server when you've finished.
+
+Ask a question, and copy the `id` from a response whose `found` is true:
+
+```
+curl -s http://127.0.0.1:8000/api/query \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "What does a 404 status code mean?"}'
+```
+
+Within 15 minutes, post to that ID's route, with no body:
+
+```
+curl -s -X POST http://127.0.0.1:8000/api/query/5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f/without-rfcs
+```
+
+The page at `http://127.0.0.1:8000/docs` can send both requests as well. An answer has status 200.
+This one is an example, with its answer shortened:
+
+```json
+{
+  "id": "c27a9d0e4b1f4a6d8e3b5c7f9a1d2e40",
+  "query_id": "5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f",
+  "answer": "A 404 status code means the server couldn't find the requested page ...",
+  "cut_off": false,
+  "timings": {"total_ms": 1210, "retrieval_ms": null, "generation_ms": 1190, "prompt_tokens": 18, "answer_tokens": 142}
+}
+```
+
+`id` is this request's own and `query_id` the earlier answer's. `cut_off` is true when the text was
+cut off at `llm.max_answer_tokens`: it's returned as far as it got. `retrieval_ms` is always `null`,
+as nothing is retrieved.
+
+The configuration is read when the answer is requested, so an edit to `query.toml` since the
+question was asked changes the model or the limit on its length.
+
+### What the server remembers
+
+- **Only found answers.** It keeps each one's ID and question, in memory only, for 15 minutes and for
+  at most the 1,000 newest. A declined, rejected, failed or timed-out question is never kept. A
+  restart forgets them all.
+- **One answer for each ID.** A successful answer without the RFCs is kept with its ID, and a second
+  request gets it again with no model call. Requests that arrive while the call runs wait for it. A
+  failed call isn't kept, so asking again makes a new one.
+- **The question comes only from that memory.** A body, query string or header can't supply or change
+  it.
+
+### The limit
+
+`--memory-answers` is the most model calls for these answers in one run of the server. Each call
+counts when it starts, also if it fails or times out, as it may still be billed. An unknown ID, a
+`BUSY`, a kept answer and waiting for another request's call don't count. The count starts again when
+the server restarts.
+
+**The limit isn't a spending cap.** It doesn't cover `/api/query`, and each server process has its
+own. Nor does it stop the route being used as open chat: a question that mixes an RFC topic with
+another request can get a found answer, and its answer without the RFCs follows no rules.
+
+### Errors of this route
+
+The route has two codes of its own, beside those of a question, which it uses in the same way:
+
+| Status | Code | Message |
+| --- | --- | --- |
+| 404 | `ANSWER_NOT_AVAILABLE` | `There's no recent answer with that ID to compare.` |
+| 503 | `MEMORY_LIMIT_REACHED` | `The server has used up its answers without the RFCs.`, with no `Retry-After` |
+
+An ID that was never issued, has expired or belongs to a question with no found answer gets the same
+404. Each call takes a place under `--max-in-flight` and has the `--timeout` deadline, as a question
+does. A used-up limit is reported before `BUSY`, since waiting won't help.
+
 ## Errors
 
 A question that can't be answered gets an error status and a body with the request's ID, a code and
@@ -186,6 +280,10 @@ the body, as `id`, and in the `X-Request-ID` response header, whether the questi
 not, and it's the `id` of the request's line in the log. A visitor reporting a problem can quote it to
 find the detailed message.
 
+While [answers without the RFCs](#answers-without-the-rfcs) are on, a found answer's ID also gives
+access for 15 minutes to an answer to its question, which can reveal the question, and using it can
+spend one of the server's calls. A visitor who quotes such an ID shares that too.
+
 ## Health and the schema
 
 - **`GET /healthz`** answers `{"status": "ok"}` with status 200 while the process is up. It checks
@@ -223,12 +321,19 @@ or without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
 | --- | --- |
 | `id` | The request's ID |
 | `method`, `path`, `status` | The request and the status it was answered with |
-| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy` |
+| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy`; for an answer without the RFCs also `saved` and `limited` |
 | `late` | `true` on the extra line for a timed-out question, written when its work finishes |
 | `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the traceback |
 | `answer_rejected` | Whether the model's answer was rejected |
 | `question`, `question_chars` | The question as the visitor sent it, cut to its first 500 characters, and its full length; `null` for a request that wasn't a question |
 | `total_ms`, `retrieval_ms`, `model_load_ms`, `generation_ms`, `prompt_tokens`, `answer_tokens`, `cold_start` | Every timing the question measured, or `null` |
+
+A request for an answer without the RFCs has the earlier answer's ID in its `path`, and that
+answer's question as `question`, or `null` for an ID the server doesn't remember. Only the request
+that started a model call logs that call's timings and tokens, with `answered` or `failed`. One that
+got another request's answer logs `saved`, and one refused by the limit `limited`, both with `null`
+figures, so adding up the log counts each paid call once. Only the request that started a call gets
+a late line.
 
 **The log records each visitor's question as they typed it.** Keep that in mind before sharing the
 log or running the server where others ask questions. Whether to keep it, and in what form, is in

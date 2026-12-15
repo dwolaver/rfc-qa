@@ -7,12 +7,15 @@ passage supports the answer, which the golden question set measures separately.
 The model call is an :class:`AnswerModel` step. The package's one step is :class:`OllamaModel`, the
 configured local model. A program that evaluates another model, such as answer scoring, can supply
 its own step: it gets the same messages and answer schema, and its reply is checked the same way.
+
+An answer without the RFCs is a separate :class:`MemoryModel` step, which :mod:`rfc_qa.memory_answer`
+uses. Nothing here that a query uses calls it.
 """
 
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
 import requests
@@ -68,6 +71,13 @@ class ModelReply:
     model_load_ms: int | None = None
 
 
+@dataclass(frozen=True)
+class PlainReply(ModelReply):
+    """A reply in plain text. ``cut_off`` is whether the model was stopped at the answer limit."""
+
+    cut_off: bool = False
+
+
 class AnswerModel(Protocol):
     """One model call: send ``messages`` and get back a reply that follows ``schema``, of at most
     ``max_tokens`` answer tokens.
@@ -83,6 +93,19 @@ class AnswerModel(Protocol):
     def answer(
         self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int
     ) -> ModelReply: ...
+
+
+class MemoryModel(Protocol):
+    """One plain-text model call: send ``question`` as the only message, with no system prompt and no
+    schema, and get back at most ``max_tokens`` tokens of text, marked if they were cut off there.
+
+    It raises as an :class:`AnswerModel` does. Reaching the limit isn't a failure.
+    """
+
+    @property
+    def description(self) -> str: ...
+
+    def answer_plain(self, question: str, max_tokens: int) -> PlainReply: ...
 
 
 @dataclass(frozen=True)
@@ -148,9 +171,30 @@ def _to_ms(nanoseconds: int | None) -> int | None:
     return None if nanoseconds is None else round(nanoseconds / _NANOSECONDS_PER_MS)
 
 
+def _content(payload: dict[str, Any]) -> str | None:
+    message = payload.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, str) else None
+
+
+def _reply(text: str, payload: dict[str, Any]) -> ModelReply:
+    prompt_tokens = payload.get("prompt_eval_count")
+    generation_ns = [payload.get("prompt_eval_duration"), payload.get("eval_duration")]
+    return ModelReply(
+        text=text,
+        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
+        answer_tokens=payload.get("eval_count") if isinstance(payload.get("eval_count"), int) else None,
+        generation_ms=_to_ms(sum(ns for ns in generation_ns if isinstance(ns, int)))
+        if any(isinstance(ns, int) for ns in generation_ns)
+        else None,
+        model_load_ms=_to_ms(_int_or_none(payload.get("load_duration"))),
+    )
+
+
 @dataclass(frozen=True)
 class OllamaModel:
-    """The configured local model, asked through Ollama's chat API at temperature 0."""
+    """The configured local model, asked through Ollama's chat API at temperature 0. It is both an
+    :class:`AnswerModel` and a :class:`MemoryModel`."""
 
     settings: ModelSettings
 
@@ -164,35 +208,36 @@ class OllamaModel:
 
     def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
         payload = self._chat(messages, schema, max_tokens)
+        self._check_context(payload)
+        content = _content(payload)
+        if content is None:
+            raise ModelResponseError("The model's output isn't valid JSON.")
+        return _reply(content, payload)
+
+    def answer_plain(self, question: str, max_tokens: int) -> PlainReply:
+        payload = self._chat([{"role": "user", "content": question}], None, max_tokens)
+        self._check_context(payload)
+        content = _content(payload)
+        if content is None or not content.strip():
+            raise ModelResponseError("The model's reply has no text.")
+        return PlainReply(**asdict(_reply(content, payload)), cut_off=payload.get("done_reason") == "length")
+
+    def _check_context(self, payload: dict[str, Any]) -> None:
         prompt_tokens = payload.get("prompt_eval_count")
         if isinstance(prompt_tokens, int) and prompt_tokens >= self.settings.num_ctx:
             raise ModelResponseError(
                 f"The prompt used {prompt_tokens} tokens, reaching the {self.settings.num_ctx}-token context "
                 "window, so it may have been cut short."
             )
-        message = payload.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str):
-            raise ModelResponseError("The model's output isn't valid JSON.")
-        generation_ns = [payload.get("prompt_eval_duration"), payload.get("eval_duration")]
-        return ModelReply(
-            text=content,
-            prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
-            answer_tokens=payload.get("eval_count") if isinstance(payload.get("eval_count"), int) else None,
-            generation_ms=_to_ms(sum(ns for ns in generation_ns if isinstance(ns, int)))
-            if any(isinstance(ns, int) for ns in generation_ns)
-            else None,
-            model_load_ms=_to_ms(_int_or_none(payload.get("load_duration"))),
-        )
 
     def _chat(
-        self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int
+        self, messages: list[dict[str, str]], schema: dict[str, Any] | None, max_tokens: int
     ) -> dict[str, Any]:
         settings = self.settings
         body = {
             "model": settings.model,
             "messages": messages,
-            "format": schema,
+            **({} if schema is None else {"format": schema}),
             "stream": False,
             "options": {"temperature": 0, "num_ctx": settings.num_ctx, "num_predict": max_tokens},
         }

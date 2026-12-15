@@ -23,6 +23,14 @@ DEFAULT_MAX_IN_FLIGHT = 8
 # this leaves 8 for readiness checks, whatever the cap.
 MAX_IN_FLIGHT_LIMIT = 32
 
+# How many answers without the RFCs one server run makes. 0 turns them off: there's no route and
+# nothing is remembered.
+DEFAULT_MEMORY_ANSWERS = 0
+
+# With them on, how long a found answer's question is remembered, in seconds, and how many at most.
+MEMORY_TTL_SECONDS = 15 * 60.0
+MEMORY_MAX_REMEMBERED = 1000
+
 # The Retry-After header sent with BUSY, in seconds.
 RETRY_AFTER_SECONDS = 5
 

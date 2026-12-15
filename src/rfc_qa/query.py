@@ -269,8 +269,11 @@ def load_query_config(path: paths.ConfigFile) -> QueryConfig:
     )
 
 
-def configured_model(config: QueryConfig, environ: Mapping[str, str] | None = None) -> AnswerModel:
-    """The configured provider's model step. Sends nothing.
+def configured_model(
+    config: QueryConfig, environ: Mapping[str, str] | None = None
+) -> AnthropicModel | OllamaModel:
+    """The configured provider's model step, which can answer a query and, through
+    :mod:`rfc_qa.memory_answer`, answer without the RFCs. Sends nothing.
 
     Raises :class:`~rfc_qa.errors.ConfigError` when the provider is Anthropic and ``ANTHROPIC_API_KEY``
     isn't set.

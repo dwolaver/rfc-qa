@@ -233,10 +233,16 @@ def test_a_reply_with_no_text(monkeypatch):
         ),
     ],
 )
-def test_failures_are_model_unavailable(monkeypatch, error, message):
+@pytest.mark.parametrize("plain", [False, True], ids=["query", "plain"])
+def test_failures_are_model_unavailable(monkeypatch, error, message, plain):
     model, _ = _model(monkeypatch, error())
+    call = (
+        (lambda: model.answer_plain("What is a SYN?", 512))
+        if plain
+        else (lambda: model.answer(MESSAGES, _ANSWER_SCHEMA, 512))
+    )
     with pytest.raises(ModelUnavailableError) as raised:
-        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+        call()
     assert str(raised.value) == message
     # Raised from None: the SDK's exception, which holds the request, isn't chained.
     assert raised.value.__cause__ is None
@@ -352,3 +358,66 @@ def test_a_rejected_key_is_not_retried(monkeypatch):
     with pytest.raises(ModelUnavailableError, match="refused the key"):
         model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
     assert len(sent) == 1
+
+
+# --- Answers without the RFCs ---
+
+
+def test_the_plain_request_is_the_question_alone(monkeypatch):
+    model, client = _model(monkeypatch, _reply("A SYN opens a connection."))
+    model.answer_plain("  What is a SYN?\n", 64)
+    assert client.requests == [
+        {
+            "model": "claude-haiku-5-5",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "  What is a SYN?\n"}],
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": "low"},
+        }
+    ]
+
+
+@pytest.mark.parametrize(("stop_reason", "cut_off"), [("max_tokens", True), ("end_turn", False)])
+def test_the_plain_reply_is_marked_when_cut_off(monkeypatch, stop_reason, cut_off):
+    model, _ = _model(monkeypatch, _reply("A SYN opens", stop_reason=stop_reason))
+    reply = model.answer_plain("What is a SYN?", 64)
+    assert (reply.text, reply.cut_off) == ("A SYN opens", cut_off)
+    assert (reply.prompt_tokens, reply.answer_tokens, reply.model_load_ms) == (2551, 150, None)
+    assert reply.generation_ms is not None
+    assert model.version == "claude-haiku-5-5"
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "end_turn"])
+@pytest.mark.parametrize("text", [None, "", " \n"])
+def test_a_plain_reply_with_no_text(monkeypatch, stop_reason, text):
+    model, _ = _model(monkeypatch, _reply(text, stop_reason=stop_reason))
+    with pytest.raises(ModelResponseError, match=f"has no text \\(stop reason {stop_reason}\\)"):
+        model.answer_plain("What is a SYN?", 64)
+
+
+@pytest.mark.parametrize("text", [None, "I won't"])
+def test_a_plain_refusal(monkeypatch, text):
+    model, _ = _model(monkeypatch, _reply(text, stop_reason="refusal"))
+    with pytest.raises(ModelResponseError, match="declined to answer"):
+        model.answer_plain("What is a SYN?", 64)
+
+
+def test_a_plain_error_that_repeats_the_key(monkeypatch):
+    model, _ = _model(monkeypatch, _status_error("AuthenticationError", 401, f"invalid x-api-key {KEY}"))
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer_plain("What is a SYN?", 64)
+    assert str(raised.value).endswith("invalid x-api-key ***")
+
+
+def test_the_plain_call_is_retried_and_sends_no_system_prompt_or_schema(monkeypatch):
+    model, sent = _over_http(monkeypatch, _overloaded(), httpx2.Response(200, json=_message_body()))
+    assert model.answer_plain("What is a SYN?", 64).cut_off is False
+    assert len(sent) == 2
+    for request in sent:
+        assert json.loads(request.content) == {
+            "model": "claude-haiku-5-5",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "What is a SYN?"}],
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": "low"},
+        }
