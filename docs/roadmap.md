@@ -6,7 +6,7 @@ Basic CI, the walking skeleton, the golden set, the move to vector search and st
 so a question gets a cited answer from vector search with status-aware ranking and Claude Haiku 5.5,
 and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
 measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
-this project's README.
+this project's README. Step 5's first change, the HTTP API, is complete.
 
 ```
  [0] Basic CI (complete)
@@ -186,13 +186,32 @@ in this order, because each depends on the ones before it:
     The hand check kept 1 of the judge's 11 contradicted verdicts. It depends on changes 1 to 9, and
     it is where deep evaluation starts.
 
-## Steps 5 to 10: serving and deploying
+## Step 5: HTTP API
 
-These steps turn the measured system into something people can use, then deploy and watch it:
+Step 5 serves the measured system over HTTP, with a minimal slice of observability. The web UI is
+its first client, so its responses are shaped for a browser: an answer a page can render, citations
+it can link to, and abstaining as a normal answer rather than an error. Its changes are in this
+order, because each depends on the ones before it:
 
-- **Step 5, HTTP API**, with a minimal slice of observability. The web UI is its first client, so
-  its responses are shaped for a browser: an answer a page can render, citations it can link to,
-  and abstaining as a normal answer rather than an error.
+1. **The API around `query()`** (complete). `rfc-serve`, in the `api` extra, answers
+   `POST /api/query` with `query()` unchanged, and [The HTTP API](api.md) describes it. A declined
+   question is an answer, and an error is a status, a code and a fixed message, with the detail
+   only in the request log. Every request has an ID, every question a deadline, and at most a set
+   number of questions are worked on at once, so a hung dependency can't stop the server from
+   answering. It comes first because the other two changes add to it.
+2. **Citations a page can use.** Each citation gains a link to the RFC's text and whether the RFC is
+   obsolete, in the library and the commands too, so a page can link a source and mark a stale one.
+3. **The answer without the RFCs, on a click.** A visitor who has an answer can ask to see the
+   configured model answer the same question from memory alone, with no system prompt and no
+   passages, to see what retrieval adds. The request names the earlier answer by its ID, never the
+   question's text, so this path can't become an open chat on the owner's bill; the server remembers
+   recent IDs for a limited time. One golden-set run through it measures the difference. It depends
+   on change 1's IDs.
+
+## Steps 6 to 10: the page and deploying
+
+These steps give the API a page, then deploy and watch it:
+
 - **Step 6, Web UI**, a single-page application in React with TypeScript, built with Vite, in
   `web/` in this repository. It has its own lint, type-check and test jobs in CI. The HTTP API
   serves its built files, so the page and the API share one origin and need no CORS. It comes after
@@ -245,4 +264,11 @@ Each of these is decided by the step it names, so that none is forgotten:
 - **By step 8: when CD deploys,** on a release tag or on each merge to `main`, and how CI
   authenticates to each cloud.
 - **By step 8: the link's address:** the provider's own URL or a custom domain.
+- **By step 8: the question in the request log.** `rfc-serve`'s request log records each visitor's
+  question as they typed it, which helps in reading the first logs but keeps what the public types.
+  Whether to keep it, and in what form, such as behind a setting, for a shorter time, or as its
+  length only, is decided before the link is public.
+- **By step 8: the Anthropic SDK's wait between tries.** The SDK waits as long as a reply's
+  `Retry-After` header asks, so the bound `rfc-serve` states on a question's slot holds only while
+  Anthropic asks for short waits. Capping the wait would make the bound the server's own.
 - **By step 10: which provider runs Kubernetes,** now that there are two.

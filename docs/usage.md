@@ -5,7 +5,8 @@
 The project installs three commands: `rfc-ingest` builds the search index, `rfc-search` searches it,
 and `rfc-query` answers a question from it. They work from any directory. Where the commands read
 their settings and keep their data is described in [Configuration](configuration.md), and calling
-the package from Python in [Using the library](library.md).
+the package from Python in [Using the library](library.md). A fourth, `rfc-serve`, answers questions
+over HTTP with the `api` extra, as described in [The HTTP API](api.md).
 
 ## Installing
 
@@ -170,8 +171,16 @@ shows Anthropic's key. A search
 only logs details, so `rfc-search` needs `-vv`. When a command fails, the error is still printed
 once, as the last line.
 
+`rfc-serve` takes `-v` and `-vv` the same way, for the questions it answers. It also writes its
+request log, its startup line and the web server's own messages without the flag, as described in
+[The HTTP API](api.md#the-request-log).
+
 ## Errors and exit statuses
 
 The commands print an error's message as one line on standard error and exit with status 1. Any
 other exception is a bug, so it isn't caught and shows its traceback. A command-line mistake, such as
 an unknown option, prints the usage message and exits with status 2.
+
+`rfc-serve` does the same for an error before it starts serving, such as a configuration it can't
+read. Once it's serving, a question's error goes to the visitor as a status and a fixed message, and
+its detail to the request log, as described in [The HTTP API](api.md#errors).

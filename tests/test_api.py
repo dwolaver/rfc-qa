@@ -1,0 +1,941 @@
+"""The HTTP API, through FastAPI's test client, with a fake answer model and the fake Ollama: no test
+calls a provider."""
+
+import dataclasses
+import functools
+import json
+import logging
+import re
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rfc_qa import paths
+from rfc_qa.api import create_app, limits
+from rfc_qa.api.app import QUERY_ERRORS, REQUEST_LOGGER
+from rfc_qa.chunk import Chunk
+from rfc_qa.errors import ModelUnavailableError
+from rfc_qa.generation import anthropic_model
+from rfc_qa.generation.answer_generator import NOT_FOUND_ANSWER, ModelReply
+from rfc_qa.query import QueryErrorCode, load_query_config
+from rfc_qa.query import query as run_query
+from tests.conftest import build_vector_index, query_config, write_toml
+
+CHUNKS = [
+    Chunk(
+        "rfc9110-s15.5.5-p0",
+        9110,
+        "HTTP Semantics",
+        "http",
+        "15.5.5",
+        "404 Not Found",
+        "The 404 status code indicates the server did not find the resource.",
+    ),
+    Chunk(
+        "rfc9293-s3.5-p0",
+        9293,
+        "TCP",
+        "tcp",
+        "3.5",
+        "Establishing a Connection",
+        "The three-way handshake establishes a connection.",
+    ),
+]
+
+QUESTION = "What does a 404 status code mean?"
+FOUND = {"found": True, "answer": "Not found means 404.", "citations": ["P1"]}
+TIMING_FIELDS = {"total_ms", "retrieval_ms", "generation_ms", "prompt_tokens", "answer_tokens"}
+REQUEST_ID = re.compile(r"[0-9a-f]{32}")
+PROVIDER_DETAIL = "upstream says: secret provider detail"
+
+
+class FakeModel:
+    """An answer model that replies by question, and can hold a question until it's released."""
+
+    description = "the fake answer model"
+
+    def __init__(self) -> None:
+        self.replies: dict[str, Any] = {}
+        self.calls: list[str] = []
+        self.holds: dict[str, threading.Event] = {}
+        self.started: dict[str, threading.Event] = {}
+
+    def hold(self, question: str) -> None:
+        self.holds[question] = threading.Event()
+        self.started[question] = threading.Event()
+
+    def release(self, question: str) -> None:
+        self.holds[question].set()
+
+    def release_all(self) -> None:
+        for event in self.holds.values():
+            event.set()
+
+    def answer(self, messages: list[dict[str, str]], schema: dict[str, Any], max_tokens: int) -> ModelReply:
+        question = messages[1]["content"].rsplit("Question: ", 1)[1]
+        self.calls.append(question)
+        if question in self.started:
+            self.started[question].set()
+            self.holds[question].wait(10)
+        reply = self.replies.get(question, FOUND)
+        if isinstance(reply, Exception):
+            raise reply
+        text = reply if isinstance(reply, str) else json.dumps(reply)
+        return ModelReply(text=text, prompt_tokens=1200, answer_tokens=49, generation_ms=48)
+
+
+@dataclasses.dataclass
+class Site:
+    config_dir: str
+    data_dir: str
+    model: FakeModel
+
+
+@pytest.fixture
+def site(tmp_path):
+    """A data directory with the fixture index and a configuration directory, Ollama answering."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    build_vector_index(CHUNKS, data_dir / "index.db")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    write_toml(config_dir / "query.toml", query_config())
+    return Site(str(config_dir), str(data_dir), FakeModel())
+
+
+@pytest.fixture
+def make_client(site) -> Any:
+    """Make a test client for an application on ``site``. Holds are released before the clients
+    close, so that no worker thread outlives its test."""
+    clients: list[TestClient] = []
+
+    def make(**options: Any) -> TestClient:
+        settings: dict[str, Any] = {
+            "config_dir": site.config_dir,
+            "data_dir": site.data_dir,
+            "answer_model": site.model,
+        }
+        settings.update(options)
+        client = TestClient(create_app(**settings))
+        client.__enter__()
+        clients.append(client)
+        return client
+
+    yield make
+    site.model.release_all()
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+@pytest.fixture
+def client(make_client):
+    return make_client()
+
+
+@pytest.fixture
+def request_log(caplog) -> Callable[[], list[dict[str, Any]]]:
+    """Return the request log's lines so far, each parsed from its JSON."""
+    caplog.set_level(logging.INFO, logger=REQUEST_LOGGER)
+
+    def lines() -> list[dict[str, Any]]:
+        return [json.loads(record.getMessage()) for record in caplog.records if record.name == REQUEST_LOGGER]
+
+    return lines
+
+
+def ask(client: TestClient, question: str) -> Any:
+    return client.post("/api/query", json={"question": question})
+
+
+def in_thread(function: Callable[[], Any]) -> tuple[threading.Thread, dict[str, Any]]:
+    """Run ``function`` in a new thread, and return the thread and where its result will be."""
+    result: dict[str, Any] = {}
+    thread = threading.Thread(target=lambda: result.setdefault("value", function()), daemon=True)
+    thread.start()
+    return thread, result
+
+
+def wait_until(condition: Callable[[], bool], seconds: float = 5) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition didn't become true in time"
+        time.sleep(0.01)
+
+
+def error_of(response: Any) -> tuple[int, str, str]:
+    body = response.json()
+    return response.status_code, body["error"]["code"], body["error"]["message"]
+
+
+# --- Answers (task 2.1) ---
+
+
+def test_answered_question_matches_the_query_interface(client, site):
+    response = ask(client, QUESTION)
+    assert response.status_code == 200
+    body = response.json()
+    expected = run_query(
+        QUESTION, config_dir=site.config_dir, data_dir=site.data_dir, answer_model=site.model
+    )
+    assert body["found"] is expected.found is True
+    assert body["answer"] == expected.answer == "Not found means 404."
+    assert body["citations"] == [dataclasses.asdict(c) for c in expected.citations]
+    assert body["citations"][0] == {
+        "chunk_id": "rfc9110-s15.5.5-p0",
+        "rfc_number": 9110,
+        "rfc_title": "HTTP Semantics",
+        "section_number": "15.5.5",
+        "section_title": "404 Not Found",
+    }
+
+
+def test_timings_hold_the_five_figures(client):
+    timings = ask(client, QUESTION).json()["timings"]
+    assert set(timings) == TIMING_FIELDS
+    assert (timings["generation_ms"], timings["prompt_tokens"], timings["answer_tokens"]) == (48, 1200, 49)
+    assert isinstance(timings["total_ms"], int)
+    assert isinstance(timings["retrieval_ms"], int)
+
+
+def test_declined_question_is_an_answer(client, site):
+    site.model.replies[QUESTION] = {"found": False, "answer": "", "citations": []}
+    response = ask(client, QUESTION)
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["found"], body["answer"], body["citations"]) == (False, NOT_FOUND_ANSWER, [])
+
+
+def test_rejected_answer_is_declined(client, site):
+    site.model.replies[QUESTION] = {"found": True, "answer": "Made up.", "citations": ["P9"]}
+    response = ask(client, QUESTION)
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["found"], body["answer"], body["citations"]) == (False, NOT_FOUND_ANSWER, [])
+
+
+def test_nothing_retrieved_leaves_the_model_figures_null(make_client, site, tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    build_vector_index([], empty / "index.db")
+    body = ask(make_client(data_dir=str(empty)), QUESTION).json()
+    assert body["found"] is False
+    timings = body["timings"]
+    assert (timings["generation_ms"], timings["prompt_tokens"], timings["answer_tokens"]) == (
+        None,
+        None,
+        None,
+    )
+    assert site.model.calls == []
+
+
+def test_every_query_error_code_has_a_status_and_a_message():
+    assert set(QUERY_ERRORS) == set(QueryErrorCode)
+
+
+def test_missing_index(make_client, tmp_path):
+    response = ask(make_client(data_dir=str(tmp_path / "nowhere")), QUESTION)
+    assert error_of(response) == (
+        503,
+        "INDEX_UNAVAILABLE",
+        "The RFC index isn't available right now. Try again later.",
+    )
+
+
+def test_model_unavailable(client, site):
+    site.model.replies[QUESTION] = ModelUnavailableError(PROVIDER_DETAIL)
+    assert error_of(ask(client, QUESTION)) == (
+        503,
+        "MODEL_UNAVAILABLE",
+        "The answer model isn't available right now. Try again later.",
+    )
+
+
+def test_ollama_unreachable_is_model_unavailable(client, fake_ollama):
+    fake_ollama.reachable = False
+    assert error_of(ask(client, QUESTION))[:2] == (503, "MODEL_UNAVAILABLE")
+
+
+def test_unusable_model_reply(client, site):
+    site.model.replies[QUESTION] = "not JSON"
+    assert error_of(ask(client, QUESTION)) == (
+        502,
+        "MODEL_INVALID_RESPONSE",
+        "The answer model gave a reply that couldn't be used. Try asking again.",
+    )
+
+
+def test_invalid_configuration(make_client, site, tmp_path):
+    bad = tmp_path / "bad-config"
+    bad.mkdir()
+    write_toml(bad / "query.toml", query_config(limit=0))
+    response = ask(make_client(config_dir=str(bad)), QUESTION)
+    assert error_of(response) == (500, "CONFIG_INVALID", "The server isn't configured correctly.")
+
+
+def test_missing_anthropic_key_is_a_configuration_error(make_client, tmp_path):
+    # The conftest fixture fails the test if the real Anthropic client is built, and clears the key.
+    config = tmp_path / "anthropic"
+    config.mkdir()
+    write_toml(config / "query.toml", query_config(provider="anthropic"))
+    response = ask(make_client(config_dir=str(config), answer_model=None), QUESTION)
+    assert error_of(response) == (500, "CONFIG_INVALID", "The server isn't configured correctly.")
+
+
+def test_request_id_in_the_body_and_the_header(client):
+    response = ask(client, QUESTION)
+    request_id = response.json()["id"]
+    assert REQUEST_ID.fullmatch(request_id)
+    assert response.headers["X-Request-ID"] == request_id
+
+
+def test_request_id_in_an_error(make_client, tmp_path):
+    response = ask(make_client(data_dir=str(tmp_path / "nowhere")), QUESTION)
+    request_id = response.json()["id"]
+    assert REQUEST_ID.fullmatch(request_id)
+    assert response.headers["X-Request-ID"] == request_id
+
+
+def test_request_ids_differ(client):
+    assert ask(client, QUESTION).json()["id"] != ask(client, QUESTION).json()["id"]
+
+
+# --- Each question independent (task 2.2) ---
+
+
+def test_a_held_question_does_not_hold_up_another(client, site, request_log):
+    a_question, b_question = QUESTION, "How does the three-way handshake establish a connection?"
+    site.model.replies[a_question] = {"found": True, "answer": "Answer A.", "citations": ["P1"]}
+    site.model.replies[b_question] = {"found": True, "answer": "Answer B.", "citations": ["P1"]}
+    site.model.hold(a_question)
+    thread, result = in_thread(lambda: ask(client, a_question))
+    assert site.model.started[a_question].wait(5)
+
+    b = ask(client, b_question)
+    assert client.get("/healthz").status_code == 200
+    assert thread.is_alive(), "B was answered only after A"
+    site.model.release(a_question)
+    thread.join(5)
+    a = result["value"]
+
+    assert (a.json()["answer"], b.json()["answer"]) == ("Answer A.", "Answer B.")
+    assert a.json()["citations"][0]["chunk_id"] == "rfc9110-s15.5.5-p0"
+    assert b.json()["citations"][0]["chunk_id"] == "rfc9293-s3.5-p0"
+    assert a.json()["id"] != b.json()["id"]
+    assert a.json()["timings"]["total_ms"] > b.json()["timings"]["total_ms"]
+    lines = {line["id"]: line for line in request_log()}
+    assert lines[a.json()["id"]]["question"] == a_question
+    assert lines[b.json()["id"]]["question"] == b_question
+    assert {line["outcome"] for line in lines.values()} == {"answered"}
+
+
+def test_a_failure_stays_with_its_question(client, site):
+    site.model.replies["Question A?"] = ModelUnavailableError(PROVIDER_DETAIL)
+    site.model.hold("Question B?")
+    thread, result = in_thread(lambda: ask(client, "Question B?"))
+    assert site.model.started["Question B?"].wait(5)
+
+    a = ask(client, "Question A?")
+    site.model.release("Question B?")
+    thread.join(5)
+
+    assert error_of(a)[:2] == (503, "MODEL_UNAVAILABLE")
+    assert result["value"].status_code == 200
+    assert result["value"].json()["answer"] == "Not found means 404."
+
+
+# --- The deadline, the cap and the bound (task 2.3) ---
+
+
+def test_a_held_question_times_out_at_the_deadline(make_client, site):
+    client = make_client(timeout_seconds=0.3)
+    site.model.hold(QUESTION)
+    start = time.monotonic()
+    response = ask(client, QUESTION)
+    elapsed = time.monotonic() - start
+    assert error_of(response) == (504, "TIMED_OUT", "The answer took too long. Try again later.")
+    assert 0.3 <= elapsed < 3
+    assert not site.model.holds[QUESTION].is_set()
+
+
+def test_a_timed_out_question_keeps_its_slot_until_it_finishes(make_client, site, fake_ollama):
+    client = make_client(timeout_seconds=0.3, max_in_flight=1)
+    site.model.hold(QUESTION)
+    assert ask(client, QUESTION).status_code == 504
+
+    embedded = len(fake_ollama.embedded)
+    busy = ask(client, "Another question?")
+    assert error_of(busy) == (503, "BUSY", "The server is busy. Try again in a moment.")
+    assert busy.headers["Retry-After"] == "5"
+    assert "Another question?" not in site.model.calls
+    assert len(fake_ollama.embedded) == embedded
+
+    site.model.release(QUESTION)
+    wait_until(lambda: ask(client, "Another question?").status_code == 200)
+
+
+def test_a_question_past_the_cap_is_busy_at_once(make_client, site, fake_ollama):
+    client = make_client(max_in_flight=2)
+    threads = []
+    for question in ("Question A?", "Question B?"):
+        site.model.hold(question)
+        threads.append(in_thread(functools.partial(ask, client, question))[0])
+        assert site.model.started[question].wait(5)
+
+    start = time.monotonic()
+    busy = ask(client, "Question C?")
+    assert time.monotonic() - start < 2
+    assert error_of(busy)[:2] == (503, "BUSY")
+    assert busy.headers["Retry-After"] == "5"
+    assert "Question C?" not in site.model.calls
+    assert not any("Question C?" in text for text in fake_ollama.embedded)
+    assert client.get("/healthz").status_code == 200
+
+    site.model.release_all()
+    for thread in threads:
+        thread.join(5)
+    wait_until(lambda: ask(client, "Question C?").status_code == 200)
+
+
+def test_the_late_line_records_what_the_timed_out_question_did(make_client, site, request_log):
+    client = make_client(timeout_seconds=0.3)
+    site.model.hold(QUESTION)
+    request_id = ask(client, QUESTION).json()["id"]
+    site.model.release(QUESTION)
+    wait_until(lambda: len([line for line in request_log() if line["id"] == request_id]) == 2)
+
+    first, late = (line for line in request_log() if line["id"] == request_id)
+    assert (first["outcome"], first["late"], first["status"]) == ("timed_out", False, 504)
+    assert (late["outcome"], late["late"], late["status"]) == ("answered", True, 504)
+    assert (late["prompt_tokens"], late["answer_tokens"]) == (1200, 49)
+
+
+def _packaged_config():
+    return load_query_config(paths.resolve_config_dir().file(paths.QUERY_CONFIG_FILE))
+
+
+def test_the_bound_for_the_packaged_configuration():
+    config = _packaged_config()
+    assert config.provider == "anthropic"
+    expected = 2 * config.ollama.timeout_seconds + 3 * config.anthropic.timeout_seconds + 0.5 + 1.0
+    assert limits.slot_bound_seconds(config) == expected
+
+
+def test_the_bound_follows_the_answer_models_timeout():
+    config = _packaged_config()
+    halved = dataclasses.replace(
+        config,
+        anthropic=dataclasses.replace(config.anthropic, timeout_seconds=config.anthropic.timeout_seconds / 2),
+    )
+    lower = limits.slot_bound_seconds(config) - limits.slot_bound_seconds(halved)
+    assert lower == 3 * config.anthropic.timeout_seconds / 2
+
+
+def test_the_bound_line_states_its_assumption():
+    line = limits.bound_line(_packaged_config())
+    assert f"{limits.slot_bound_seconds(_packaged_config()):g} s" in line
+    assert "short retry waits" in line
+    assert "\n" not in line
+
+
+# --- Invalid questions (task 2.4) ---
+
+
+@pytest.mark.parametrize("question", ["", "   ", "\n\t"])
+def test_empty_question(client, site, fake_ollama, question):
+    assert error_of(ask(client, question)) == (400, "INVALID_QUERY", "The question is empty.")
+    assert site.model.calls == []
+    assert fake_ollama.embedded == []
+
+
+def test_question_too_long(client, site, fake_ollama):
+    response = ask(client, "x" * (limits.QUESTION_MAX_CHARS + 1))
+    assert error_of(response) == (400, "INVALID_QUERY", "The question is longer than 500 characters.")
+    assert site.model.calls == []
+    assert fake_ollama.embedded == []
+
+
+def test_longest_question_accepted(client):
+    question = ("Why 404? " * 60)[: limits.QUESTION_MAX_CHARS]
+    assert len(question) == 500
+    assert ask(client, question).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        {"content": b"not json", "headers": {"Content-Type": "application/json"}},
+        {"json": {}},
+        {"json": {"question": 5}},
+        {"json": ["What is TCP?"]},
+        {"json": {"query": "What is TCP?"}},
+    ],
+)
+def test_malformed_body(client, site, fake_ollama, send):
+    response = client.post("/api/query", **send)
+    assert error_of(response) == (
+        400,
+        "INVALID_QUERY",
+        "The request must be a JSON object with a question string.",
+    )
+    assert REQUEST_ID.fullmatch(response.json()["id"])
+    assert response.headers["X-Request-ID"] == response.json()["id"]
+    assert site.model.calls == []
+    assert fake_ollama.embedded == []
+
+
+# --- No details in responses (task 2.5) ---
+
+
+def _failures(make_client, site, tmp_path, fake_ollama):
+    """Each failure the API reports, as (name, response)."""
+    missing = tmp_path / "nowhere"
+    yield "index", ask(make_client(data_dir=str(missing)), QUESTION)
+    bad = tmp_path / "bad-config"
+    bad.mkdir()
+    write_toml(bad / "query.toml", query_config(limit=0))
+    yield "config", ask(make_client(config_dir=str(bad)), QUESTION)
+    anthropic = tmp_path / "anthropic"
+    anthropic.mkdir()
+    write_toml(anthropic / "query.toml", query_config(provider="anthropic"))
+    yield "key", ask(make_client(config_dir=str(anthropic), answer_model=None), QUESTION)
+    client = make_client()
+    site.model.replies[QUESTION] = ModelUnavailableError(PROVIDER_DETAIL)
+    yield "provider", ask(client, QUESTION)
+    site.model.replies[QUESTION] = "not JSON"
+    yield "reply", ask(client, QUESTION)
+    fake_ollama.reachable = False
+    yield "ollama", ask(client, QUESTION)
+
+
+def test_no_failure_detail_reaches_a_response(make_client, site, tmp_path, fake_ollama, request_log):
+    forbidden = [
+        str(tmp_path),
+        "rfc-ingest",
+        "index.db",
+        "ANTHROPIC_API_KEY",
+        "RFC_QA_",
+        "llm.",
+        "localhost",
+        "11434",
+        "secret provider detail",
+        "JSON",
+    ]
+    seen = 0
+    for name, response in _failures(make_client, site, tmp_path, fake_ollama):
+        seen += 1
+        body = response.json()
+        assert set(body) == {"id", "error"}, name
+        assert set(body["error"]) == {"code", "message"}, name
+        text = response.text + json.dumps(dict(response.headers))
+        for word in forbidden:
+            assert word not in text, (name, word)
+    assert seen == 6
+    details = [line["error_detail"] for line in request_log()]
+    assert any("index.db" in (detail or "") for detail in details)
+    assert any("ANTHROPIC_API_KEY" in (detail or "") for detail in details)
+    assert any(PROVIDER_DETAIL in (detail or "") for detail in details)
+
+
+# --- Health and readiness (task 2.6) ---
+
+
+def readiness(client: TestClient) -> tuple[int, dict[str, str]]:
+    response = client.get("/readyz")
+    return response.status_code, response.json()["checks"]
+
+
+def test_ready(client):
+    status, checks = readiness(client)
+    assert status == 200
+    assert checks == {"index": "ok", "embedding_model": "ok", "answer_model": "ok", "capacity": "ok"}
+    assert client.get("/readyz").json()["ready"] is True
+
+
+def test_not_ready_without_an_index(make_client, tmp_path):
+    missing = tmp_path / "nowhere"
+    client = make_client(data_dir=str(missing))
+    status, checks = readiness(client)
+    assert status == 503
+    assert checks["index"] == "unavailable"
+    assert checks["embedding_model"] == "unchecked"
+    assert str(missing) not in client.get("/readyz").text
+    assert client.get("/healthz").status_code == 200
+
+
+def test_not_ready_when_ollama_is_unreachable(client, fake_ollama):
+    fake_ollama.reachable = False
+    status, checks = readiness(client)
+    assert (status, checks["embedding_model"], checks["index"]) == (503, "unavailable", "ok")
+    text = client.get("/readyz").text
+    assert "localhost" not in text
+    assert "11434" not in text
+
+
+def test_not_ready_without_the_anthropic_key(make_client, tmp_path):
+    config = tmp_path / "anthropic"
+    config.mkdir()
+    write_toml(config / "query.toml", query_config(provider="anthropic"))
+    status, checks = readiness(make_client(config_dir=str(config), answer_model=None))
+    assert (status, checks["answer_model"]) == (503, "no_key")
+
+
+def test_ready_with_the_anthropic_key_sends_nothing(make_client, tmp_path, monkeypatch):
+    sent = []
+
+    class FakeMessages:
+        def create(self, **request):
+            sent.append(request)
+
+    class FakeClient:
+        messages = FakeMessages()
+
+    monkeypatch.setattr(anthropic_model, "_client", lambda api_key, timeout_seconds: FakeClient())
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    config = tmp_path / "anthropic"
+    config.mkdir()
+    write_toml(config / "query.toml", query_config(provider="anthropic"))
+    status, checks = readiness(make_client(config_dir=str(config), answer_model=None))
+    assert (status, checks["answer_model"]) == (200, "ok")
+    assert sent == []
+
+
+def test_ollama_answer_model_checked_in_ollama(make_client, fake_ollama):
+    client = make_client(answer_model=None)
+    assert readiness(client)[1]["answer_model"] == "unavailable"
+    fake_ollama.models["llama3.2"] = "llama-digest"
+    assert readiness(client) == (
+        200,
+        {"index": "ok", "embedding_model": "ok", "answer_model": "ok", "capacity": "ok"},
+    )
+
+
+def test_not_ready_when_every_slot_is_taken(make_client, site):
+    client = make_client(max_in_flight=1)
+    site.model.hold(QUESTION)
+    thread, _ = in_thread(lambda: ask(client, QUESTION))
+    assert site.model.started[QUESTION].wait(5)
+    status, checks = readiness(client)
+    assert (status, checks["capacity"]) == (503, "busy")
+    assert (checks["index"], checks["embedding_model"]) == ("ok", "ok")
+    site.model.release(QUESTION)
+    thread.join(5)
+    wait_until(lambda: readiness(client)[0] == 200)
+
+
+def test_liveness_without_an_index(make_client, tmp_path):
+    response = make_client(data_dir=str(tmp_path / "nowhere")).get("/healthz")
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+# --- The request log (task 2.7) ---
+
+
+def test_each_outcome_logs_one_line(make_client, site, request_log):
+    client = make_client(timeout_seconds=0.3, max_in_flight=1)
+    site.model.replies["Declined?"] = {"found": False, "answer": "", "citations": []}
+    site.model.replies["Rejected?"] = {"found": True, "answer": "Made up.", "citations": ["P9"]}
+    site.model.replies["Failed?"] = ModelUnavailableError(PROVIDER_DETAIL)
+    ids = {}
+    for question in ("Answered?", "Declined?", "Rejected?", "Failed?"):
+        ids[question] = ask(client, question).json()["id"]
+    site.model.hold("Timed out?")
+    ids["Timed out?"] = ask(client, "Timed out?").json()["id"]
+    ids["Busy?"] = ask(client, "Busy?").json()["id"]
+
+    lines = [line for line in request_log() if not line["late"]]
+    assert len(lines) == 6
+    by_id = {line["id"]: line for line in lines}
+    expected = {
+        "Answered?": ("answered", 200),
+        "Declined?": ("declined", 200),
+        "Rejected?": ("rejected", 200),
+        "Failed?": ("failed", 503),
+        "Timed out?": ("timed_out", 504),
+        "Busy?": ("busy", 503),
+    }
+    for question, (outcome, status) in expected.items():
+        line = by_id[ids[question]]
+        assert (line["outcome"], line["status"], line["question"]) == (outcome, status, question)
+        assert line["question_chars"] == len(question)
+        assert (line["method"], line["path"]) == ("POST", "/api/query")
+    assert by_id[ids["Rejected?"]]["answer_rejected"] is True
+    failed = by_id[ids["Failed?"]]
+    assert (failed["error_code"], failed["error_detail"]) == ("MODEL_UNAVAILABLE", PROVIDER_DETAIL)
+    assert by_id[ids["Busy?"]]["error_code"] == "BUSY"
+
+
+def test_a_line_carries_every_timing(client, request_log):
+    ask(client, QUESTION)
+    (line,) = request_log()
+    for name in (
+        "total_ms",
+        "retrieval_ms",
+        "model_load_ms",
+        "generation_ms",
+        "prompt_tokens",
+        "answer_tokens",
+        "cold_start",
+    ):
+        assert name in line
+    assert (line["prompt_tokens"], line["answer_tokens"], line["error_code"]) == (1200, 49, None)
+
+
+def test_an_invalid_question_is_logged(client, request_log):
+    ask(client, "")
+    client.post("/api/query", json={})
+    lines = request_log()
+    assert [(line["outcome"], line["error_code"], line["status"]) for line in lines] == [
+        ("failed", "INVALID_QUERY", 400),
+        ("failed", "INVALID_QUERY", 400),
+    ]
+    assert (lines[0]["question"], lines[1]["question"]) == ("", None)
+
+
+def test_probes_are_not_logged(client, request_log):
+    client.get("/healthz")
+    client.get("/readyz")
+    assert request_log() == []
+
+
+def test_each_line_is_one_line_of_json(client, caplog, request_log):
+    ask(client, "A question\nover two lines?")
+    records = [record for record in caplog.records if record.name == REQUEST_LOGGER]
+    assert len(records) == 1
+    assert "\n" not in records[0].getMessage()
+
+
+# --- The schema (task 2.8) ---
+
+
+def test_the_schema_describes_the_query(client):
+    schema = client.get("/openapi.json").json()
+    operation = schema["paths"]["/api/query"]["post"]
+    request_ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    assert request_ref.endswith("/Question")
+    components = schema["components"]["schemas"]
+    assert components["Question"]["required"] == ["question"]
+    answer_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+    assert answer_ref.endswith("/AnswerBody")
+    assert set(components["AnswerBody"]["properties"]) == {"id", "found", "answer", "citations", "timings"}
+    assert set(components["TimingsBody"]["properties"]) == TIMING_FIELDS
+    for status in ("400", "500", "502", "503", "504"):
+        ref = operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("/ErrorBody")
+    assert set(components["ErrorDetail"]["properties"]["code"]["enum"]) == {
+        "INVALID_QUERY",
+        "INDEX_UNAVAILABLE",
+        "MODEL_UNAVAILABLE",
+        "MODEL_INVALID_RESPONSE",
+        "CONFIG_INVALID",
+        "TIMED_OUT",
+        "BUSY",
+    }
+
+
+# --- rfc-serve (task 3.1) ---
+
+
+@pytest.fixture
+def served(monkeypatch, site) -> dict[str, Any]:
+    """Run rfc-serve's main with uvicorn's run replaced: record what reaches create_app and run, and
+    call ``served["on_run"](app)`` in place of serving, when it's set. Questions are answered by the
+    site's fake model."""
+    import uvicorn
+
+    from rfc_qa.api import app as api_app
+
+    seen: dict[str, Any] = {}
+    real_create_app = api_app.create_app
+
+    def spy_create_app(**options: Any) -> Any:
+        seen["create_app"] = options
+        return real_create_app(**{**options, "answer_model": site.model})
+
+    def fake_run(app: Any, **options: Any) -> None:
+        seen["run"] = options
+        if "on_run" in seen:
+            seen["on_run"](app)
+
+    monkeypatch.setattr(api_app, "create_app", spy_create_app)
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    return seen
+
+
+def serve(site: Site, *flags: str) -> int:
+    from rfc_qa.api import main
+
+    return main(["--config-dir", site.config_dir, "--data-dir", site.data_dir, *flags])
+
+
+def test_serve_defaults(served, site):
+    assert serve(site) == 0
+    assert served["run"] == {"host": "127.0.0.1", "port": 8000, "access_log": False}
+    assert served["create_app"] == {
+        "config_dir": site.config_dir,
+        "data_dir": site.data_dir,
+        "timeout_seconds": 30.0,
+        "max_in_flight": 8,
+    }
+
+
+def test_serve_flags(served, site):
+    flags = ("--host", "0.0.0.0", "--port", "9000", "--timeout", "10", "--max-in-flight", "2")
+    assert serve(site, *flags) == 0
+    assert served["run"] == {"host": "0.0.0.0", "port": 9000, "access_log": False}
+    assert (served["create_app"]["timeout_seconds"], served["create_app"]["max_in_flight"]) == (10.0, 2)
+
+
+def test_serve_packaged_configuration(served):
+    from rfc_qa.api import main
+
+    assert main([]) == 0
+    assert served["create_app"]["config_dir"] is None
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("--max-in-flight", "33"),
+        ("--max-in-flight", "0"),
+        ("--max-in-flight", "two"),
+        ("--timeout", "0"),
+        ("--timeout", "-5"),
+        ("--timeout", "inf"),
+        ("--timeout", "soon"),
+    ],
+)
+def test_serve_rejects_out_of_range_flags(served, site, capsys, flags):
+    with pytest.raises(SystemExit) as exit_info:
+        serve(site, *flags)
+    assert exit_info.value.code == 2
+    assert "usage:" in capsys.readouterr().err
+    assert "run" not in served
+
+
+@pytest.mark.parametrize("verbose", [(), ("-v",)])
+def test_serve_states_the_bound_at_startup(served, site, capsys, verbose):
+    assert serve(site, *verbose) == 0
+    config = load_query_config(paths.resolve_config_dir(site.config_dir).file(paths.QUERY_CONFIG_FILE))
+    assert capsys.readouterr().err.splitlines()[0] == limits.bound_line(config)
+
+
+def test_serve_without_the_extra(monkeypatch, site, capsys):
+    import sys
+
+    from rfc_qa.api.command import EXTRA_MISSING
+
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    assert serve(site) == 1
+    captured = capsys.readouterr()
+    assert captured.err == EXTRA_MISSING + "\n"
+    assert "rfc-qa[api]" in captured.err
+    assert captured.out == ""
+
+
+def test_serve_help_without_the_extra(monkeypatch, capsys):
+    import sys
+
+    from rfc_qa.api import main
+
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    monkeypatch.setitem(sys.modules, "fastapi", None)
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--help"])
+    assert exit_info.value.code == 0
+    assert "--max-in-flight" in capsys.readouterr().out
+
+
+def test_serve_with_an_invalid_configuration(served, site, capsys, tmp_path):
+    bad = tmp_path / "bad-config"
+    bad.mkdir()
+    write_toml(bad / "query.toml", query_config(limit=0))
+    from rfc_qa.api import main
+
+    assert main(["--config-dir", str(bad), "--data-dir", site.data_dir]) == 1
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert "run" not in served
+
+
+def test_serve_starts_without_an_index(served, site, tmp_path):
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            served["healthz"] = client.get("/healthz").status_code
+            served["readyz"] = client.get("/readyz").status_code
+            served["question"] = error_of(ask(client, QUESTION))[:2]
+
+    served["on_run"] = on_run
+    from rfc_qa.api import main
+
+    assert main(["--config-dir", site.config_dir, "--data-dir", str(tmp_path / "empty")]) == 0
+    assert (served["healthz"], served["readyz"], served["question"]) == (200, 503, (503, "INDEX_UNAVAILABLE"))
+
+
+def test_serve_reads_an_edited_configuration(served, site, fake_ollama):
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            served["before"] = ask(client, QUESTION).status_code
+            write_toml(Path(site.config_dir) / "query.toml", query_config(limit=0))
+            served["after"] = error_of(ask(client, QUESTION))[:2]
+
+    served["on_run"] = on_run
+    assert serve(site) == 0
+    assert (served["before"], served["after"]) == (200, (500, "CONFIG_INVALID"))
+
+
+def _stderr_after_a_question(served: dict[str, Any], site: Site, capsys: Any, *flags: str) -> list[str]:
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            ask(client, QUESTION)
+
+    served["on_run"] = on_run
+    assert serve(site, *flags) == 0
+    err: str = capsys.readouterr().err
+    return err.splitlines()
+
+
+def test_serve_writes_the_request_log_without_v(served, site, capsys):
+    lines = _stderr_after_a_question(served, site, capsys)
+    assert len(lines) == 2
+    assert lines[0].startswith("A question holds its slot")
+    assert json.loads(lines[1])["outcome"] == "answered"
+
+
+def test_serve_adds_the_library_records_with_v(served, site, capsys):
+    lines = _stderr_after_a_question(served, site, capsys, "-v")
+    request_lines = [line for line in lines if line.startswith("{")]
+    assert len(request_lines) == 1, "the request log's line is shown once"
+    assert json.loads(request_lines[0])["outcome"] == "answered"
+    assert any(line.startswith("INFO rfc_qa.query: Retrieved") for line in lines)
+    assert not any(line.startswith("DEBUG") for line in lines)
+
+
+def test_readiness_answers_at_the_deadline_when_a_check_hangs(make_client, fake_ollama, monkeypatch):
+    from rfc_qa import embedding
+
+    hung = threading.Event()
+
+    def hang(url: str, timeout: float) -> tuple[int, object]:
+        hung.wait(10)
+        answer: tuple[int, object] = fake_ollama.get_json(url, timeout)
+        return answer
+
+    monkeypatch.setattr(embedding, "_get_json", hang)
+    client = make_client(timeout_seconds=0.3)
+    start = time.monotonic()
+    try:
+        status, checks = readiness(client)
+    finally:
+        hung.set()
+    assert time.monotonic() - start < 3
+    assert status == 503
+    assert checks == {
+        "index": "ok",  # finished before the hang, so it keeps its result
+        "embedding_model": "timed_out",
+        "answer_model": "timed_out",
+        "capacity": "ok",
+    }

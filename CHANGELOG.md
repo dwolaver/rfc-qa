@@ -27,6 +27,14 @@ All notable changes to this project are recorded here. The format follows
   with 153 of 239 facts stated. The hand check kept 1 of the judge's 11 contradicted verdicts. On the
   questions both golden sets share it compares with the v0.4.0 rescore, whose retrieval scores are now
   in `eval/baselines/v0.4.0/` too.
+- An HTTP API, served by the new `rfc-serve` command with the `api` extra:
+  `pip install 'rfc-qa[api]'`. `POST /api/query` answers a question the way `rfc-query` does, with
+  its citations and five timings. A question the RFCs don't answer comes back as an answer with
+  `found` false, not an error. An error is a status, a code and a fixed message, and its detail goes
+  only to the request log. Every request has an ID, in the body and the `X-Request-ID` header. A
+  question waits at most 30 seconds, and at most 8 are worked on at once, with the next turned away
+  as busy. `/healthz` and `/readyz` report health without a paid call. A JSON request log records
+  each question, its outcome and its timings. See [The HTTP API](docs/api.md).
 
 ## [0.5.0] - 2026-12-14
 

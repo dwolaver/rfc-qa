@@ -1,6 +1,9 @@
 -r requirements.txt
--e .
+-e .[api]
 pytest==9.2.0
+# The HTTP API's extra, pinned so that CI tests the set these versions make.
+fastapi==0.168.1
+uvicorn==0.57.0
 ruff==0.17.6
 mypy==2.4.1
 types-requests==2.33.0.20261030

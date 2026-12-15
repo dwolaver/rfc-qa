@@ -12,6 +12,7 @@ COMMANDS = {
     "rfc-ingest": "rfc_qa.ingestion.ingest:main",
     "rfc-query": "rfc_qa.query:main",
     "rfc-search": "rfc_qa.retrieval.search_command:main",
+    "rfc-serve": "rfc_qa.api:main",
 }
 
 # Python files allowed at the repository root. Service code belongs in the rfc_qa package in src/.
@@ -26,7 +27,7 @@ def _console_scripts():
     return [ep for ep in distribution.entry_points if ep.group == "console_scripts"]
 
 
-def test_installed_commands_are_exactly_the_three():
+def test_installed_commands_are_exactly_the_four():
     assert {ep.name: ep.value for ep in _console_scripts()} == COMMANDS
 
 
@@ -34,6 +35,18 @@ def test_installed_commands_are_exactly_the_three():
 def test_each_command_loads_to_a_callable(name):
     (entry_point,) = [ep for ep in _console_scripts() if ep.name == name]
     assert callable(entry_point.load())
+
+
+def test_the_web_framework_is_only_in_the_api_extra():
+    try:
+        distribution = metadata.distribution("rfc-qa")
+    except metadata.PackageNotFoundError:
+        pytest.skip("rfc-qa is not installed; run pip install -r requirements-dev.txt")
+    requirements = distribution.requires or []
+    web = [r for r in requirements if r.split(">")[0].split("=")[0].strip() in ("fastapi", "uvicorn")]
+    assert len(web) == 2
+    assert all('extra == "api"' in r for r in web)
+    assert "api" in (distribution.metadata.get_all("Provides-Extra") or [])
 
 
 def test_the_package_supports_python_3_12_and_later():
@@ -146,6 +159,8 @@ def test_the_comment_check_finds_uncommented_lines(text, missing):
         "rfc_qa.generation.answer_generator",
         "rfc_qa.query",
         "rfc_qa.chunk",
+        "rfc_qa.api",
+        "rfc_qa.api.app",
     ],
 )
 def test_stage_modules_import_from_their_subpackages(module):
