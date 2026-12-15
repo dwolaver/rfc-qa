@@ -12,10 +12,15 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["anthropic>=2.20,<3", "platformdirs", "requests", "sqlite-vec"]
 
+[project.optional-dependencies]
+# The HTTP API and its server, for rfc-serve. The library and the other commands don't need them.
+api = ["fastapi>=0.168.1", "uvicorn>=0.57.0"]
+
 [project.scripts]
 rfc-ingest = "rfc_qa.ingestion.ingest:main"
 rfc-query = "rfc_qa.query:main"
 rfc-search = "rfc_qa.retrieval.search_command:main"
+rfc-serve = "rfc_qa.api:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

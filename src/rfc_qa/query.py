@@ -330,7 +330,9 @@ def passage_tokens(max_chunk_chars: int, chars_per_token: float) -> int:
     return math.ceil(max_chunk_chars / chars_per_token)
 
 
-def _budget_error(config: QueryConfig, max_chunk_chars: int) -> str | None:
+def budget_error(config: QueryConfig, max_chunk_chars: int) -> str | None:
+    """Why ``config`` doesn't fit its prompt budget with an index of ``max_chunk_chars``-character
+    chunks, or ``None`` when it does. ``query()`` fails with ``CONFIG_INVALID`` when it doesn't."""
     budget = config.prompt_budget
     chunk_tokens = passage_tokens(max_chunk_chars, budget.chars_per_token)
     needed = config.retrieval_limit * chunk_tokens + PROMPT_ALLOWANCE_TOKENS + config.model.max_answer_tokens
@@ -366,9 +368,9 @@ def _answer(
 ) -> QueryResponse:
     clock = _Clock()
     try:
-        budget_error = _budget_error(config, _max_chunk_chars(index_path))
-        if budget_error is not None:
-            return _failure(QueryErrorCode.CONFIG_INVALID, budget_error, clock.timings())
+        budget_problem = budget_error(config, _max_chunk_chars(index_path))
+        if budget_problem is not None:
+            return _failure(QueryErrorCode.CONFIG_INVALID, budget_problem, clock.timings())
         # Built before retrieval, so that a missing key fails before anything is retrieved or sent.
         step = configured_model(config) if answer_model is None else answer_model
         chunks = _retrieve(clock, index_path, user_query, config)

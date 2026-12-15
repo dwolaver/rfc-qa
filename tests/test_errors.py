@@ -61,7 +61,7 @@ COMMAND_MODULES = {"cli.py"}
 # Functions outside those modules that may write output: every command's ``main``, and the helpers
 # that a ``main`` calls to print its success output, by module. A new helper fails the test until
 # it's added here on purpose.
-OUTPUT_HELPERS = {"query.py": {"_print_success"}}
+OUTPUT_HELPERS = {"query.py": {"_print_success"}, "api/command.py": {"show_request_log"}}
 
 
 def _writes_output(node):
@@ -134,3 +134,24 @@ def test_the_check_allows_command_code():
     source = "import sys\ndef main():\n    print('x')\n    def inner():\n        print(file=sys.stderr)\n"
     assert _output_outside_command_code(source, "retrieval/keyword_index.py") == []
     assert _output_outside_command_code("def _print_success():\n    print()\n", "query.py") == []
+
+
+# --- rfc-serve ---
+
+
+def test_serve_reports_a_missing_configuration_directory_once(tmp_path, capsys, monkeypatch):
+    import uvicorn
+
+    from rfc_qa.api import main
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("rfc-serve started serving")
+
+    monkeypatch.setattr(uvicorn, "run", refuse)
+    missing = tmp_path / "missing"
+    assert main(["--config-dir", str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert len(captured.err.splitlines()) == 1
+    assert str(missing) in captured.err
+    assert "--config-dir" in captured.err
+    assert captured.out == ""

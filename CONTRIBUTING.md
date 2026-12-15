@@ -33,8 +33,8 @@ The network integration test is skipped unless `RFC_DOWNLOADER_NETWORK_TESTS=1` 
 real-model test is skipped unless `OLLAMA_TESTS=1` is set. It needs Ollama with `llama3.2`, and an
 index in the default data directory, or in the one `RFC_QA_DATA_DIR` names. The install tests are
 skipped unless `RFC_QA_INSTALL_TESTS=1` is set. They build a wheel, install it with its dependencies
-into a fresh virtual environment, and run the three commands from an empty directory, so they need
-access to PyPI. CI runs them.
+into a fresh virtual environment, and run the commands from an empty directory, including
+`rfc-serve` with the `api` extra, so they need access to PyPI. CI runs them.
 
 ## Lint, format, type and secret checks
 

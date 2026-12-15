@@ -81,6 +81,9 @@ Sources:
   RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
 ```
 
+To answer questions over HTTP instead, install the `api` extra with `pip install '.[api]'` and run
+`rfc-serve`, which listens on `http://127.0.0.1:8000`. [The HTTP API](docs/api.md) describes it.
+
 ## Roadmap
 
 ```
@@ -116,6 +119,7 @@ Sources:
 | [How this was built](docs/how-it-was-built.md) | Who wrote the code, what the owner directed, and every decision that shaped it |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system works, from an overview down to its interfaces, and its key decisions |
 | [Usage](docs/usage.md) | Installing, building the index, searching, asking a question, `-v`, and exit statuses |
+| [The HTTP API](docs/api.md) | Running `rfc-serve`, asking a question over HTTP, the errors, the deadline and the cap, health checks and the request log |
 | [Configuration](docs/configuration.md) | The configuration files, the query settings, and choosing the configuration and data directories |
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
 | [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the decisions left for later |

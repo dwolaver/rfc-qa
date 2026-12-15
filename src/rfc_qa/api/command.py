@@ -1,0 +1,131 @@
+"""``rfc-serve``: serve the HTTP API.
+
+FastAPI and uvicorn are imported only after the arguments are parsed, so that ``rfc-serve --help``
+works without the ``api`` extra, and so that without it the command says which extra to install.
+"""
+
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+
+from rfc_qa import paths
+from rfc_qa.api import limits
+from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
+from rfc_qa.errors import RfcQaError
+from rfc_qa.query import load_query_config
+
+# The packages the api extra brings, by top-level name.
+EXTRA_PACKAGES = frozenset({"fastapi", "uvicorn", "starlette"})
+EXTRA_MISSING = "rfc-serve needs the api extra: install it with pip install 'rfc-qa[api]'."
+
+
+def _positive_seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a number of seconds, got {text!r}") from None
+    if not value > 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"must be more than 0 seconds, got {text!r}")
+    return value
+
+
+def _slots(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if not 1 <= value <= limits.MAX_IN_FLIGHT_LIMIT:
+        raise argparse.ArgumentTypeError(f"must be from 1 to {limits.MAX_IN_FLIGHT_LIMIT}, got {value}")
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    default_data_dir = paths.default_data_dir()
+    parser = argparse.ArgumentParser(description="Serve the HTTP API that answers questions about RFCs.")
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="Address to listen on. Defaults to 127.0.0.1, this machine only."
+    )
+    parser.add_argument("--port", type=int, default=8000, help="Port to listen on. Defaults to 8000.")
+    parser.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=limits.DEFAULT_TIMEOUT_SECONDS,
+        help="Seconds a visitor waits for an answer before getting TIMED_OUT. Defaults to "
+        f"{limits.DEFAULT_TIMEOUT_SECONDS:g}.",
+    )
+    parser.add_argument(
+        "--max-in-flight",
+        type=_slots,
+        default=limits.DEFAULT_MAX_IN_FLIGHT,
+        help="Questions worked on at once, from 1 to "
+        f"{limits.MAX_IN_FLIGHT_LIMIT}. A question past it gets BUSY at once. Defaults to "
+        f"{limits.DEFAULT_MAX_IN_FLIGHT}.",
+    )
+    parser.add_argument(
+        "--config-dir",
+        help=f"Directory holding {paths.QUERY_CONFIG_FILE}. Defaults to ${paths.CONFIG_DIR_ENV}, then the "
+        "packaged defaults.",
+    )
+    parser.add_argument(
+        "--data-dir",
+        help=f"Directory holding {paths.INDEX_FILE}. Defaults to ${paths.DATA_DIR_ENV}, then the user data "
+        f"directory ({default_data_dir}).",
+    )
+    add_verbose_argument(parser)
+    return parser
+
+
+def show_request_log() -> None:
+    """Write the request log to standard error, one JSON line a request, whatever -v says.
+
+    The request log has its own logger, which doesn't pass its records on to ``rfc_qa``'s, so that
+    ``-v`` doesn't show each line twice.
+    """
+    from rfc_qa.api.app import REQUEST_LOGGER
+
+    request_logger = logging.getLogger(REQUEST_LOGGER)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    request_logger.handlers[:] = [handler]
+    request_logger.setLevel(logging.INFO)
+    request_logger.propagate = False
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Console entry point: serve the API until stopped, and return an exit code."""
+    args = build_parser().parse_args(argv)
+    configure_logging(args.verbose)
+
+    try:
+        import uvicorn
+
+        from rfc_qa.api.app import create_app
+    except ModuleNotFoundError as exc:
+        # Only the extra's own packages missing means the extra is missing; anything else is a real
+        # failure, and its traceback says what.
+        if (exc.name or "").partition(".")[0] not in EXTRA_PACKAGES:
+            raise
+        return report_error(EXTRA_MISSING)
+
+    # Resolved once, here, so that a missing directory stops the server before it starts, with the
+    # flag the user typed in the message.
+    # The configuration is read here too, for the bound on a question's slot. Each question reads it
+    # again, so an edit takes effect without a restart.
+    try:
+        config_dir = paths.resolve_config_dir(args.config_dir)
+        data_dir = paths.resolve_data_dir(args.data_dir)
+        config = load_query_config(config_dir.file(paths.QUERY_CONFIG_FILE))
+    except RfcQaError as exc:
+        return report_error(exc)
+
+    print(limits.bound_line(config), file=sys.stderr, flush=True)
+    show_request_log()
+    app = create_app(
+        config_dir=None if config_dir.is_packaged else str(config_dir.location),
+        data_dir=data_dir.path,
+        timeout_seconds=args.timeout,
+        max_in_flight=args.max_in_flight,
+    )
+    uvicorn.run(app, host=args.host, port=args.port, access_log=False)
+    return 0

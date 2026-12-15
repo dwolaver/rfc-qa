@@ -9,8 +9,12 @@ embedding calls over HTTP. They're skipped unless RFC_QA_INSTALL_TESTS=1.
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -174,4 +178,78 @@ def test_commands_run_with_the_packaged_defaults(install):
     keyword = install.run("rfc-search", "Hypertext Transfer Protocol", "--method", "keyword")
     assert keyword.returncode == 0, keyword.stderr
     assert "RFC " in keyword.stdout
+    assert list(install.work.iterdir()) == []
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+        return port
+
+
+def _request(url: str, body: dict[str, str] | None = None) -> tuple[int, dict[str, object]]:
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def test_serve_needs_its_extra_then_answers_from_the_installed_package(install):
+    # Without the api extra, the command is installed but explains what's missing.
+    missing = install.run("rfc-serve")
+    assert missing.returncode == 1
+    assert "rfc-qa[api]" in missing.stderr
+
+    subprocess.run(
+        [str(install.venv / "bin" / "python"), "-m", "pip", "install", "--quiet", f"{install.wheel}[api]"],
+        check=True,
+    )
+    if not (install.data_home / "rfc-qa" / "index.db").is_file():
+        _seed_corpus(install)
+        fake = FakeOllama()
+        fake.models = {"embeddinggemma": FAKE_DIGEST}
+        with serve(fake) as ollama:
+            assert install.run("rfc-ingest", ollama=ollama).returncode == 0
+
+    port = _free_port()
+    log = install.work.parent / "serve.err"
+    with open(log, "w", encoding="utf-8") as stderr:
+        server = subprocess.Popen(
+            [str(install.venv / "bin" / "rfc-serve"), "--port", str(port)],
+            cwd=install.work,
+            env=install.env,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+        )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                status, body = _request(base + "/healthz")
+                break
+            except urllib.error.URLError:
+                assert server.poll() is None, log.read_text(encoding="utf-8")
+                assert time.monotonic() < deadline, "rfc-serve didn't start within 60 s"
+                time.sleep(0.2)
+        assert (status, body) == (200, {"status": "ok"})
+
+        # The packaged provider is Anthropic and the environment holds no key, so nothing is sent.
+        status, body = _request(base + "/api/query", {"question": "What is the Hypertext Transfer Protocol?"})
+        assert status == 500
+        message = "The server isn't configured correctly."
+        assert body["error"] == {"code": "CONFIG_INVALID", "message": message}
+    finally:
+        server.terminate()
+        server.wait(timeout=30)
+
+    lines = log.read_text(encoding="utf-8").splitlines()
+    (record,) = [json.loads(line) for line in lines if line.startswith("{")]
+    assert record["id"] == body["id"]
+    assert record["error_code"] == "CONFIG_INVALID"
+    assert record["error_detail"].startswith("Set ANTHROPIC_API_KEY to your Anthropic API key")
     assert list(install.work.iterdir()) == []

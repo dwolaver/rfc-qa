@@ -1,0 +1,224 @@
+# The HTTP API
+
+[Back to README](../README.md)
+
+`rfc-serve` answers questions over HTTP, the same way `rfc-query` does: with the same configuration,
+the same index and the same answers. It's for a web page or another program to ask questions; the
+commands in [Usage](usage.md) work as before.
+
+## Installing and running it
+
+The server needs FastAPI and uvicorn, which are in the `api` extra, so a plain install doesn't bring
+them:
+
+```
+pip install '.[api]'
+```
+
+`rfc-serve` is installed either way. Without the extra it prints
+`rfc-serve needs the api extra: install it with pip install 'rfc-qa[api]'.` and exits with status 1.
+
+With the index built and the answer model's key set, as in the [quick start](../README.md#quick-start):
+
+```
+$ rfc-serve
+A question holds its slot for at most 421.5 s, from the configured timeouts and tries, if the answer model's provider asks for short retry waits.
+INFO:     Started server process [12345]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+```
+
+| Flag | What it sets | Default |
+| --- | --- | --- |
+| `--host` | The address to listen on | `127.0.0.1`, this machine only |
+| `--port` | The port to listen on | `8000` |
+| `--timeout` | Seconds a visitor waits for an answer before getting `TIMED_OUT` | `30` |
+| `--max-in-flight` | Questions worked on at once, from 1 to 32 | `8` |
+| `--config-dir` | The directory holding `query.toml` | as for the commands, in [Configuration](configuration.md#choosing-the-configuration-directory) |
+| `--data-dir` | The directory holding `index.db` | as for the commands, in [Configuration](configuration.md#choosing-the-data-directory) |
+| `-v`, `-vv` | The library's progress and details on standard error, as in [Usage](usage.md#seeing-what-the-commands-are-doing) | off |
+
+The server reads the configuration when it starts, and stops with an error, as the commands do, if
+it can't. Each question reads it again, so an edit to `query.toml` takes effect at the next question
+without a restart, though the bound stated at startup isn't restated. The server starts without an
+index, so that one can be built while it runs; until then questions get `INDEX_UNAVAILABLE`.
+`python -m rfc_qa.api` runs the same command.
+
+## Asking a question
+
+Post the question as JSON to `/api/query`:
+
+```
+curl -s http://127.0.0.1:8000/api/query \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "What does a 404 status code mean?"}'
+```
+
+An answer has status 200. This one is an example, with its answer shortened:
+
+```json
+{
+  "id": "5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f",
+  "found": true,
+  "answer": "A 404 (Not Found) status code indicates that the origin server did not find a current representation for the target resource ...",
+  "citations": [
+    {
+      "chunk_id": "rfc9110-s15.5.5-p0",
+      "rfc_number": 9110,
+      "rfc_title": "HTTP Semantics",
+      "section_number": "15.5.5",
+      "section_title": "404 Not Found"
+    }
+  ],
+  "timings": {
+    "total_ms": 2140,
+    "retrieval_ms": 180,
+    "generation_ms": 1950,
+    "prompt_tokens": 2183,
+    "answer_tokens": 95
+  }
+}
+```
+
+`timings` always has these five fields. `total_ms` is the whole question, `retrieval_ms` includes
+embedding the question, and `generation_ms` and the token counts are the answer model's. A figure
+that wasn't measured is `null`.
+
+A question the indexed RFCs don't answer isn't an error. It also has status 200, with `found` false,
+the answer `The indexed RFCs don't answer this question.` and no citations:
+
+```json
+{
+  "id": "0b8e1d5c7a2f4e3b9c6d8a1f2e5b7c4d",
+  "found": false,
+  "answer": "The indexed RFCs don't answer this question.",
+  "citations": [],
+  "timings": {"total_ms": 1480, "retrieval_ms": 170, "generation_ms": 1300, "prompt_tokens": 2051, "answer_tokens": 12}
+}
+```
+
+The same holds when the model's answer is rejected: when it says it found an answer but none of
+its citations names a passage it was given, or the answer is blank. The request log tells the two
+apart.
+
+## Errors
+
+A question that can't be answered gets an error status and a body with the request's ID, a code and
+a fixed message:
+
+```json
+{
+  "id": "59895ffe6cba408cb7e7e8f0486fc4e7",
+  "error": {"code": "CONFIG_INVALID", "message": "The server isn't configured correctly."}
+}
+```
+
+The message is the same every time for its code, so it never shows a path, a setting or a
+provider's reply. The detailed message goes to the request log, under the same ID.
+
+| Status | Code | Message |
+| --- | --- | --- |
+| 400 | `INVALID_QUERY` | `The question is empty.`, `The question is longer than 500 characters.` or `The request must be a JSON object with a question string.` |
+| 404 | `NOT_FOUND` | `The API has no such route.` |
+| 405 | `METHOD_NOT_ALLOWED` | `This route doesn't accept that method.`, with the header `Allow` |
+| 500 | `CONFIG_INVALID` | `The server isn't configured correctly.` |
+| 500 | `INTERNAL_ERROR` | `Something went wrong on the server.` |
+| 502 | `MODEL_INVALID_RESPONSE` | `The answer model gave a reply that couldn't be used. Try asking again.` |
+| 503 | `INDEX_UNAVAILABLE` | `The RFC index isn't available right now. Try again later.` |
+| 503 | `MODEL_UNAVAILABLE` | `The answer model isn't available right now. Try again later.` |
+| 503 | `BUSY` | `The server is busy. Try again in a moment.`, with the header `Retry-After: 5` |
+| 504 | `TIMED_OUT` | `The answer took too long. Try again later.` |
+
+A question is checked before any model is called: it must be a string, not blank, and at most 500
+characters as Python counts them. A body over 16 KiB is turned away as too long before the server
+reads the rest of it. A missing key for the answer model is `CONFIG_INVALID`, since the server's
+configuration has to change before any question can be answered.
+
+`NOT_FOUND` and `METHOD_NOT_ALLOWED` answer a path under `/api` the API doesn't have, or a method its
+route doesn't accept, such as `GET /api/query`; paths outside `/api` get FastAPI's own response.
+`INTERNAL_ERROR` means a bug in the server: its traceback goes to the request log.
+
+## The deadline and the cap
+
+Each question is answered in its own worker thread, so one visitor's wait for a model never holds up
+another's. Two limits make sure every request ends:
+
+- **The deadline.** A visitor waits at most `--timeout` seconds, then gets `TIMED_OUT`.
+- **The cap.** At most `--max-in-flight` questions are worked on at once. A question past the cap
+  gets `BUSY` at once, with `Retry-After`; questions never queue.
+
+A running thread can't be stopped, so a question that times out keeps its place under the cap until
+its work really finishes. How long that can take depends on the configuration's timeouts and tries,
+and the server states it when it starts: 421.5 s with the packaged settings. That's two Ollama calls
+of up to 120 s each, then up to three tries at Anthropic of up to 60 s each, with the SDK's short
+waits between them. It assumes Anthropic asks for short waits between tries, since the SDK waits as
+long as Anthropic's `Retry-After` header asks.
+
+When a dependency hangs, for example Ollama accepting connections but never replying:
+
+1. Each question gets `TIMED_OUT` at the deadline.
+2. Once every place under the cap is held by such a question, new questions get `BUSY` at once.
+3. `/healthz` still answers 200, and `/readyz` answers 503 at the deadline, showing what it couldn't
+   check and the capacity as `busy`.
+4. As each held question's work ends, by its own timeout or because the dependency answers, its place
+   is freed and logged. The server answers again without a restart.
+
+## The request's ID
+
+Every request to a path under `/api` gets a random ID of 32 lowercase hexadecimal characters. It's in
+the body, as `id`, and in the `X-Request-ID` response header, whether the question was answered or
+not, and it's the `id` of the request's line in the log. A visitor reporting a problem can quote it to
+find the detailed message.
+
+## Health and the schema
+
+- **`GET /healthz`** answers `{"status": "ok"}` with status 200 while the process is up. It checks
+  nothing else, and answers even when every place under the cap is held.
+- **`GET /readyz`** answers 200 when a question could be answered now, and 503 otherwise, with each
+  check's result. It never calls a paid provider: for Anthropic it only checks that the key is set.
+  It answers within the same deadline as a question. Only one set of checks runs at a time: a probe
+  that comes while one runs waits for it, so frequent probes during a hang don't pile up.
+
+  ```json
+  {"ready": false, "checks": {"index": "ok", "embedding_model": "ok", "answer_model": "no_key", "capacity": "ok"}}
+  ```
+
+  | Check | Results other than `ok` |
+  | --- | --- |
+  | `index` | `unavailable`: no index, or one a question can't use, such as one with no record of obsolete RFCs |
+  | `embedding_model` | `unavailable`: Ollama can't be reached; `changed`: Ollama's model isn't the one the index was built with; `unchecked`: there's no index or configuration to check it against |
+  | `answer_model` | `unavailable`: a local answer model can't be reached; `no_key`: the provider's key isn't set; `invalid_config`: the configuration can't be read, or doesn't fit its prompt budget with the index; `unchecked` |
+  | `capacity` | `busy`: every place under the cap is held, when the checks end |
+
+  The first three can also be `timed_out`, when the check didn't finish by the deadline.
+- **`GET /openapi.json`** is the API's OpenAPI schema, with the question, answer and error bodies, so
+  a client's types can be generated from it.
+
+## The request log
+
+The server writes one line of JSON to standard error for each request to a path under `/api`, with
+or without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
+
+```json
+{"id": "59895ffe6cba408cb7e7e8f0486fc4e7", "method": "POST", "path": "/api/query", "status": 500, "outcome": "failed", "late": false, "error_code": "CONFIG_INVALID", "error_detail": "Set ANTHROPIC_API_KEY to your Anthropic API key ...", "answer_rejected": false, "question": "What is TCP?", "question_chars": 12, "total_ms": null, "retrieval_ms": null, "model_load_ms": null, "generation_ms": null, "prompt_tokens": null, "answer_tokens": null, "cold_start": null}
+```
+
+| Field | What it holds |
+| --- | --- |
+| `id` | The request's ID |
+| `method`, `path`, `status` | The request and the status it was answered with |
+| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy` |
+| `late` | `true` on the extra line for a timed-out question, written when its work finishes |
+| `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the traceback |
+| `answer_rejected` | Whether the model's answer was rejected |
+| `question`, `question_chars` | The question as the visitor sent it, cut to its first 500 characters, and its full length; `null` for a request that wasn't a question |
+| `total_ms`, `retrieval_ms`, `model_load_ms`, `generation_ms`, `prompt_tokens`, `answer_tokens`, `cold_start` | Every timing the question measured, or `null` |
+
+**The log records each visitor's question as they typed it.** Keep that in mind before sharing the
+log or running the server where others ask questions. Whether to keep it, and in what form, is in
+the roadmap's [decisions for later](roadmap.md#decisions-for-later).
+
+A timed-out question gets a second line with `late` true when its work finishes, with the outcome it
+would have had, so the log shows how long the hang lasted. When the work ends in a bug, that line
+has `INTERNAL_ERROR` and the traceback.

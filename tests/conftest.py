@@ -114,13 +114,15 @@ def real_default_data_dir(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _restore_package_logger():
-    """Undo any level, handler or propagation change a test or a command makes to the rfc_qa logger."""
-    logger = logging.getLogger("rfc_qa")
-    saved = (logger.level, list(logger.handlers), logger.propagate)
+    """Undo any level, handler or propagation change a test or a command makes to the rfc_qa logger,
+    or to the request log's logger, which rfc-serve sets up."""
+    loggers = [logging.getLogger(name) for name in ("rfc_qa", "rfc_qa.api.requests")]
+    saved = [(logger.level, list(logger.handlers), logger.propagate) for logger in loggers]
     yield
-    logger.setLevel(saved[0])
-    logger.handlers[:] = saved[1]
-    logger.propagate = saved[2]
+    for logger, (level, handlers, propagate) in zip(loggers, saved, strict=True):
+        logger.setLevel(level)
+        logger.handlers[:] = handlers
+        logger.propagate = propagate
 
 
 LOG_LINE = re.compile(r"(INFO|DEBUG|WARNING) rfc_qa(\.\w+)*: .+")
