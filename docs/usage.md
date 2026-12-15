@@ -118,10 +118,18 @@ The answer is printed with its sources:
 The origin server did not find a current representation for the target resource or is not willing to disclose that one exists.
 
 Sources:
-  RFC 7231 section 6.5.4: 404 Not Found (rfc7231-s6.5.4-p0)
+  RFC 7231 section 6.5.4: 404 Not Found (rfc7231-s6.5.4-p0) [obsolete]
+    https://www.rfc-editor.org/rfc/rfc7231.html#section-6.5.4
   RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
-  RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0)
+    https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5
+  RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0) [obsolete]
+    https://www.rfc-editor.org/rfc/rfc2616.html#section-10.4.5
 ```
+
+Below each source is its link at the RFC Editor. It opens at the section where the page has an
+anchor for it, and otherwise at the top of the document. `[obsolete]` means that another RFC in the
+corpus has replaced that source's RFC. The source can still be the right one, as when the question
+asks what that RFC says.
 
 When the indexed RFCs don't answer a question, it says so and exits normally. When they answer only
 part of it, the answer covers that part and says which part they don't answer. With a local model,

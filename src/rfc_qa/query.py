@@ -10,6 +10,7 @@ import argparse
 import logging
 import math
 import os
+import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -43,7 +44,7 @@ from rfc_qa.generation.anthropic_model import (
     AnthropicSettings,
 )
 from rfc_qa.retrieval import retriever
-from rfc_qa.retrieval.keyword_index import read_metadata
+from rfc_qa.retrieval.keyword_index import obsolete_rfcs, read_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,13 @@ PROVIDERS = (ANTHROPIC, OLLAMA)
 
 # Tokens reserved for the instructions, passage labels and the question.
 PROMPT_ALLOWANCE_TOKENS = 512
+
+# Where a citation's link points. Only a section number of one of these two shapes becomes a
+# fragment, so nothing else from the index reaches a URL. [0-9] because \d matches any script's digits.
+_RFC_PAGE = "https://www.rfc-editor.org/rfc/rfc{:d}.html"
+_NUMBERED_SECTION = re.compile(r"[0-9]+(\.[0-9]+)*")
+_APPENDIX = re.compile(r"[A-Z](\.[0-9]+)*")
+
 # A model load at least this long means Ollama had to load the model for this query.
 COLD_START_THRESHOLD_MS = 500
 
@@ -77,13 +85,20 @@ class QueryErrorCode(IntEnum):
 
 @dataclass(frozen=True)
 class Citation:
-    """An RFC section an answer was drawn from."""
+    """An RFC section an answer was drawn from.
+
+    ``url`` links to the section, as :func:`citation_url` works out. ``obsolete`` is whether the
+    index records another RFC in the corpus that obsoletes this one, whether or not the question
+    named it.
+    """
 
     chunk_id: str
     rfc_number: int
     rfc_title: str
     section_number: str
     section_title: str
+    url: str
+    obsolete: bool
 
 
 @dataclass(frozen=True)
@@ -346,9 +361,29 @@ def budget_error(config: QueryConfig, max_chunk_chars: int) -> str | None:
     )
 
 
-def _citation(chunk: Chunk) -> Citation:
+def citation_url(rfc_number: int, section_number: str) -> str:
+    """The link to a section of an RFC at the RFC Editor, worked out without the network.
+
+    It opens at a numbered section or an appendix, and at the top of the document for any other
+    section, or where an early RFC's page has no anchor for the section.
+    """
+    page = _RFC_PAGE.format(rfc_number)
+    if _NUMBERED_SECTION.fullmatch(section_number):
+        return f"{page}#section-{section_number}"
+    if _APPENDIX.fullmatch(section_number):
+        return f"{page}#appendix-{section_number}"
+    return page
+
+
+def _citation(chunk: Chunk, obsolete: bool) -> Citation:
     return Citation(
-        chunk.chunk_id, chunk.rfc_number, chunk.rfc_title, chunk.section_number, chunk.section_title
+        chunk_id=chunk.chunk_id,
+        rfc_number=chunk.rfc_number,
+        rfc_title=chunk.rfc_title,
+        section_number=chunk.section_number,
+        section_title=chunk.section_title,
+        url=citation_url(chunk.rfc_number, chunk.section_number),
+        obsolete=obsolete,
     )
 
 
@@ -376,6 +411,8 @@ def _answer(
         chunks = _retrieve(clock, index_path, user_query, config)
         if not chunks:
             return _not_found(clock.timings())
+        # Read before the model is called, so that a status that can't be read never costs a paid call.
+        obsolete = obsolete_rfcs(index_path)
         model_start = time.perf_counter()
         generation = generate_answer(user_query, chunks, config.model, step)
     except ConfigError as exc:
@@ -405,7 +442,7 @@ def _answer(
         success=True,
         answer=generation.answer,
         found=True,
-        citations=[_citation(chunk) for chunk in generation.cited],
+        citations=[_citation(chunk, chunk.rfc_number in obsolete) for chunk in generation.cited],
         timings=timings,
     )
 
@@ -460,10 +497,12 @@ def _print_success(response: QueryResponse) -> None:
         print()
         print("Sources:")
         for citation in response.citations:
+            mark = " [obsolete]" if citation.obsolete else ""
             print(
                 f"  RFC {citation.rfc_number} section {citation.section_number}: "
-                f"{citation.section_title} ({citation.chunk_id})"
+                f"{citation.section_title} ({citation.chunk_id}){mark}"
             )
+            print(f"    {citation.url}")
     timings = response.timings
     if timings is not None and timings.cold_start and timings.model_load_ms is not None:
         load_seconds = timings.model_load_ms / 1000

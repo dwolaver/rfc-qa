@@ -33,7 +33,8 @@ one file, the index `index.db` in the data directory:
   which asks the configured model to answer from those passages only, as structured JSON: by default
   Claude Haiku 5.5 through Anthropic's API with `rfc_qa.generation.anthropic_model`, or a local
   model served by Ollama. It then maps the passages the model cited back to the retrieved chunks. `query` returns the answer, its
-  citations and timings in a `QueryResponse`.
+  citations, each with a link to the RFC's text and whether that RFC is obsolete, and timings in a
+  `QueryResponse`.
 - **Serving (online).** `rfc_qa.api`, run by `rfc-serve`, answers `POST /api/query` by calling
   `query()` unchanged in a worker thread, under a deadline and a cap on the questions in flight. It
   returns the answer as JSON with an ID, turns a failure into a status, the error code's name and a
@@ -281,6 +282,8 @@ sequenceDiagram
     alt no results
         Q-->>C: QueryResponse, found false
     else results
+        Q->>K: obsolete_rfcs(index_path)
+        K-->>Q: the obsolete RFCs
         Q->>G: generate_answer(question, chunks, settings, answer_model)
         G->>G: build_messages labels passages P1 to Pn
         alt provider anthropic
@@ -345,7 +348,9 @@ sequenceDiagram
 
    An `IndexUnavailableError` returns `INDEX_UNAVAILABLE`, and a `ModelUnavailableError` from
    embedding returns `MODEL_UNAVAILABLE`. An empty list returns a successful not-found response
-   without calling the model.
+   without calling the model. Otherwise `query` reads `obsolete_rfcs` for the citations' marks,
+   whatever the ranking, outside `retrieval_ms`. It does so before the model is called, so an index
+   whose status can't be read returns `INDEX_UNAVAILABLE` without a paid call.
 7. `generate_answer(question, chunks, settings, model)` builds the messages with `build_messages`,
    which sends `SYSTEM_PROMPT` and then the passages labeled `P1`, `P2` and so on in retrieval order,
    each with its RFC number, section number and section title, followed by the question. The prompt
@@ -381,16 +386,18 @@ sequenceDiagram
 10. A rejected result returns `success` true, `found` false, `NOT_FOUND_ANSWER` and
     `answer_rejected` true, and logs that the answer was rejected. Any other not-answered result
     returns the same with `answer_rejected` false. An answered result returns `success` true, `found`
-    true, the answer and one `Citation` per cited chunk.
+    true, the answer and one `Citation` per cited chunk, with its `url` from `citation_url` and
+    `obsolete` from the status read in step 6, whether or not the question named the RFC.
 
 `query` catches only `ConfigError`, `IndexUnavailableError`, `ModelUnavailableError` and
 `ModelResponseError`. Any other exception propagates.
 
 `query.main` resolves `--config-dir` and `--data-dir` itself, so that an error names the flag, and
 reports a `ConfigError` with exit status 1. It passes the configuration directory on to `query` only
-when a flag or the environment chose it. It prints the answer and a `Sources:` list, and adds a note
-when the answer was a cold start. On a failure response it prints `error_string` to stderr and exits
-with status 1.
+when a flag or the environment chose it. It prints the answer and a `Sources:` list, with each
+source's link on the line below it and ` [obsolete]` ending an obsolete source's line, and adds a
+note when the answer was a cold start. On a failure response it prints `error_string` to stderr and
+exits with status 1.
 
 ### Answering a question over HTTP
 
@@ -1016,7 +1023,9 @@ and opens the index on every call.
 | `answer_rejected` | `bool` | True when the response is not found because the model said it found an answer but cited no passage it was sent, or gave a blank answer; false otherwise, including on failure |
 
 `Citation` (frozen dataclass): `chunk_id: str`, `rfc_number: int`, `rfc_title: str`,
-`section_number: str`, `section_title: str`.
+`section_number: str`, `section_title: str`, `url: str`, `obsolete: bool`. All seven are required.
+`url` is `citation_url(rfc_number, section_number)`. `obsolete` is whether the index records another
+corpus RFC that obsoletes this one.
 
 `Timings` (frozen dataclass): `total_ms: int`, then `retrieval_ms`, `model_load_ms`,
 `generation_ms`, `prompt_tokens` and `answer_tokens`, all `int | None` and `None` when that stage
@@ -1049,7 +1058,7 @@ don't answer this question."
 | `GET /openapi.json` | The OpenAPI schema, from FastAPI |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
-`citations`, a list of `CitationBody` with the five fields of `Citation`, and `timings`, a
+`citations`, a list of `CitationBody` with the seven fields of `Citation`, and `timings`, a
 `TimingsBody` with `total_ms`, `retrieval_ms`, `generation_ms`, `prompt_tokens` and `answer_tokens`,
 each `null` when not measured.
 
@@ -1106,7 +1115,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | Command | Entry point | Arguments | Output and exit status |
 |---|---|---|---|
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr, including when Ollama or the embedding model is unavailable |
-| `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
+| `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` with each link and any ` [obsolete]` mark, and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
 | `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range. `python -m rfc_qa.api` does the same |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
@@ -1587,6 +1596,10 @@ Besides the public API above:
   `chars_per_token`, `limit` and the limit's `setting` name.
 - `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, both provider tables
   included, applies `OLLAMA_BASE_URL`, and raises `ConfigError`.
+- `citation_url(rfc_number, section_number) -> str`: the RFC's page,
+  `https://www.rfc-editor.org/rfc/rfc<n>.html`, with `#section-<s>` for dotted ASCII numbers,
+  `#appendix-<s>` for a capital letter with optional dotted numbers, and no fragment for any other
+  section. It makes no network call.
 - `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
   each passage, rounded up.
 - `budget_error(config, max_chunk_chars) -> str | None`: why the configuration doesn't fit its prompt
@@ -1963,6 +1976,7 @@ Nothing imports it.
 | The API is built on FastAPI and served by uvicorn, both in an optional `api` extra; `rfc-serve` is installed either way and imports them only when it runs | FastAPI validates requests and publishes the OpenAPI schema from the same Pydantic models, and Pydantic already comes with `anthropic`. The extra keeps a plain install, and the other commands, free of a web server | The web UI and Docker steps install the extra, and FastAPI's default pool of 40 worker threads stays larger than the 32 questions `rfc-serve` allows at once | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| A citation's link follows a rule from its RFC and section numbers and isn't stored, and its `obsolete` mark is the index's corpus-only status, read before the model is called | No rebuild, download or check at query time, and a fix to the rule needs no new index. 3,077 of the 3,264 sections open at the section, and the rest at the top of the document. The mark agrees with what status-aware ranking uses, and a failed read costs no paid call | The RFC Editor keeps `rfc<n>.html` and its `section-` and `appendix-` anchors, and the corpus holds the replacement of each obsolete RFC in it | New | - | [add-citation-links design](openspec/changes/archive/2026-12-15-add-citation-links/design.md) |
 
 ---
 

@@ -16,6 +16,17 @@ a cold start. Its token counts are the ones Anthropic bills.
 With the default provider, `query()` reads Anthropic's key from `ANTHROPIC_API_KEY` for each call,
 and returns `CONFIG_INVALID` without sending anything when it isn't set.
 
+When the RFCs answer the question, the response's `citations` lists the sections the answer cites,
+in the order first cited. Each `Citation` has seven fields:
+
+- `chunk_id`, `rfc_number`, `rfc_title`, `section_number` and `section_title` name the cited passage.
+- `url` links to the RFC's page at the RFC Editor. It opens at the cited section when that is
+  numbered or an appendix and the page has an anchor for it, and otherwise at the top of the
+  document. It is worked out from the numbers, and never fetched.
+- `obsolete` is true when another RFC in the corpus obsoletes the cited one, also when the question
+  asked about that RFC by name. It is the corpus's view: an RFC replaced only by one outside the
+  corpus isn't marked.
+
 `query(question, config_dir=..., data_dir=...)` takes either directory ahead of its variable, which
 otherwise chooses it as described in [Configuration](configuration.md).
 

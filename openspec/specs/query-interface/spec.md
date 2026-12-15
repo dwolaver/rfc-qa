@@ -74,7 +74,12 @@ With `-v` it SHALL also write the library's log records to standard error, never
 #### Scenario: Citations printed
 
 - **WHEN** a successful response has citations
-- **THEN** each citation is printed after the answer with its RFC number, section number, section title and chunk ID
+- **THEN** each citation is printed after the answer with its RFC number, section number, section title and chunk ID, and its link alone on the indented line below
+
+#### Scenario: Obsolete source marked
+
+- **WHEN** a successful response cites an obsolete RFC and a current one
+- **THEN** the obsolete citation's first line ends with ` [obsolete]`, and the current one's doesn't
 
 #### Scenario: Cold start noted on the console
 

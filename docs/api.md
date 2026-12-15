@@ -68,7 +68,9 @@ An answer has status 200. This one is an example, with its answer shortened:
       "rfc_number": 9110,
       "rfc_title": "HTTP Semantics",
       "section_number": "15.5.5",
-      "section_title": "404 Not Found"
+      "section_title": "404 Not Found",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5",
+      "obsolete": false
     }
   ],
   "timings": {
@@ -80,6 +82,19 @@ An answer has status 200. This one is an example, with its answer shortened:
   }
 }
 ```
+
+Each citation always has these seven fields. `url` is the RFC's page at the RFC Editor, and is
+worked out from the RFC and section numbers without fetching it. It opens:
+
+- at the section, for most numbered sections and appendices;
+- at the top of the document for an abstract or an unnumbered security section, which get no
+  fragment;
+- at the top of the document for most sections of RFC 1122 and RFC 1323, and for section 1 of RFC
+  793. Those pages have no anchor for them, so the link's fragment finds nothing.
+
+`obsolete` is true when another RFC in the corpus obsoletes the cited one. It is the corpus's view:
+an RFC replaced only by one outside the corpus isn't marked. A question can ask about an obsolete
+RFC by name, so a marked source isn't necessarily a wrong one.
 
 `timings` always has these five fields. `total_ms` is the whole question, `retrieval_ms` includes
 embedding the question, and `generation_ms` and the token counts are the answer model's. A figure
