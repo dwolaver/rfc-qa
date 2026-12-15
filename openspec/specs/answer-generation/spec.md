@@ -9,9 +9,9 @@ the RFC sections used, and reports clearly when the indexed RFCs don't answer th
 
 ### Requirement: Retrieve passages for a question
 
-The service SHALL retrieve passages for the question with passage retrieval and pass the top results,
-up to the configured retrieval limit, to the model. When retrieval returns no passages, the service
-SHALL report the question as not found without calling the model.
+For a query, the service SHALL retrieve passages for the question with passage retrieval and pass
+the top results, up to the configured retrieval limit, to the model. When retrieval returns no
+passages, the service SHALL report the question as not found without calling the model.
 
 #### Scenario: Passages retrieved
 
@@ -25,11 +25,11 @@ SHALL report the question as not found without calling the model.
 
 ### Requirement: Answer only from the retrieved passages
 
-The service SHALL instruct the model to answer using only the retrieved passages, and to report
-whether they answer any part of the question. When the passages answer only part of it, the service
-SHALL instruct the model to answer that part and to say, in the answer, which part the passages
-don't answer. The model's output SHALL be structured, giving whether an answer was found, the answer
-text, and the passages used.
+For a query, the service SHALL instruct the model to answer using only the retrieved passages, and
+to report whether they answer any part of the question. When the passages answer only part of it,
+the service SHALL instruct the model to answer that part and to say, in the answer, which part the
+passages don't answer. The model's output SHALL be structured, giving whether an answer was found,
+the answer text, and the passages used.
 
 #### Scenario: Passages answer the question
 
@@ -328,10 +328,10 @@ with the invalid-response error code, as for the configured model.
 
 ### Requirement: Answer with Claude through Anthropic's API
 
-When the provider is `anthropic`, the service SHALL ask the configured model through Anthropic's API
-with thinking off, the configured effort and no temperature. It SHALL send the package's prompt, the
-answer schema as structured output, and the answer length limit as the output limit. The packaged
-configuration SHALL name `claude-haiku-5-5` at effort `low`.
+For a query, when the provider is `anthropic`, the service SHALL ask the configured model through
+Anthropic's API with thinking off, the configured effort and no temperature. It SHALL send the
+package's prompt, the answer schema as structured output, and the answer length limit as the output
+limit. The packaged configuration SHALL name `claude-haiku-5-5` at effort `low`.
 
 #### Scenario: Default answer
 
