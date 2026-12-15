@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 from typing import ClassVar
 
 import pytest
@@ -1274,3 +1275,156 @@ def test_error_message_repeats_the_key_from_the_scenario(anthropic_setup):
         response.error_string
         == "Anthropic refused the key in ANTHROPIC_API_KEY (HTTP 401): invalid x-api-key ***"
     )
+
+
+# --- Citation links and status (add-citation-links) ---
+
+
+@pytest.mark.parametrize(
+    ("section", "fragment"),
+    [
+        ("1", "#section-1"),
+        ("15.5.5", "#section-15.5.5"),
+        ("A", "#appendix-A"),
+        ("B.2", "#appendix-B.2"),
+    ],
+)
+def test_citation_url_opens_at_a_numbered_section_or_appendix(section, fragment):
+    assert query.citation_url(8446, section) == f"https://www.rfc-editor.org/rfc/rfc8446.html{fragment}"
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "abstract",
+        "security",
+        "",
+        "1 2",
+        '1"',
+        "1'",
+        "1#top",
+        "<script>",
+        "1\n",
+        "A\n",
+        "1.",
+        "\N{ARABIC-INDIC DIGIT THREE}",
+        "A.\N{ARABIC-INDIC DIGIT THREE}",
+    ],
+)
+def test_citation_url_has_no_fragment_for_any_other_section(section):
+    assert query.citation_url(2616, section) == "https://www.rfc-editor.org/rfc/rfc2616.html"
+
+
+# RFC 2616 is obsolete in the index the tests below build, with one section split into two chunks.
+STATUS_CHUNKS = [
+    CHUNKS[0],
+    *(
+        Chunk(
+            f"rfc2616-s10.4.5-p{part}",
+            2616,
+            "Hypertext Transfer Protocol -- HTTP/1.1",
+            "http",
+            "10.4.5",
+            "404 Not Found",
+            text,
+        )
+        for part, text in enumerate(("The server has not found the URI.", "The 410 status is preferred."))
+    ),
+]
+RFC9110_URL = "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5"
+RFC2616_URL = "https://www.rfc-editor.org/rfc/rfc2616.html#section-10.4.5"
+
+
+@pytest.fixture
+def status_index(tmp_path, monkeypatch, no_ollama_chat):
+    """Select an index that records RFC 2616 as obsolete, and return its path."""
+    directory = tmp_path / "status"
+    directory.mkdir()
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(directory))
+    _write_config(tmp_path, CONFIG, monkeypatch)
+    return build_vector_index(STATUS_CHUNKS, directory / "index.db", obsolete={2616: (9110,)})
+
+
+def _citing(*labels):
+    return _supplied({"found": True, "answer": "Not found means 404.", "citations": list(labels)})
+
+
+def test_obsolete_and_current_citations_are_marked_in_the_order_cited(status_index):
+    # Status-aware ranking puts RFC 9110's one passage first, as P1.
+    response = run_query("What does 404 mean?", answer_model=_citing("P2", "P1"))
+    assert [(c.rfc_number, c.obsolete, c.url) for c in response.citations] == [
+        (2616, True, RFC2616_URL),
+        (9110, False, RFC9110_URL),
+    ]
+
+
+def test_an_obsolete_rfc_the_question_names_is_still_marked(status_index):
+    response = run_query("What does 404 mean in RFC 2616?", answer_model=_citing("P1", "P2", "P3"))
+    marks = sorted((c.rfc_number, c.obsolete) for c in response.citations)
+    assert marks == [(2616, True), (2616, True), (9110, False)]
+
+
+def test_chunks_of_one_section_share_a_link(status_index):
+    response = run_query("What does 404 mean?", answer_model=_citing("P2", "P3"))
+    assert len({c.chunk_id for c in response.citations}) == 2
+    assert [c.url for c in response.citations] == [RFC2616_URL, RFC2616_URL]
+
+
+def test_status_doesnt_depend_on_status_aware_ranking(status_index, monkeypatch):
+    monkeypatch.setattr(retriever, "STATUS_AWARE", False)
+    response = run_query("What does 404 mean?", answer_model=_citing("P1", "P2", "P3"))
+    marks = sorted((c.rfc_number, c.obsolete) for c in response.citations)
+    assert marks == [(2616, True), (2616, True), (9110, False)]
+
+
+def test_status_that_cant_be_read_fails_before_the_model_is_called(status_index, monkeypatch):
+    real_retrieve = retriever.retrieve
+
+    def retrieve_then_lose_status(*args, **kwargs):
+        results = real_retrieve(*args, **kwargs)
+        connection = sqlite3.connect(status_index)
+        connection.execute("DROP TABLE obsolete_rfcs")
+        connection.commit()
+        connection.close()
+        return results
+
+    monkeypatch.setattr(retriever, "retrieve", retrieve_then_lose_status)
+    model = _citing("P1")
+    response = run_query("What does 404 mean?", answer_model=model)
+    assert (response.success, response.error_code) == (False, QueryErrorCode.INDEX_UNAVAILABLE)
+    assert response.error_string is not None
+    assert "rfc-ingest" in response.error_string
+    assert response.timings is not None
+    assert response.timings.retrieval_ms is not None
+    assert model.calls == []
+
+
+def test_the_model_is_sent_no_link_or_mark(status_index):
+    model = _citing("P1", "P2")
+    assert run_query("What does 404 mean?", answer_model=model).found is True
+    ((messages, schema, _),) = model.calls
+    sent = json.dumps([messages, schema])
+    for added in ("rfc-editor.org", "#section-", "obsolete", '"url"'):
+        assert added not in sent
+
+
+def test_main_prints_each_link_and_marks_an_obsolete_source(setup, status_index, capsys):
+    setup.result = answer_generator.GenerationResult(
+        found=True, answer="Not found means 404.", cited=[STATUS_CHUNKS[1], STATUS_CHUNKS[0]]
+    )
+    assert main(["What does 404 mean?"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Not found means 404.",
+        "",
+        "Sources:",
+        "  RFC 2616 section 10.4.5: 404 Not Found (rfc2616-s10.4.5-p0) [obsolete]",
+        f"    {RFC2616_URL}",
+        "  RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)",
+        f"    {RFC9110_URL}",
+    ]
+
+
+def test_main_prints_no_link_or_mark_for_a_not_found_answer(setup, status_index, capsys):
+    setup.result = answer_generator.GenerationResult(found=False, answer=None)
+    assert main(["What does 404 mean?"]) == 0
+    assert capsys.readouterr().out.splitlines() == [answer_generator.NOT_FOUND_ANSWER]

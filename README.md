@@ -79,6 +79,7 @@ A 404 (Not Found) status code indicates that the origin server did not find a cu
 
 Sources:
   RFC 9110 section 15.5.5: 404 Not Found (rfc9110-s15.5.5-p0)
+    https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5
 ```
 
 To answer questions over HTTP instead, install the `api` extra with `pip install '.[api]'` and run

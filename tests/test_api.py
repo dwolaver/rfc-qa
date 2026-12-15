@@ -191,7 +191,28 @@ def test_answered_question_matches_the_query_interface(client, site):
         "rfc_title": "HTTP Semantics",
         "section_number": "15.5.5",
         "section_title": "404 Not Found",
+        "url": "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5",
+        "obsolete": False,
     }
+
+
+def test_each_citation_has_its_link_and_status(client, site):
+    old = Chunk(
+        "rfc2616-s10.4.5-p0",
+        2616,
+        "Hypertext Transfer Protocol -- HTTP/1.1",
+        "http",
+        "10.4.5",
+        "404 Not Found",
+        "The server has not found the URI.",
+    )
+    build_vector_index([CHUNKS[0], old], Path(site.data_dir) / "index.db", obsolete={2616: (9110,)})
+    site.model.replies[QUESTION] = {**FOUND, "citations": ["P2", "P1"]}
+    citations = ask(client, QUESTION).json()["citations"]
+    assert [(c["rfc_number"], c["url"], c["obsolete"]) for c in citations] == [
+        (2616, "https://www.rfc-editor.org/rfc/rfc2616.html#section-10.4.5", True),
+        (9110, "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5", False),
+    ]
 
 
 def test_timings_hold_the_five_figures(client):
@@ -723,6 +744,10 @@ def test_the_schema_describes_the_query(client):
     assert answer_ref.endswith("/AnswerBody")
     assert set(components["AnswerBody"]["properties"]) == {"id", "found", "answer", "citations", "timings"}
     assert set(components["TimingsBody"]["properties"]) == TIMING_FIELDS
+    citation = components["CitationBody"]
+    assert {"url", "obsolete"} <= set(citation["required"])
+    assert citation["properties"]["url"]["type"] == "string"
+    assert citation["properties"]["obsolete"]["type"] == "boolean"
     for status in ("400", "500", "502", "503", "504"):
         ref = operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
         assert ref.endswith("/ErrorBody")

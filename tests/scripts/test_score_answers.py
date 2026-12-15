@@ -76,7 +76,8 @@ OOC = Question("quic", "out-of-corpus", "How does QUIC multiplex streams?", (), 
 
 
 def _citation(rfc, section):
-    return Citation(f"rfc{rfc}-s{section}-p0", rfc, "Title", section, "Section title")
+    url = f"https://www.rfc-editor.org/rfc/rfc{rfc}.html#section-{section}"
+    return Citation(f"rfc{rfc}-s{section}-p0", rfc, "Title", section, "Section title", url, rfc in OBSOLETE)
 
 
 def _answered(*sections):
@@ -498,6 +499,21 @@ def test_a_citation_of_an_rfc_the_index_records_as_obsolete_is_stale(run, capsys
     assert run.main("--output", run.output) == 0
     assert "resumption  stale-trap" in capsys.readouterr().out
     assert run.lines()[2]["stale_citation"] is True
+
+
+def test_the_run_file_holds_each_citations_link_and_status(run, capsys):
+    build_vector_index(INDEX_CHUNKS, os.path.join(run.data_dir, paths.INDEX_FILE), obsolete={8446: (9846,)})
+    assert run.main("--output", run.output) == 0
+    _, first, second, _ = run.lines()
+    (current,), (stale,) = first["response"]["citations"], second["response"]["citations"]
+    assert (current["url"], current["obsolete"]) == (
+        "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5",
+        False,
+    )
+    assert (stale["url"], stale["obsolete"]) == (
+        "https://www.rfc-editor.org/rfc/rfc8446.html#section-2.2",
+        True,
+    )
 
 
 @pytest.mark.parametrize(("status_aware", "name"), [(False, "vector"), (True, "vector+status")])

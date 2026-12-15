@@ -36,6 +36,18 @@ All notable changes to this project are recorded here. The format follows
   as busy. A body over 16 KiB is turned away before it's read whole. `/healthz` and `/readyz`
   report health without a paid call. A JSON request log records
   each question, its outcome and its timings. See [The HTTP API](docs/api.md).
+- Each citation has a link, `url`, to the cited text at the RFC Editor, and `obsolete`, whether
+  another RFC in the corpus has replaced its RFC. Both are in the library's `Citation`, the API's
+  answers and the run files answer scoring writes. A link opens at the section where the page has
+  an anchor for it, and otherwise at the top of the document. The index needn't be rebuilt. See
+  [Using the library](docs/library.md#asking-a-question).
+
+### Changed
+
+- `rfc-query` prints each source's link on a line below it, and ends an obsolete source's line with
+  `[obsolete]`. A script that reads its `Sources:` list now finds two lines for each source.
+- **Breaking:** creating a `rfc_qa.query.Citation` now needs `url` and `obsolete`. Code that only
+  reads citations is unaffected.
 
 ## [0.5.0] - 2026-12-14
 

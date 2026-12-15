@@ -104,13 +104,16 @@ class Question(BaseModel):
 
 
 class CitationBody(BaseModel):
-    """An RFC section the answer was drawn from."""
+    """An RFC section the answer was drawn from: ``url`` links to it, and ``obsolete`` is whether
+    another RFC in the corpus obsoletes its RFC."""
 
     chunk_id: str
     rfc_number: int
     rfc_title: str
     section_number: str
     section_title: str
+    url: str
+    obsolete: bool
 
 
 class TimingsBody(BaseModel):
@@ -252,6 +255,8 @@ def answer_response(request_id: str, response: QueryResponse) -> JSONResponse:
                 rfc_title=c.rfc_title,
                 section_number=c.section_number,
                 section_title=c.section_title,
+                url=c.url,
+                obsolete=c.obsolete,
             )
             for c in response.citations
         ],

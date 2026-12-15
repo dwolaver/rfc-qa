@@ -6,7 +6,8 @@ Basic CI, the walking skeleton, the golden set, the move to vector search and st
 so a question gets a cited answer from vector search with status-aware ranking and Claude Haiku 5.5,
 and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
 measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
-this project's README. Step 5's first change, the HTTP API, is complete.
+this project's README. Step 5's first two changes, the HTTP API and citations a page can use, are
+complete.
 
 ```
  [0] Basic CI (complete)
@@ -199,8 +200,11 @@ order, because each depends on the ones before it:
    only in the request log. Every request has an ID, every question a deadline, and at most a set
    number of questions are worked on at once, so a hung dependency can't stop the server from
    answering. It comes first because the other two changes add to it.
-2. **Citations a page can use.** Each citation gains a link to the RFC's text and whether the RFC is
-   obsolete, in the library and the commands too, so a page can link a source and mark a stale one.
+2. **Citations a page can use** (complete). Each citation has a link to the RFC's text and whether
+   the RFC is obsolete, in the library, `rfc-query` and the API, so a page can link a source and mark
+   a stale one. A link opens at the cited section where the RFC Editor's page has an anchor for it,
+   and otherwise at the top of the document. Obsolete means that another RFC in the corpus replaces
+   it. What the model is sent didn't change, so the v0.5.0 baseline still describes the answers.
 3. **The answer without the RFCs, on a click.** A visitor who has an answer can ask to see the
    configured model answer the same question from memory alone, with no system prompt and no
    passages, to see what retrieval adds. The request names the earlier answer by its ID, never the
@@ -249,8 +253,7 @@ Each of these is decided by the step it names, so that none is forgotten:
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
 - **By step 6: the first page's scope.** Whether it is a question box with the answer and its
-  citations, or more; whether citations link to the RFC text; and how an abstention and an answer
-  from an obsolete RFC are shown.
+  citations, or more; and how an abstention and an answer from an obsolete RFC are shown.
 - **By step 6: the page's toolchain:** the package manager, the Node version, the test runner and
   the lint rules, and whether to add end-to-end tests in a browser.
 - **By step 6: the page's versions:** how they relate to the package's releases, and whether the
