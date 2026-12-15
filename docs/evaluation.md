@@ -336,8 +336,11 @@ SHA-256. For an Ollama judge it records the model's digest and the Ollama addres
 it records the model version the provider reported, the provider's address and the reply format,
 `json_schema` or `json_object+format-line`, with the digest `null`. A judged file from before hosted
 judges, without a provider, is read as an Ollama judge's. The golden set's hash shows which key facts the verdicts were given for. Each
-later line is one question, with its outcome and, for each fact, the statement, the verdict and the
-judge's one-sentence reason. Its paths are recorded the same way as a run file's.
+later line is one question, with its outcome and, for each fact, the statement, the verdict, the
+judge's one-sentence reason and the tokens its call used. A fact's `input_tokens` and
+`output_tokens` are what the judge reported: Ollama's `prompt_eval_count` and `eval_count`, or a
+hosted provider's `usage`. A count the judge didn't report is `null`, and a judged file from before
+token counts reads as `null` for every fact. Its paths are recorded the same way as a run file's.
 
 ### Reading the judgment
 
@@ -379,6 +382,11 @@ facts  stated 22/78 (0.28), missing 47/78 (0.60), contradicted 9/78 (0.12), judg
 The totals give the share of answerable questions with each outcome, overall and by kind, leaving
 `judge-error` questions out of the shares, so that an unreliable judge shows as errors rather than
 as wrong answers. The fact totals count every verdict.
+
+After the fact totals, a `judge tokens` line adds up the judge's tokens over the facts that reported
+both counts, which gives a paid judge's cost at its price per token. When some facts didn't report
+both, it says how many, and their tokens aren't in the totals. The check request before the first
+fact isn't counted.
 
 `correct` here means every key fact is stated. It isn't answer scoring's `correct`, which means the
 answer cites an expected section. The two disagree often: an answer can cite the right section and
@@ -561,6 +569,75 @@ records which they were. A named question the golden set doesn't have, that isn'
 that the run didn't answer, so that it has no facts to grade, is reported, and no sheet is written,
 with status 1. `--question` works with `--from`. `grades` and `compare` refuse a limited sheet,
 because they need every fact of the run graded. The comparison of answer models reads it.
+
+### A sheet of the judge's contradicted facts
+
+A baseline's correctness comes from the judge, with every `contradicted` verdict checked by hand,
+because the judge can read "the passages don't say X" as contradicting X. To write a sheet of only
+those facts:
+
+```
+python -m scripts.judge_answers sheet RUN --contradicted JUDGED
+```
+
+`JUDGED` must be a judged file of `RUN`: its recorded run SHA-256 must be the run file's. The sheet
+has one entry for each fact that file graded `contradicted`, gap facts included, in the run's order.
+It goes next to the run as `<run>.contradicted.grades.toml` unless `--output` names another file.
+Its header records the judged file, as `contradicted_in`, and that file's SHA-256, as
+`judged_sha256`. Fill in each verdict as on any sheet. When the judged file graded nothing
+`contradicted`, no sheet is written, with status 0. A contradicted fact whose wording the golden set
+no longer has is reported, and no sheet is written, with status 1. `--contradicted` can't be
+combined with `--question`, and works with `--from`. `grades` and `compare` refuse the sheet, like
+any limited sheet. The baseline comparison reads it.
+
+## Comparing baselines
+
+A baseline answered by a hosted model is run three times, because the model's answers vary from run
+to run, and its figures are the median of the three. `compare_baselines` works them out from the
+baseline's committed files, and compares them with the previous baseline's:
+
+```
+python -m scripts.compare_baselines JUDGED [JUDGED ...] --retrieval FILE \
+    --hand-check SHEET [--hand-check SHEET ...] \
+    --previous-grades SHEET --previous-retrieval FILE
+```
+
+- **`JUDGED`:** a judged file of one of the baseline's runs. The run is read from the judged file's
+  folder, by the name the judged file records, and must have the SHA-256 it records.
+- **`--retrieval`:** the baseline's saved `score_retrieval` output. Run files record each question's
+  rank, but not the trap or the stale exposure, which come from this table.
+- **`--hand-check`:** a [sheet of the judge's contradicted facts](#a-sheet-of-the-judges-contradicted-facts),
+  graded by hand, matched to its judged file by `judged_sha256`. A judged file with no contradicted
+  fact needs none.
+- **`--previous-grades`:** the previous baseline's fully graded sheet. Its run is read from the
+  sheet's folder.
+- **`--previous-retrieval`:** the previous baseline's saved `score_retrieval` output.
+
+Each golden set is read with `git show`, at the commit and path its run file records, so the
+comparison uses the questions each baseline was scored on, whatever the checkout holds. Each judged
+file's golden set SHA-256 must be that golden set's. The script stops, with status 1, when the runs
+were scored on different golden sets, or when a run's rank for a question isn't its retrieval
+output's, because the runs then don't share one retrieval.
+
+It prints:
+
+- **Each run's figures and their medians,** from the judge and then with the hand check: retrieval,
+  citations and abstention, correctness and fact verdicts, gap facts, and each kind's figures. A
+  count's median is given out of the runs' total when every run has the same total. Otherwise the
+  median count is given with the median share.
+- **The verdicts the hand check changed,** for each run, out of its contradicted verdicts.
+- **Each run's tokens:** the answer model's, from the run file, and the judge's, from the judged
+  file, with how many answers and facts didn't report them. They give the runs' cost at each
+  model's price per token.
+- **The comparison with the previous baseline,** on the questions whose wording, kind and labels are
+  the same in both golden sets, and on their facts whose wording is the same. It names each question
+  and fact left out. Each side's outcomes are worked out again from the facts that are left, so a
+  removed fact doesn't decide an outcome. The previous baseline's figures come from its hand grades,
+  and the baseline's are the medians from the judge and with the hand check.
+
+It makes no model call. A contradicted verdict with no hand grade leaves out the hand-checked
+figures, and the script names it and exits with status 1. With every one graded, it exits with
+status 0.
 
 ## Comparing answer models
 

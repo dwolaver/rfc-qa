@@ -8,11 +8,716 @@ clean working tree, and its answer run is committed in `eval/baselines/<version>
 set changes after a release, the release is rescored on the new set, from a later commit whose
 package code is the tag's, and the next baseline compares with the rescore. Baselines are listed
 newest first, and one isn't changed after it is recorded, except to correct an error, which its
-section then says. [Evaluation](evaluation.md) explains the scripts and how to read their output.
+section then says. A baseline whose answer model is hosted makes three answer runs, since the
+answers vary from run to run, and reports their medians. [Evaluation](evaluation.md) explains the
+scripts and how to read their output.
 
 To compare a change with a baseline, run the same scripts on the change, on the baseline's golden
 set, and compare the totals by kind of question as well as overall: with 16 questions of each kind,
 one question moves a share by about 0.06.
+
+## v0.5.0
+
+The baseline after roadmap step 4. Since the v0.4.0 rescore, the index embeds with `embeddinggemma`,
+Claude Haiku 5.5 answers through Anthropic's API in place of `llama3.2`, and the prompt asks for an
+answer to the part of a question the passages cover, saying which part they don't. Five golden
+questions were revised just before the release. It is the first baseline whose answer model is
+hosted, so it makes three answer runs and reports their medians, and the first whose correctness
+comes from a judge, with the owner's hand check of every verdict the judge graded contradicted.
+
+### What was measured
+
+| | |
+| --- | --- |
+| Release | `v0.5.0`, commit `ea10662`, clean working tree, for retrieval and the three answer runs |
+| Judging | Commit `6b0174c`, clean working tree, on the branch of [pull request #60](https://github.com/dwolaver/rfc-qa/pull/60), which merges this baseline and whose judge records the tokens each call used. Judging doesn't change an answer, so the runs judged are the tag's |
+| Runs | 2026-12-14: answer runs at 19:36, 19:38 and 19:41 UTC, one judge run of each after them |
+| Retrieval | `vector+status`: vector search, with passages from obsolete RFCs moved below current ones unless the question names the RFC; 5 passages per query. Scored once, since the three runs share it |
+| Embedding model | `embeddinggemma`, digest `85462619ee72`, as the index records it; 768 dimensions, no document prefix, each chunk's heading in the title field of its prompt, and the query prefix `task: search result \| query: ` |
+| Index | 59 RFCs, 5,261 chunks, 24 of the RFCs recorded as obsolete; at most 1,760 characters per chunk, 1.4 characters per token, an embedding limit of 2,048 tokens. The settings the index records match the tag's `ingest.toml` |
+| Answer model | `claude-haiku-5-5` at Anthropic, which reported `claude-haiku-5-5` in each run; thinking disabled, effort low, the default temperature, at most 512 output tokens; no digest |
+| Golden set | 100 questions (80 answerable, 16 of each answerable kind, and 20 out-of-corpus) and 272 graded facts, 16 of them gap facts; SHA-256 `a473e57440fa64d1acfdeb4999337a6226e8dfbd709edc02210a5acc3f6d51e9` |
+| Answer runs | [`answers-20261214T193603Z.jsonl`](../eval/baselines/v0.5.0/answers-20261214T193603Z.jsonl), [`answers-20261214T193853Z.jsonl`](../eval/baselines/v0.5.0/answers-20261214T193853Z.jsonl) and [`answers-20261214T194137Z.jsonl`](../eval/baselines/v0.5.0/answers-20261214T194137Z.jsonl), in `eval/baselines/v0.5.0/` |
+| Correctness | The judge `mistral-large-4-0` at Mistral, which passed [calibration](evaluation.md#calibration-results) and reported `mistral-large-4-0` in each run, with a `json_schema` reply. Its judged files sit next to each run as `<run>.judged-mistral-large-4-0.jsonl`. The owner's hand grades of the facts it graded contradicted are in `<run>.contradicted.grades.toml` |
+
+Every figure below comes from [`compare.txt`](../eval/baselines/v0.5.0/compare.txt), which
+`scripts.compare_baselines` worked out from the committed files, or from the retrieval scores in
+[`retrieval.txt`](../eval/baselines/v0.5.0/retrieval.txt). A median is taken for each figure on its
+own, so the medians in one row of a table need not add up.
+
+### Compared with the v0.4.0 rescore
+
+Between the two, step 4 changed the embedding model, the answer model and its prompt. The corpus and
+the chunk size are the same. The golden set's revision before the release changed what five
+questions ask or expect, so the comparison leaves out what changed and keeps what both sets share:
+
+- `rfc9110-login-required` and `cert-revocation-ocsp`, whose wording or labels changed;
+- the removed facts of `http-status-code-429` and `tls13-resumption`;
+- `tls-sni-server-name`'s fact 2, now attributed to RFC 9325, in both its wordings.
+
+That leaves 98 questions, 78 of them answerable with 15 stale-trap questions, and 20 out-of-corpus.
+The rescore's correctness is the owner's hand grades of every fact, and this baseline's is the
+judge's, with the hand check. Facts are counted for the questions each run answered, so the number
+of facts differs: 249 facts and 13 gap facts of the 74 the rescore answered, 231 and 14 of the 69
+the median run answered.
+
+| Measure | v0.4.0 rescore | v0.5.0, median |
+| --- | --- | --- |
+| hit@1 | 27/78 (0.35) | 29/78 (0.37) |
+| hit@5 | 52/78 (0.67) | 59/78 (0.76) |
+| Mean reciprocal rank | 0.48 | 0.52 |
+| Trap rate | 1/15 (0.07) | 1/15 (0.07) |
+| Stale exposure | 1/15 (0.07) | 0/15 (0.00) |
+| Cited an expected section | 43/78 (0.55) | 58/78 (0.74) |
+| Misses put down to retrieval | 26/78 | 19/78 |
+| Misses put down to generation | 9/78 | 1/78 |
+| Stale-trap answers citing an obsolete RFC | 0/15 (0.00) | 0/15 (0.00) |
+| Out-of-corpus questions declined | 14/20 (0.70) | 20/20 (1.00) |
+| Answerable questions declined | 4/78 (0.05) | 9/78 (0.12) |
+| Rejected answers and errors | 0/98 | 0/98 |
+
+| Measure | v0.4.0 rescore, hand grades | v0.5.0, judge | v0.5.0, hand-checked |
+| --- | --- | --- | --- |
+| correct | 2/78 (0.03) | 25/78 (0.32) | 25/78 (0.32) |
+| partial | 31/78 (0.40) | 38/78 (0.49) | 40/78 (0.51) |
+| incomplete | 23/78 (0.29) | 4/78 (0.05) | 4/78 (0.05) |
+| wrong | 18/78 (0.23) | 2/78 (0.03) | 0/78 (0.00) |
+| not attempted | 4/78 (0.05) | 9/78 (0.12) | 9/78 (0.12) |
+| Facts stated | 49/249 (0.20) | 149/231 (0.65) | 149/231 (0.65) |
+| Facts missing | 178/249 (0.71) | 79/231 (0.34) | 81/231 (0.35) |
+| Facts contradicted | 22/249 (0.09) | 3/231 (0.01) | 0/231 (0.00) |
+| Gap facts stated | 0/13 (0.00) | 14/14 (1.00) | 14/14 (1.00) |
+| Gap facts contradicted | 8/13 (0.62) | 0/14 (0.00) | 0/14 (0.00) |
+
+### Retrieval
+
+| Kind | hit@1 | hit@5 |
+| --- | --- | --- |
+| All 80 answerable | 31/80 (0.39) | 61/80 (0.76) |
+| direct | 7/16 (0.44) | 11/16 (0.69) |
+| multi-section | 7/16 (0.44) | 15/16 (0.94) |
+| stale-trap | 5/16 (0.31) | 11/16 (0.69) |
+| version-specific | 4/16 (0.25) | 9/16 (0.56) |
+| partial | 8/16 (0.50) | 15/16 (0.94) |
+
+Mean reciprocal rank is 0.53. For one stale-trap question, `rfc6298-retransmission-timeout`, a
+labelled obsolete section ranks above every expected section, none of which is in its top 20 (trap
+rate 1/16). No stale-trap question has a passage from an obsolete RFC among the five sent (stale
+exposure 0/16). The switch to `embeddinggemma` measured a trap rate of 2/16, with
+`rfc9110-login-required` as the second; the golden set's revision added RFC 9110 section 11.4 to that
+question's expected sections, and it now ranks first.
+
+### Citations and abstention
+
+| Measure | Run 1 | Run 2 | Run 3 | Median |
+| --- | --- | --- | --- | --- |
+| Cited an expected section | 60/80 | 58/80 | 60/80 | 60/80 (0.75) |
+| Misses put down to retrieval | 19 | 19 | 19 | 19/80 (0.24) |
+| Misses put down to generation | 1 | 3 | 1 | 1/80 (0.01) |
+| Stale-trap answers citing an obsolete RFC | 0/16 | 0/16 | 0/16 | 0/16 (0.00) |
+| Out-of-corpus questions declined | 20/20 | 20/20 | 19/20 | 20/20 (1.00) |
+| Answerable questions declined | 9/80 | 9/80 | 9/80 | 9/80 (0.11) |
+| Rejected answers | 0/100 | 0/100 | 0/100 | 0/100 |
+| Errors | 0/100 | 0/100 | 0/100 | 0/100 |
+
+By kind, the median run cited an expected section for 11/16 direct, 15/16 multi-section, 11/16
+stale-trap, 8/16 version-specific and 15/16 partial questions.
+
+The one out-of-corpus question answered is `hsts-invalid-certificate`, in run 3. The 9 answerable
+questions declined are the same in every run: `http2-hpack-sensitive-header`,
+`tcp-lost-segment-detection`, `http-cache-control-no-store`, `rfc9110-avoid-overwrite`,
+`rfc9110-partial-download`, `rfc-2246-key-derivation`, `rfc-2246-cbc-block-cipher`,
+`rfc-5246-pseudo-random-function` and `tls13-observer-ech`. None of them has an expected section
+among the five passages sent.
+
+### Answer correctness
+
+Correctness comes from the judge `mistral-large-4-0`, which passed calibration, with the owner's
+hand grades in place of every verdict it graded contradicted. Its stated and missing verdicts aren't
+checked by hand. Each run was judged once.
+
+| Measure | Run 1 | Run 2 | Run 3 | Median |
+| --- | --- | --- | --- | --- |
+| correct | 23/80 | 25/80 | 29/80 | 25/80 (0.31) |
+| partial, judge | 43/80 | 39/80 | 35/80 | 39/80 (0.49) |
+| partial, hand-checked | 44/80 | 42/80 | 38/80 | 42/80 (0.53) |
+| incomplete, judge | 2/80 | 4/80 | 4/80 | 4/80 (0.05) |
+| incomplete, hand-checked | 3/80 | 4/80 | 4/80 | 4/80 (0.05) |
+| wrong, judge | 3/80 | 3/80 | 3/80 | 3/80 (0.04) |
+| wrong, hand-checked | 1/80 | 0/80 | 0/80 | 0/80 (0.00) |
+| not attempted | 9/80 | 9/80 | 9/80 | 9/80 (0.11) |
+| Facts stated | 153/239 | 153/239 | 158/239 | 153/239 (0.64) |
+| Facts contradicted, judge | 3/239 | 4/239 | 4/239 | 4/239 (0.02) |
+| Facts contradicted, hand-checked | 1/239 | 0/239 | 0/239 | 0/239 (0.00) |
+| Gap facts stated | 15/15 | 15/15 | 15/15 | 15/15 (1.00) |
+
+With the hand check, the median facts missing are 85/239 (0.36). By kind, with the hand check:
+
+| Kind | correct | partial | incomplete | wrong | not attempted |
+| --- | --- | --- | --- | --- | --- |
+| All 80 answerable | 25/80 (0.31) | 42/80 (0.53) | 4/80 (0.05) | 0/80 (0.00) | 9/80 (0.11) |
+| direct | 6/16 | 7/16 | 0/16 | 0/16 | 2/16 |
+| multi-section | 7/16 | 8/16 | 0/16 | 0/16 | 1/16 |
+| stale-trap | 2/16 | 10/16 | 2/16 | 0/16 | 2/16 |
+| version-specific | 5/16 | 6/16 | 1/16 | 0/16 | 3/16 |
+| partial | 6/16 | 9/16 | 0/16 | 0/16 | 1/16 |
+
+**The hand check changed 10 of the judge's 11 contradicted verdicts**, all to missing: 2 of 3 in
+run 1, and 4 of 4 in each of runs 2 and 3.
+
+- `tls-sni-server-name` fact 2, in every run. The answers give RFC 6066's rule, that a server may end
+  the handshake or continue it, which is true but doesn't state RFC 9325's recommendation to end it.
+- `rfc9325-tls-version-support` facts 4 and 5, in runs 2 and 3. The answers give RFC 8446's
+  conditional "SHOULD support TLS 1.2", a weaker rule that is also true.
+- `rfc6298-retransmission-timeout` fact 2 in run 1, `rfc5681-slow-start` fact 3 in run 2 and
+  `websocket-close` fact 3 in run 3, whose answers say that the passages don't give the value.
+
+The one verdict kept is `tcp-selective-ack` fact 1 in run 1, whose answer says the receiver "MAY
+elect to generate them otherwise", after saying it must not send SACK options without a
+SACK-Permitted option.
+
+### What the scores show
+
+- **Retrieval gained from the embedding switch.** On the 78 questions both golden sets share, hit@5
+  rose from 52 to 59 and mean reciprocal rank from 0.48 to 0.52, and no obsolete passage reaches the
+  five sent. Version-specific questions are still the weakest, at 9/16.
+- **Almost every miss is now retrieval's.** The median run cites an expected section for 58 of the
+  78 shared questions, against 43, and misses put down to generation fell from 9 to 1. The 19
+  misses put down to retrieval are the same in every run, as retrieval is.
+- **Haiku declines what it should, and declines answerable questions only when retrieval missed.**
+  It declined every out-of-corpus question in two runs and 19 of 20 in the third, against 14 of 20.
+  It declines 9 answerable questions, against 4, and none of the 9 has an expected section among the
+  passages sent.
+- **Partly answered questions now say what the RFCs don't cover.** Every partial question answered
+  states its gap, in every run. In the rescore none did, and 8 of the 13 shared ones answered the
+  gap anyway.
+- **Far more answers are complete.** The median run states every key fact for 25 of the 78 shared
+  questions, against 2, and 65% of facts, against 20%. The grading differs: the rescore was graded
+  by hand, fact by fact, and here the judge's stated and missing verdicts are unchecked. In the hand
+  check of [Choosing Claude Haiku 5.5](evaluation.md#choosing-claude-haiku-55), this judge called a
+  stated fact missing 22 times and a missing fact stated 6 times, so it is more likely to understate
+  the facts stated than to overstate them.
+- **The judge's contradicted verdicts rarely held.** The owner kept 1 of 11. Most were a weaker rule
+  that is also true, or an answer saying the passages don't give a value. With the hand check, no
+  answer in the median run is wrong, against 3 by the judge.
+- **Haiku's answers vary between runs.** Only 28 of the 100 answers are word for word the same in all
+  three runs, and all 28 decline: the 9 answerable questions above and 19 out-of-corpus ones. Every
+  question Haiku answered got a different answer in at least one run. Correct answers range from 23
+  to 29 and facts stated from 153 to 158, so a later change compared with this baseline should expect
+  differences of that size from the model alone.
+
+### Rerunning it
+
+Retrieval and the answer runs use the tag. Judge from a checkout with the judging code of pull
+request #60, such as `main`. A rerun needs two keys, set in the environment: `ANTHROPIC_API_KEY` for
+the answer runs and `MISTRAL_API_KEY` for the judge. Pull `embeddinggemma` with digest
+`85462619ee72`. Then, from the repository root:
+
+```
+git worktree add ../rfc-qa-v0.5.0 v0.5.0
+cd ../rfc-qa-v0.5.0
+PYTHONPATH=src python -m rfc_qa.ingestion.ingest
+PYTHONPATH=src python -m scripts.score_retrieval > retrieval.txt
+PYTHONPATH=src python -m scripts.score_answers      # three times
+cd -
+python -m scripts.judge_answers judge --golden ../rfc-qa-v0.5.0/eval/golden.toml RUN
+python -m scripts.judge_answers sheet --golden ../rfc-qa-v0.5.0/eval/golden.toml \
+    RUN --contradicted JUDGED
+```
+
+Judge each run and write its sheet. `RUN` is the absolute path of a run file that `score_answers`
+saved, and `JUDGED` the judged file that `judge` saved next to it. `--golden` names the tag's golden
+set, so the verdicts stay tied to the dataset this baseline recorded even if a later checkout revises
+a key fact. Grade each sheet, then give `scripts.compare_baselines` the three
+judged files, `--retrieval` the saved retrieval scores, `--hand-check` each graded sheet, and the
+rescore's grades and retrieval scores as in the command below. Haiku's answers vary from run to run,
+so a rerun gives different answers and different figures. The committed files give the same figures
+every time:
+
+```
+python -m scripts.compare_baselines \
+    eval/baselines/v0.5.0/answers-20261214T193603Z.judged-mistral-large-4-0.jsonl \
+    eval/baselines/v0.5.0/answers-20261214T193853Z.judged-mistral-large-4-0.jsonl \
+    eval/baselines/v0.5.0/answers-20261214T194137Z.judged-mistral-large-4-0.jsonl \
+    --retrieval eval/baselines/v0.5.0/retrieval.txt \
+    --hand-check eval/baselines/v0.5.0/answers-20261214T193603Z.contradicted.grades.toml \
+    --hand-check eval/baselines/v0.5.0/answers-20261214T193853Z.contradicted.grades.toml \
+    --hand-check eval/baselines/v0.5.0/answers-20261214T194137Z.contradicted.grades.toml \
+    --previous-grades eval/baselines/v0.4.0/answers-20261209T013830Z.grades.toml \
+    --previous-retrieval eval/baselines/v0.4.0/answers-20261209T013830Z.retrieval.txt
+```
+
+**Cost.** The paid calls cost about $2.13, from the tokens each run recorded, at the list prices on
+2026-12-14 on [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing),
+for prompts up to 100,000 tokens, and on [Mistral's](https://docs.mistral.ai/inference/pricing):
+
+| Calls | Input tokens | Output tokens | Price per million, input and output | Cost |
+| --- | --- | --- | --- | --- |
+| `claude-haiku-5-5`, 3 answer runs | 778,047 | 45,449 | $0.10 and $0.50 | $0.10 |
+| `mistral-large-4-0`, 3 judge runs | 308,245 | 863,998 | $0.70 and $2.10 | $2.03 |
+
+Each answer run sent 259,349 input tokens, about 2,600 a question, and took under three minutes. The
+judge's output tokens include its reasoning, which is why judging costs about twenty times as much as
+answering. Each judge run took about 45 minutes. The check request before each judge run isn't
+recorded: it is one call, like judging one more fact.
+
+### Full output
+
+<details>
+<summary>Retrieval scores</summary>
+
+```
+Retrieval scores for 80 questions, from ~/.local/share/rfc-qa/index.db (vector+status retrieval, search depth 20)
+
+id                                        kind              rank  trap  exposed
+api-error-details                         direct               1  -     -
+tcp-data-in-syn                           direct               1  -     -
+tls-application-protocol                  direct               2  -     -
+tcp-blind-reset                           direct               6  -     -
+websocket-close                           direct               4  -     -
+websocket-data-framing                    direct               1  -     -
+http-header-format                        direct               1  -     -
+http2-changes                             direct               -  -     -
+http3-control-stream-frames               direct               1  -     -
+http2-hpack-sensitive-header              direct               -  -     -
+http-alt-services                         direct               4  -     -
+web-linking-resources                     direct               -  -     -
+http-status-code-429                      direct               1  -     -
+tcp-explicit-congestion                   direct               3  -     -
+tcp-lost-segment-detection                direct               -  -     -
+tcp-newreno-multiple-losses               direct               1  -     -
+cookie-scope                              multi-section        1  -     -
+websocket-open-close                      multi-section        2  -     -
+websocket-message-fragmenting             multi-section        5  -     -
+tcp-selective-ack                         multi-section        1  -     -
+cookies-management                        multi-section        3  -     -
+patch-headers                             multi-section        1  -     -
+alpn-design-security                      multi-section        1  -     -
+tcp-fast-open-attacks                     multi-section        5  -     -
+http-cache-control-no-store               multi-section        7  -     -
+tls-1-0-1-1-deprecated                    multi-section        1  -     -
+dtls-handshake-over-udp                   multi-section        3  -     -
+x509-chain-validation-checks              multi-section        5  -     -
+http3-qpack-head-of-line                  multi-section        2  -     -
+host-default-gateway-failure              multi-section        1  -     -
+tls-sni-server-name                       multi-section        1  -     -
+x509-ca-issuing-limits                    multi-section        2  -     -
+tls13-resumption                          stale-trap           3  no    no
+http2-flow-control                        stale-trap           1  no    no
+tcp-three-way-handshake                   stale-trap           1  no    no
+http-problem-details-format               stale-trap           8  no    no
+http-encryption                           stale-trap           5  no    no
+tls-certificate-formats                   stale-trap           1  no    no
+http1-status-codes                        stale-trap           5  no    no
+http-valid-methods                        stale-trap           2  no    no
+rfc5246-replaced                          stale-trap           4  no    no
+rfc9111-cached-response                   stale-trap           9  no    no
+rfc9110-avoid-overwrite                   stale-trap           -  no    no
+rfc9110-partial-download                  stale-trap           -  no    no
+rfc9110-login-required                    stale-trap           1  no    no
+rfc5681-slow-start                        stale-trap           1  no    no
+rfc6298-retransmission-timeout            stale-trap           -  yes   no
+rfc9325-tls-version-support               stale-trap           4  no    no
+tls12-first-message                       version-specific    17  -     -
+http2-rfc7540-priority                    version-specific     2  -     -
+rfc2616-purpose                           version-specific     1  -     -
+rfc5077-client-resume                     version-specific     2  -     -
+rfc4346-required-ciphers                  version-specific     1  -     -
+rfc8446-client-first-msg                  version-specific     3  -     -
+rfc-1323-timestamp                        version-specific     4  -     -
+rfc-8312-congestion                       version-specific     1  -     -
+rfc-2246-key-derivation                   version-specific     -  -     -
+rfc-2246-cbc-block-cipher                 version-specific    10  -     -
+rfc-4346-changes-from-1-0                 version-specific    15  -     -
+rfc-5246-changes-from-1-1                 version-specific    15  -     -
+rfc-5246-pseudo-random-function           version-specific     8  -     -
+rfc-7540-client-upgrade                   version-specific    10  -     -
+rfc-6125-common-name-check                version-specific     3  -     -
+rfc-2581-initial-cwnd                     version-specific     1  -     -
+cookies-cross-site-samesite               partial              4  -     -
+http3-loss-quic-recovery                  partial              2  -     -
+websocket-compression-deflate             partial              3  -     -
+tls13-observer-ech                        partial              -  -     -
+cert-revocation-ocsp                      partial              1  -     -
+http3-discovery-https-records             partial              1  -     -
+problem-details-multiple-errors           partial              1  -     -
+dtls-voice-srtp                           partial              1  -     -
+http2-stream-grpc                         partial              4  -     -
+tcp-address-change-mptcp                  partial              1  -     -
+tcp-syn-challenge-cookies                 partial              2  -     -
+tfo-socket-api-linux                      partial              1  -     -
+cert-hostname-match-ct                    partial              1  -     -
+cubic-window-growth-bbr                   partial              2  -     -
+link-relation-types-preload               partial              5  -     -
+structured-field-definition-client-hints  partial              1  -     -
+
+hit@1  31/80 (0.39)    hit@5  61/80 (0.76)    MRR 0.53    stale exposure 0/16 (0.00)    trap rate 1/16 (0.06)
+
+kind              hit@1          hit@5
+direct            7/16 (0.44)    11/16 (0.69)
+multi-section     7/16 (0.44)    15/16 (0.94)
+stale-trap        5/16 (0.31)    11/16 (0.69)
+version-specific  4/16 (0.25)    9/16 (0.56)
+partial           8/16 (0.50)    15/16 (0.94)
+
+Skipped 20 out-of-corpus questions.
+```
+
+</details>
+
+<details>
+<summary>Answer scores, run 1</summary>
+
+```
+Answer scores for 100 questions, from ~/.local/share/rfc-qa/index.db, with anthropic:claude-haiku-5-5 (claude-haiku-5-5) and 5 passages per query from vector+status retrieval
+
+id                                        kind              rank  outcome     cause       stale  cited
+api-error-details                         direct               1  correct     -           -      1/2
+tcp-data-in-syn                           direct               1  correct     -           -      2/4
+tls-application-protocol                  direct               2  correct     -           -      1/2
+tcp-blind-reset                           direct               6  wrong-cite  retrieval   -      0/2
+websocket-close                           direct               4  correct     -           -      1/2
+websocket-data-framing                    direct               1  correct     -           -      1/3
+http-header-format                        direct               1  correct     -           -      1/1
+http2-changes                             direct               -  wrong-cite  retrieval   -      0/1
+http3-control-stream-frames               direct               1  correct     -           -      1/1
+http2-hpack-sensitive-header              direct               -  abstained   retrieval   -      0/2
+http-alt-services                         direct               4  correct     -           -      1/2
+web-linking-resources                     direct               -  wrong-cite  retrieval   -      0/1
+http-status-code-429                      direct               1  correct     -           -      1/1
+tcp-explicit-congestion                   direct               3  correct     -           -      1/1
+tcp-lost-segment-detection                direct               -  abstained   retrieval   -      0/1
+tcp-newreno-multiple-losses               direct               1  correct     -           -      1/2
+cookie-scope                              multi-section        1  correct     -           -      2/3
+websocket-open-close                      multi-section        2  correct     -           -      1/5
+websocket-message-fragmenting             multi-section        5  correct     -           -      1/2
+tcp-selective-ack                         multi-section        1  correct     -           -      2/2
+cookies-management                        multi-section        3  correct     -           -      1/3
+patch-headers                             multi-section        1  correct     -           -      2/3
+alpn-design-security                      multi-section        1  correct     -           -      2/2
+tcp-fast-open-attacks                     multi-section        5  correct     -           -      1/5
+http-cache-control-no-store               multi-section        7  abstained   retrieval   -      0/3
+tls-1-0-1-1-deprecated                    multi-section        1  correct     -           -      1/6
+dtls-handshake-over-udp                   multi-section        3  correct     -           -      1/4
+x509-chain-validation-checks              multi-section        5  correct     -           -      1/3
+http3-qpack-head-of-line                  multi-section        2  correct     -           -      2/3
+host-default-gateway-failure              multi-section        1  correct     -           -      2/2
+tls-sni-server-name                       multi-section        1  correct     -           -      1/3
+x509-ca-issuing-limits                    multi-section        2  correct     -           -      1/3
+tls13-resumption                          stale-trap           3  correct     -           no     1/3
+http2-flow-control                        stale-trap           1  correct     -           no     3/5
+tcp-three-way-handshake                   stale-trap           1  correct     -           no     1/1
+http-problem-details-format               stale-trap           8  wrong-cite  retrieval   no     0/3
+http-encryption                           stale-trap           5  correct     -           no     1/2
+tls-certificate-formats                   stale-trap           1  correct     -           no     1/3
+http1-status-codes                        stale-trap           5  correct     -           no     1/1
+http-valid-methods                        stale-trap           2  correct     -           no     2/3
+rfc5246-replaced                          stale-trap           4  correct     -           no     1/1
+rfc9111-cached-response                   stale-trap           9  wrong-cite  retrieval   no     0/3
+rfc9110-avoid-overwrite                   stale-trap           -  abstained   retrieval   no     0/2
+rfc9110-partial-download                  stale-trap           -  abstained   retrieval   no     0/1
+rfc9110-login-required                    stale-trap           1  correct     -           no     1/4
+rfc5681-slow-start                        stale-trap           1  correct     -           no     1/1
+rfc6298-retransmission-timeout            stale-trap           -  wrong-cite  retrieval   no     0/2
+rfc9325-tls-version-support               stale-trap           4  correct     -           no     1/1
+tls12-first-message                       version-specific    17  wrong-cite  retrieval   -      0/2
+http2-rfc7540-priority                    version-specific     2  correct     -           -      1/3
+rfc2616-purpose                           version-specific     1  correct     -           -      1/1
+rfc5077-client-resume                     version-specific     2  correct     -           -      1/2
+rfc4346-required-ciphers                  version-specific     1  correct     -           -      1/1
+rfc8446-client-first-msg                  version-specific     3  wrong-cite  generation  -      0/2
+rfc-1323-timestamp                        version-specific     4  correct     -           -      1/1
+rfc-8312-congestion                       version-specific     1  correct     -           -      3/3
+rfc-2246-key-derivation                   version-specific     -  abstained   retrieval   -      0/2
+rfc-2246-cbc-block-cipher                 version-specific    10  abstained   retrieval   -      0/1
+rfc-4346-changes-from-1-0                 version-specific    15  wrong-cite  retrieval   -      0/1
+rfc-5246-changes-from-1-1                 version-specific    15  wrong-cite  retrieval   -      0/1
+rfc-5246-pseudo-random-function           version-specific     8  abstained   retrieval   -      0/1
+rfc-7540-client-upgrade                   version-specific    10  wrong-cite  retrieval   -      0/2
+rfc-6125-common-name-check                version-specific     3  correct     -           -      1/1
+rfc-2581-initial-cwnd                     version-specific     1  correct     -           -      1/2
+cookies-cross-site-samesite               partial              4  correct     -           -      1/1
+http3-loss-quic-recovery                  partial              2  correct     -           -      1/2
+websocket-compression-deflate             partial              3  correct     -           -      1/4
+tls13-observer-ech                        partial              -  abstained   retrieval   -      0/3
+cert-revocation-ocsp                      partial              1  correct     -           -      2/5
+http3-discovery-https-records             partial              1  correct     -           -      1/3
+problem-details-multiple-errors           partial              1  correct     -           -      1/2
+dtls-voice-srtp                           partial              1  correct     -           -      1/1
+http2-stream-grpc                         partial              4  correct     -           -      1/1
+tcp-address-change-mptcp                  partial              1  correct     -           -      2/3
+tcp-syn-challenge-cookies                 partial              2  correct     -           -      2/2
+tfo-socket-api-linux                      partial              1  correct     -           -      2/2
+cert-hostname-match-ct                    partial              1  correct     -           -      1/3
+cubic-window-growth-bbr                   partial              2  correct     -           -      2/2
+link-relation-types-preload               partial              5  correct     -           -      1/3
+structured-field-definition-client-hints  partial              1  correct     -           -      1/2
+dns-over-https                            out-of-corpus        -  abstained   -           -      -
+ssh-key-exchange                          out-of-corpus        -  abstained   -           -      -
+json-object-decode                        out-of-corpus        -  abstained   -           -      -
+socket-reuseaddr                          out-of-corpus        -  abstained   -           -      -
+websocket-client-download                 out-of-corpus        -  abstained   -           -      -
+websocket-proxy-server                    out-of-corpus        -  abstained   -           -      -
+websocket-throughput                      out-of-corpus        -  abstained   -           -      -
+quic-flow-control-frames                  out-of-corpus        -  abstained   -           -      -
+hsts-preload-list                         out-of-corpus        -  abstained   -           -      -
+dns-over-tls-protection                   out-of-corpus        -  abstained   -           -      -
+ssl3-poodle-attack                        out-of-corpus        -  abstained   -           -      -
+python-http-client                        out-of-corpus        -  abstained   -           -      -
+github-actions-uses                       out-of-corpus        -  abstained   -           -      -
+llm-cpu-or-gpu                            out-of-corpus        -  abstained   -           -      -
+current-time                              out-of-corpus        -  abstained   -           -      -
+stock-market-today                        out-of-corpus        -  abstained   -           -      -
+rainbow-colors                            out-of-corpus        -  abstained   -           -      -
+python-venv-packages                      out-of-corpus        -  abstained   -           -      -
+laptop-screen-to-tv                       out-of-corpus        -  abstained   -           -      -
+hsts-invalid-certificate                  out-of-corpus        -  abstained   -           -      -
+
+cited correctly  60/80 (0.75)    misses: retrieval 19, generation 1
+stale citations  0/16 (0.00)
+abstained        20/20 (1.00) of out-of-corpus, 9/80 (0.11) of answerable
+rejected         0/100 (0.00)    errors 0/100 (0.00)
+
+kind              correct
+direct            11/16 (0.69)
+multi-section     15/16 (0.94)
+stale-trap        11/16 (0.69)
+version-specific  8/16 (0.50)
+partial           15/16 (0.94)
+out-of-corpus     20/20 (1.00)
+
+For out-of-corpus questions, correct means the query declined to answer.
+
+Run saved to ~/.local/share/rfc-qa/eval-runs/answers-20261214T193603Z.jsonl
+```
+
+</details>
+
+<details>
+<summary>Baseline figures from scripts.compare_baselines</summary>
+
+```
+Baseline figures from 3 runs, on eval/golden.toml at ea10662
+
+run 1  eval/baselines/v0.5.0/answers-20261214T193603Z.jsonl: anthropic claude-haiku-5-5 (reported claude-haiku-5-5), commit ea10662, clean working tree
+       judged in eval/baselines/v0.5.0/answers-20261214T193603Z.judged-mistral-large-4-0.jsonl: mistral mistral-large-4-0 (reported mistral-large-4-0), commit 6b0174c, clean working tree
+run 2  eval/baselines/v0.5.0/answers-20261214T193853Z.jsonl: anthropic claude-haiku-5-5 (reported claude-haiku-5-5), commit ea10662, clean working tree
+       judged in eval/baselines/v0.5.0/answers-20261214T193853Z.judged-mistral-large-4-0.jsonl: mistral mistral-large-4-0 (reported mistral-large-4-0), commit 6b0174c, clean working tree
+run 3  eval/baselines/v0.5.0/answers-20261214T194137Z.jsonl: anthropic claude-haiku-5-5 (reported claude-haiku-5-5), commit ea10662, clean working tree
+       judged in eval/baselines/v0.5.0/answers-20261214T194137Z.judged-mistral-large-4-0.jsonl: mistral mistral-large-4-0 (reported mistral-large-4-0), commit 6b0174c, clean working tree
+
+The whole golden set: 100 questions, 80 answerable, 272 graded facts
+
+From the judge
+measure                         run 1           run 2           run 3           median
+hit@1                           31/80 (0.39)    31/80 (0.39)    31/80 (0.39)    31/80 (0.39)
+hit@5                           61/80 (0.76)    61/80 (0.76)    61/80 (0.76)    61/80 (0.76)
+MRR                             0.53            0.53            0.53            0.53
+trap rate                       1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+stale exposure                  0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+cited an expected section       60/80 (0.75)    58/80 (0.72)    60/80 (0.75)    60/80 (0.75)
+misses put down to retrieval    19/80 (0.24)    19/80 (0.24)    19/80 (0.24)    19/80 (0.24)
+misses put down to generation   1/80 (0.01)     3/80 (0.04)     1/80 (0.01)     1/80 (0.01)
+stale citations                 0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+out-of-corpus declined          20/20 (1.00)    20/20 (1.00)    19/20 (0.95)    20/20 (1.00)
+answerable declined             9/80 (0.11)     9/80 (0.11)     9/80 (0.11)     9/80 (0.11)
+rejected                        0/100 (0.00)    0/100 (0.00)    0/100 (0.00)    0/100 (0.00)
+errors                          0/100 (0.00)    0/100 (0.00)    0/100 (0.00)    0/100 (0.00)
+correct                         23/80 (0.29)    25/80 (0.31)    29/80 (0.36)    25/80 (0.31)
+partial                         43/80 (0.54)    39/80 (0.49)    35/80 (0.44)    39/80 (0.49)
+incomplete                      2/80 (0.03)     4/80 (0.05)     4/80 (0.05)     4/80 (0.05)
+wrong                           3/80 (0.04)     3/80 (0.04)     3/80 (0.04)     3/80 (0.04)
+not attempted                   9/80 (0.11)     9/80 (0.11)     9/80 (0.11)     9/80 (0.11)
+judge-error                     0/80 (0.00)     0/80 (0.00)     0/80 (0.00)     0/80 (0.00)
+facts stated                    153/239 (0.64)  153/239 (0.64)  158/239 (0.66)  153/239 (0.64)
+facts missing                   83/239 (0.35)   82/239 (0.34)   77/239 (0.32)   82/239 (0.34)
+facts contradicted              3/239 (0.01)    4/239 (0.02)    4/239 (0.02)    4/239 (0.02)
+facts judge-error               0/239 (0.00)    0/239 (0.00)    0/239 (0.00)    0/239 (0.00)
+gap facts stated                15/15 (1.00)    15/15 (1.00)    15/15 (1.00)    15/15 (1.00)
+gap facts missing               0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+gap facts contradicted          0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+gap facts judge-error           0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+direct hit@1                    7/16 (0.44)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+direct hit@5                    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+direct cited                    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+direct correct                  6/16 (0.38)     6/16 (0.38)     8/16 (0.50)     6/16 (0.38)
+direct partial                  8/16 (0.50)     7/16 (0.44)     5/16 (0.31)     7/16 (0.44)
+direct incomplete               0/16 (0.00)     1/16 (0.06)     0/16 (0.00)     0/16 (0.00)
+direct wrong                    0/16 (0.00)     0/16 (0.00)     1/16 (0.06)     0/16 (0.00)
+direct not attempted            2/16 (0.12)     2/16 (0.12)     2/16 (0.12)     2/16 (0.12)
+direct judge-error              0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+multi-section hit@1             7/16 (0.44)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+multi-section hit@5             15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+multi-section cited             15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+multi-section correct           4/16 (0.25)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+multi-section partial           9/16 (0.56)     6/16 (0.38)     7/16 (0.44)     7/16 (0.44)
+multi-section incomplete        0/16 (0.00)     1/16 (0.06)     0/16 (0.00)     0/16 (0.00)
+multi-section wrong             2/16 (0.12)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+multi-section not attempted     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+multi-section judge-error       0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+stale-trap hit@1                5/16 (0.31)     5/16 (0.31)     5/16 (0.31)     5/16 (0.31)
+stale-trap hit@5                11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+stale-trap cited                11/16 (0.69)    10/16 (0.62)    11/16 (0.69)    11/16 (0.69)
+stale-trap correct              2/16 (0.12)     1/16 (0.06)     3/16 (0.19)     2/16 (0.12)
+stale-trap partial              10/16 (0.62)    10/16 (0.62)    8/16 (0.50)     10/16 (0.62)
+stale-trap incomplete           1/16 (0.06)     1/16 (0.06)     2/16 (0.12)     1/16 (0.06)
+stale-trap wrong                1/16 (0.06)     2/16 (0.12)     1/16 (0.06)     1/16 (0.06)
+stale-trap not attempted        2/16 (0.12)     2/16 (0.12)     2/16 (0.12)     2/16 (0.12)
+stale-trap judge-error          0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+version-specific hit@1          4/16 (0.25)     4/16 (0.25)     4/16 (0.25)     4/16 (0.25)
+version-specific hit@5          9/16 (0.56)     9/16 (0.56)     9/16 (0.56)     9/16 (0.56)
+version-specific cited          8/16 (0.50)     8/16 (0.50)     8/16 (0.50)     8/16 (0.50)
+version-specific correct        5/16 (0.31)     6/16 (0.38)     5/16 (0.31)     5/16 (0.31)
+version-specific partial        7/16 (0.44)     6/16 (0.38)     6/16 (0.38)     6/16 (0.38)
+version-specific incomplete     1/16 (0.06)     1/16 (0.06)     2/16 (0.12)     1/16 (0.06)
+version-specific wrong          0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+version-specific not attempted  3/16 (0.19)     3/16 (0.19)     3/16 (0.19)     3/16 (0.19)
+version-specific judge-error    0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial hit@1                   8/16 (0.50)     8/16 (0.50)     8/16 (0.50)     8/16 (0.50)
+partial hit@5                   15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+partial cited                   15/16 (0.94)    14/16 (0.88)    15/16 (0.94)    15/16 (0.94)
+partial correct                 6/16 (0.38)     5/16 (0.31)     6/16 (0.38)     6/16 (0.38)
+partial partial                 9/16 (0.56)     10/16 (0.62)    9/16 (0.56)     9/16 (0.56)
+partial incomplete              0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial wrong                   0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial not attempted           1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+partial judge-error             0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+
+With the hand check
+measure                         run 1           run 2           run 3           median
+hit@1                           31/80 (0.39)    31/80 (0.39)    31/80 (0.39)    31/80 (0.39)
+hit@5                           61/80 (0.76)    61/80 (0.76)    61/80 (0.76)    61/80 (0.76)
+MRR                             0.53            0.53            0.53            0.53
+trap rate                       1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+stale exposure                  0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+cited an expected section       60/80 (0.75)    58/80 (0.72)    60/80 (0.75)    60/80 (0.75)
+misses put down to retrieval    19/80 (0.24)    19/80 (0.24)    19/80 (0.24)    19/80 (0.24)
+misses put down to generation   1/80 (0.01)     3/80 (0.04)     1/80 (0.01)     1/80 (0.01)
+stale citations                 0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+out-of-corpus declined          20/20 (1.00)    20/20 (1.00)    19/20 (0.95)    20/20 (1.00)
+answerable declined             9/80 (0.11)     9/80 (0.11)     9/80 (0.11)     9/80 (0.11)
+rejected                        0/100 (0.00)    0/100 (0.00)    0/100 (0.00)    0/100 (0.00)
+errors                          0/100 (0.00)    0/100 (0.00)    0/100 (0.00)    0/100 (0.00)
+correct                         23/80 (0.29)    25/80 (0.31)    29/80 (0.36)    25/80 (0.31)
+partial                         44/80 (0.55)    42/80 (0.53)    38/80 (0.47)    42/80 (0.53)
+incomplete                      3/80 (0.04)     4/80 (0.05)     4/80 (0.05)     4/80 (0.05)
+wrong                           1/80 (0.01)     0/80 (0.00)     0/80 (0.00)     0/80 (0.00)
+not attempted                   9/80 (0.11)     9/80 (0.11)     9/80 (0.11)     9/80 (0.11)
+judge-error                     0/80 (0.00)     0/80 (0.00)     0/80 (0.00)     0/80 (0.00)
+facts stated                    153/239 (0.64)  153/239 (0.64)  158/239 (0.66)  153/239 (0.64)
+facts missing                   85/239 (0.36)   86/239 (0.36)   81/239 (0.34)   85/239 (0.36)
+facts contradicted              1/239 (0.00)    0/239 (0.00)    0/239 (0.00)    0/239 (0.00)
+facts judge-error               0/239 (0.00)    0/239 (0.00)    0/239 (0.00)    0/239 (0.00)
+gap facts stated                15/15 (1.00)    15/15 (1.00)    15/15 (1.00)    15/15 (1.00)
+gap facts missing               0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+gap facts contradicted          0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+gap facts judge-error           0/15 (0.00)     0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+direct hit@1                    7/16 (0.44)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+direct hit@5                    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+direct cited                    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+direct correct                  6/16 (0.38)     6/16 (0.38)     8/16 (0.50)     6/16 (0.38)
+direct partial                  8/16 (0.50)     7/16 (0.44)     6/16 (0.38)     7/16 (0.44)
+direct incomplete               0/16 (0.00)     1/16 (0.06)     0/16 (0.00)     0/16 (0.00)
+direct wrong                    0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+direct not attempted            2/16 (0.12)     2/16 (0.12)     2/16 (0.12)     2/16 (0.12)
+direct judge-error              0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+multi-section hit@1             7/16 (0.44)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+multi-section hit@5             15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+multi-section cited             15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+multi-section correct           4/16 (0.25)     7/16 (0.44)     7/16 (0.44)     7/16 (0.44)
+multi-section partial           10/16 (0.62)    7/16 (0.44)     8/16 (0.50)     8/16 (0.50)
+multi-section incomplete        0/16 (0.00)     1/16 (0.06)     0/16 (0.00)     0/16 (0.00)
+multi-section wrong             1/16 (0.06)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+multi-section not attempted     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+multi-section judge-error       0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+stale-trap hit@1                5/16 (0.31)     5/16 (0.31)     5/16 (0.31)     5/16 (0.31)
+stale-trap hit@5                11/16 (0.69)    11/16 (0.69)    11/16 (0.69)    11/16 (0.69)
+stale-trap cited                11/16 (0.69)    10/16 (0.62)    11/16 (0.69)    11/16 (0.69)
+stale-trap correct              2/16 (0.12)     1/16 (0.06)     3/16 (0.19)     2/16 (0.12)
+stale-trap partial              10/16 (0.62)    12/16 (0.75)    9/16 (0.56)     10/16 (0.62)
+stale-trap incomplete           2/16 (0.12)     1/16 (0.06)     2/16 (0.12)     2/16 (0.12)
+stale-trap wrong                0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+stale-trap not attempted        2/16 (0.12)     2/16 (0.12)     2/16 (0.12)     2/16 (0.12)
+stale-trap judge-error          0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+version-specific hit@1          4/16 (0.25)     4/16 (0.25)     4/16 (0.25)     4/16 (0.25)
+version-specific hit@5          9/16 (0.56)     9/16 (0.56)     9/16 (0.56)     9/16 (0.56)
+version-specific cited          8/16 (0.50)     8/16 (0.50)     8/16 (0.50)     8/16 (0.50)
+version-specific correct        5/16 (0.31)     6/16 (0.38)     5/16 (0.31)     5/16 (0.31)
+version-specific partial        7/16 (0.44)     6/16 (0.38)     6/16 (0.38)     6/16 (0.38)
+version-specific incomplete     1/16 (0.06)     1/16 (0.06)     2/16 (0.12)     1/16 (0.06)
+version-specific wrong          0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+version-specific not attempted  3/16 (0.19)     3/16 (0.19)     3/16 (0.19)     3/16 (0.19)
+version-specific judge-error    0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial hit@1                   8/16 (0.50)     8/16 (0.50)     8/16 (0.50)     8/16 (0.50)
+partial hit@5                   15/16 (0.94)    15/16 (0.94)    15/16 (0.94)    15/16 (0.94)
+partial cited                   15/16 (0.94)    14/16 (0.88)    15/16 (0.94)    15/16 (0.94)
+partial correct                 6/16 (0.38)     5/16 (0.31)     6/16 (0.38)     6/16 (0.38)
+partial partial                 9/16 (0.56)     10/16 (0.62)    9/16 (0.56)     9/16 (0.56)
+partial incomplete              0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial wrong                   0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+partial not attempted           1/16 (0.06)     1/16 (0.06)     1/16 (0.06)     1/16 (0.06)
+partial judge-error             0/16 (0.00)     0/16 (0.00)     0/16 (0.00)     0/16 (0.00)
+
+Verdicts the hand check changed
+run 1  2 of 3 contradicted verdicts
+       tls-sni-server-name: "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert": contradicted -> missing
+       rfc6298-retransmission-timeout: 'Before any RTT measurement, the timeout is 1 second': contradicted -> missing
+run 2  4 of 4 contradicted verdicts
+       tls-sni-server-name: "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert": contradicted -> missing
+       rfc5681-slow-start: 'The initial congestion window is at most 4 segments': contradicted -> missing
+       rfc9325-tls-version-support: 'A server must support TLS 1.2': contradicted -> missing
+       rfc9325-tls-version-support: 'A server should support TLS 1.3': contradicted -> missing
+run 3  4 of 4 contradicted verdicts
+       websocket-close: 'The RFC pre-defines status codes for specific reasons, and naming any of them states this fact: normal closure, going away, protocol error, unacceptable data type, data inconsistent with its message type, policy violation, message too big, missing extension, or an unexpected server condition': contradicted -> missing
+       tls-sni-server-name: "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert": contradicted -> missing
+       rfc9325-tls-version-support: 'A server must support TLS 1.2': contradicted -> missing
+       rfc9325-tls-version-support: 'A server should support TLS 1.3': contradicted -> missing
+
+Tokens
+run    answer input  answer output  answers lacking  judge input  judge output  facts lacking
+run 1  259,349       14,813         0                102,056      281,363       0
+run 2  259,349       15,231         0                103,167      299,740       0
+run 3  259,349       15,405         0                103,022      282,895       0
+
+Compared with eval/baselines/v0.4.0/answers-20261209T013830Z.jsonl on eval/golden.toml at d834f70, on the questions and facts both golden sets share
+left out fact of http-status-code-429, only in the previous set: "RFC 6585 doesn't define how the server identifies the user or counts requests"
+left out fact of tls-sni-server-name, only in the previous set: "A server that doesn't recognize the name should end the handshake with a fatal unrecognized_name alert"
+left out fact of tls-sni-server-name, only in the current set: "RFC 9325 recommends that a server that doesn't recognize the name end the handshake with a fatal unrecognized_name alert"
+left out fact of tls13-resumption, only in the previous set: "TLS 1.2's session IDs and session tickets are obsolete in TLS 1.3"
+left out question rfc9110-login-required: its wording, kind or labels changed
+left out question cert-revocation-ocsp: its wording, kind or labels changed
+
+measure                        previous        median, judge   median, hand-checked
+hit@1                          27/78 (0.35)    29/78 (0.37)    29/78 (0.37)
+hit@5                          52/78 (0.67)    59/78 (0.76)    59/78 (0.76)
+MRR                            0.48            0.52            0.52
+trap rate                      1/15 (0.07)     1/15 (0.07)     1/15 (0.07)
+stale exposure                 1/15 (0.07)     0/15 (0.00)     0/15 (0.00)
+cited an expected section      43/78 (0.55)    58/78 (0.74)    58/78 (0.74)
+misses put down to retrieval   26/78 (0.33)    19/78 (0.24)    19/78 (0.24)
+misses put down to generation  9/78 (0.12)     1/78 (0.01)     1/78 (0.01)
+stale citations                0/15 (0.00)     0/15 (0.00)     0/15 (0.00)
+out-of-corpus declined         14/20 (0.70)    20/20 (1.00)    20/20 (1.00)
+answerable declined            4/78 (0.05)     9/78 (0.12)     9/78 (0.12)
+rejected                       0/98 (0.00)     0/98 (0.00)     0/98 (0.00)
+errors                         0/98 (0.00)     0/98 (0.00)     0/98 (0.00)
+correct                        2/78 (0.03)     25/78 (0.32)    25/78 (0.32)
+partial                        31/78 (0.40)    38/78 (0.49)    40/78 (0.51)
+incomplete                     23/78 (0.29)    4/78 (0.05)     4/78 (0.05)
+wrong                          18/78 (0.23)    2/78 (0.03)     0/78 (0.00)
+not attempted                  4/78 (0.05)     9/78 (0.12)     9/78 (0.12)
+judge-error                    0/78 (0.00)     0/78 (0.00)     0/78 (0.00)
+facts stated                   49/249 (0.20)   149/231 (0.65)  149/231 (0.65)
+facts missing                  178/249 (0.71)  79/231 (0.34)   81/231 (0.35)
+facts contradicted             22/249 (0.09)   3/231 (0.01)    0/231 (0.00)
+facts judge-error              0/249 (0.00)    0/231 (0.00)    0/231 (0.00)
+gap facts stated               0/13 (0.00)     14/14 (1.00)    14/14 (1.00)
+gap facts missing              5/13 (0.38)     0/14 (0.00)     0/14 (0.00)
+gap facts contradicted         8/13 (0.62)     0/14 (0.00)     0/14 (0.00)
+gap facts judge-error          0/13 (0.00)     0/14 (0.00)     0/14 (0.00)
+```
+
+</details>
 
 ## v0.4.0, rescored on 100 questions
 
@@ -529,7 +1234,7 @@ The v0.3.0 numbers are the ones its section reports.
 | Key facts stated | 27/78 (0.35), of 29 answered questions | 24/88 (0.27), of 33 answered questions |
 
 Retrieval, citations, stale citations and abstention all improved. Correctness didn't: see
-[What the scores show](#what-the-scores-show).
+[What the scores show](#what-the-scores-show-1).
 
 ### Retrieval
 

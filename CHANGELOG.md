@@ -10,6 +10,24 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Judged files record the tokens each judge call used, and judging prints their totals, so a paid
+  judge's cost can be worked out from a run. See [Evaluation](docs/evaluation.md#the-judged-file).
+- `judge_answers sheet --contradicted JUDGED` writes a grading sheet of only the facts a judged file
+  graded contradicted, to check the judge's contradicted verdicts by hand. See
+  [Evaluation](docs/evaluation.md#a-sheet-of-the-judges-contradicted-facts).
+- `scripts.compare_baselines` works out a baseline's figures from its committed runs: each run's,
+  their medians, and the comparison with the previous baseline on the questions and facts both
+  golden sets share. See [Evaluation](docs/evaluation.md#comparing-baselines).
+- The v0.5.0 baseline in [Baselines](docs/baselines.md#v050), with its three Claude Haiku 5.5 answer
+  runs, their judged files, the owner's hand check of the judge's contradicted verdicts and the
+  retrieval scores in `eval/baselines/v0.5.0/`. The medians are hit@5 61/80, 60/80 answers citing an
+  expected section, 20/20 out-of-corpus questions declined, and 25/80 answers stating every key fact,
+  with 153 of 239 facts stated. The hand check kept 1 of the judge's 11 contradicted verdicts. On the
+  questions both golden sets share it compares with the v0.4.0 rescore, whose retrieval scores are now
+  in `eval/baselines/v0.4.0/` too.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

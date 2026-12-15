@@ -25,7 +25,7 @@ import logging
 import os
 import sys
 import tomllib
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import IO, Any
@@ -123,9 +123,14 @@ JUDGE_NUM_CTX = 4096
 
 @dataclass(frozen=True)
 class FactVerdict:
+    """One fact's verdict, and the input and output tokens the judge reported for its call, each
+    ``None`` when the judge didn't report it."""
+
     fact: str
     verdict: str
     reason: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
@@ -305,6 +310,24 @@ def format_totals(summary: CorrectnessSummary) -> str:
     return "\n".join(lines)
 
 
+def format_token_totals(judged: Sequence[JudgedQuestion]) -> str:
+    """The judge's input and output tokens over every fact judged, and how many facts lacked a count."""
+    verdicts = [verdict for question in judged for verdict in question.verdicts]
+    counted = [
+        (verdict.input_tokens, verdict.output_tokens)
+        for verdict in verdicts
+        if verdict.input_tokens is not None and verdict.output_tokens is not None
+    ]
+    line = (
+        f"judge tokens  input {sum(tokens[0] for tokens in counted):,}, "
+        f"output {sum(tokens[1] for tokens in counted):,}"
+    )
+    lacking = len(verdicts) - len(counted)
+    if not lacking:
+        return f"{line}, every fact judged reported both"
+    return f"{line}, from {len(counted)} of {len(verdicts)} facts: {lacking} didn't report both"
+
+
 # --- The judge ---
 
 
@@ -370,11 +393,11 @@ def judge_fact(question: str, answer: str, fact: GradedFact, settings: JudgeSett
     if isinstance(settings, HostedSettings):
         logger.debug("Asking %s judge %r about %r", settings.provider, settings.model, fact.fact)
         try:
-            content, _ = hosted_judge.chat(settings, build_messages(question, answer, fact), _VERDICT_SCHEMA)
+            reply = hosted_judge.chat(settings, build_messages(question, answer, fact), _VERDICT_SCHEMA)
         except HostedJudgeError as exc:
             raise JudgingError(str(exc)) from exc
-        verdict, reason = parse_verdict(content)
-        return FactVerdict(fact.fact, verdict, reason)
+        verdict, reason = parse_verdict(reply.content)
+        return FactVerdict(fact.fact, verdict, reason, reply.input_tokens, reply.output_tokens)
     url = settings.base_url.rstrip("/") + "/api/chat"
     logger.debug("Asking judge %r about %r", settings.model, fact.fact)
     try:
@@ -395,9 +418,16 @@ def judge_fact(question: str, answer: str, fact: GradedFact, settings: JudgeSett
         payload = response.json()
     except ValueError:
         payload = None
-    message = payload.get("message") if isinstance(payload, dict) else None
+    payload = payload if isinstance(payload, dict) else {}
+    message = payload.get("message")
     verdict, reason = parse_verdict(message.get("content") if isinstance(message, dict) else None)
-    return FactVerdict(fact.fact, verdict, reason)
+    return FactVerdict(
+        fact.fact,
+        verdict,
+        reason,
+        hosted_judge.token_count(payload.get("prompt_eval_count")),
+        hosted_judge.token_count(payload.get("eval_count")),
+    )
 
 
 def judge_question(question: Question, run_answer: RunAnswer, settings: JudgeSettings) -> JudgedQuestion:
@@ -435,9 +465,10 @@ def check_hosted_judge(settings: HostedSettings) -> str:
     """
     messages = build_messages(CHECK_QUESTION, CHECK_ANSWER, CHECK_FACT)
     try:
-        content, version = hosted_judge.chat(settings, messages, _VERDICT_SCHEMA)
+        reply = hosted_judge.chat(settings, messages, _VERDICT_SCHEMA)
     except HostedJudgeError as exc:
         raise JudgingError(str(exc)) from exc
+    content, version = reply.content, reply.model
     verdict, reason = parse_verdict(content)
     if verdict == JUDGE_ERROR:
         shown = (
@@ -617,24 +648,37 @@ def read_carried_grades(path: str) -> CarriedGrades:
     return CarriedGrades(path, file_sha256(path), entries)
 
 
+@dataclass(frozen=True)
+class ContradictedFacts:
+    """The facts a judged file graded contradicted, by question ID and fact position."""
+
+    path: str
+    sha256: str
+    facts: frozenset[tuple[str, int]]
+
+
 def format_sheet(
     run_path: str,
     run_sha256: str,
     selected: Sequence[tuple[RunAnswer, Question]],
     carried: CarriedGrades | None = None,
     limited_to: Sequence[str] | None = None,
+    contradicted: ContradictedFacts | None = None,
 ) -> str:
     """The grading sheet for a run: one entry per fact that ``judge`` would judge.
 
     Each verdict is empty, or with ``carried`` the earlier sheet's verdict for the same fact of the same
     question when the run's answer is the same, word for word. ``limited_to`` names the questions a
-    sheet was limited to, which its header records.
+    sheet was limited to, and ``contradicted`` the judged file whose contradicted facts it holds, which
+    its header records.
     """
     grades: list[str] = []
     for answer, question in selected:
         if not is_judged(question, answer.outcome):
             continue
         for position, fact in enumerate(question.graded_facts(), start=1):
+            if contradicted is not None and (question.id, position) not in contradicted.facts:
+                continue
             verdict = carried.verdict(question.id, fact.fact, answer.answer or "") if carried else ""
             grades += [
                 "",
@@ -655,6 +699,12 @@ def format_sheet(
         lines += [
             "# Limited to these questions, so `grades` and `compare` refuse it.",
             f"questions = [{', '.join(_toml_string(question_id) for question_id in limited_to)}]",
+        ]
+    if contradicted is not None:
+        lines += [
+            "# Limited to the facts this judged file graded contradicted: `grades` and `compare` refuse it.",
+            f"contradicted_in = {_toml_string(recorded_path(contradicted.path))}",
+            f'judged_sha256 = "{contradicted.sha256}"',
         ]
     if not grades:
         # With no facts to grade there are no [[grade]] entries, so say so, and the sheet still reads as one.
@@ -695,19 +745,51 @@ def limit_questions(
 
 
 def limited_sheet_error(path: str, sheet: dict[str, Any]) -> str | None:
-    """Why ``grades`` and ``compare`` refuse a sheet limited to some questions, or ``None``."""
-    if "questions" not in sheet:
-        return None
-    return (
-        f"{path!r} grades only the questions {sheet['questions']}, but every fact of the run needs a grade "
-        "here."
-    )
+    """Why ``grades`` and ``compare`` refuse a sheet limited to some questions or to a judged file's
+    contradicted facts, or ``None``."""
+    if "questions" in sheet:
+        return (
+            f"{path!r} grades only the questions {sheet['questions']}, but every fact of the run needs a "
+            "grade here."
+        )
+    if "contradicted_in" in sheet:
+        return (
+            f"{path!r} grades only the facts that {sheet['contradicted_in']!r} graded contradicted, but "
+            "every fact of the run needs a grade here."
+        )
+    return None
 
 
-def default_sheet_path(run_path: str) -> str:
-    """``<run stem>.grades.toml`` next to the run."""
+def read_contradicted(
+    path: str, run_sha256: str, questions: Mapping[str, Question]
+) -> tuple[ContradictedFacts | None, list[str]]:
+    """The facts the judged file at ``path`` graded contradicted, or every problem with it: a judged file
+    of another run, or a contradicted fact whose wording the golden set no longer has."""
+    header, verdicts = read_judged(path)
+    if header.get("run_sha256") != run_sha256:
+        return None, [f"{path!r} judged another run: its run SHA-256 isn't this run file's."]
+    problems = []
+    facts = set()
+    for (question_id, position), verdict in verdicts.items():
+        if verdict.verdict != CONTRADICTED:
+            continue
+        question = questions.get(question_id)
+        graded = question.graded_facts() if question else ()
+        if position > len(graded) or graded[position - 1].fact != verdict.fact:
+            problems.append(
+                f"{question_id!r} fact {position}, {verdict.fact!r}, isn't that fact in the golden set any "
+                "longer."
+            )
+        facts.add((question_id, position))
+    return ContradictedFacts(path, file_sha256(path), frozenset(facts)), problems
+
+
+def default_sheet_path(run_path: str, contradicted: bool = False) -> str:
+    """``<run stem>.grades.toml`` next to the run, or ``<run stem>.contradicted.grades.toml`` for a sheet
+    of a judged file's contradicted facts."""
     stem = os.path.basename(run_path).removesuffix(".jsonl")
-    return os.path.join(os.path.dirname(os.path.abspath(run_path)), f"{stem}.grades.toml")
+    suffix = ".contradicted.grades.toml" if contradicted else ".grades.toml"
+    return os.path.join(os.path.dirname(os.path.abspath(run_path)), f"{stem}{suffix}")
 
 
 # --- Comparing a judge with hand grades ---
@@ -781,7 +863,13 @@ def read_judged(path: str) -> tuple[dict[str, Any], dict[tuple[str, int], FactVe
         if not isinstance(facts, list) or not isinstance(record.get("id"), str):
             raise JudgingError(f"{path!r} line {number} isn't a question's line.")
         for position, fact in enumerate(facts, start=1):
-            verdicts[record["id"], position] = FactVerdict(fact["fact"], fact["verdict"], fact["reason"])
+            verdicts[record["id"], position] = FactVerdict(
+                fact["fact"],
+                fact["verdict"],
+                fact["reason"],
+                hosted_judge.token_count(fact.get("input_tokens")),
+                hosted_judge.token_count(fact.get("output_tokens")),
+            )
     return records[0], verdicts
 
 
@@ -993,6 +1081,12 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="Limit the sheet to this question's facts. Repeat it for more questions. `grades` and "
         "`compare` refuse a limited sheet.",
     )
+    sheet.add_argument(
+        "--contradicted",
+        metavar="JUDGED",
+        help="Limit the sheet to the facts this judged file of the run graded contradicted, to check them by "
+        "hand. Defaults the sheet to <run>.contradicted.grades.toml. `grades` and `compare` refuse it.",
+    )
     _add_golden_argument(sheet)
     add_verbose_argument(sheet)
 
@@ -1154,6 +1248,8 @@ def run_judge(args: argparse.Namespace) -> int:
 
     print()
     print(format_totals(summarize(judged)))
+    print()
+    print(format_token_totals(judged))
     if out_of_corpus:
         print()
         print(f"Left out {out_of_corpus} {OUT_OF_CORPUS} questions, which answer scoring grades.")
@@ -1164,7 +1260,9 @@ def run_judge(args: argparse.Namespace) -> int:
 
 def run_sheet(args: argparse.Namespace) -> int:
     """Write a grading sheet for a run: 0 once written, 1 when it can't be."""
-    output = args.output or default_sheet_path(args.run)
+    if args.contradicted and args.questions:
+        return report_error("--contradicted and --question can't be combined. No sheet was written.")
+    output = args.output or default_sheet_path(args.run, contradicted=bool(args.contradicted))
     if os.path.exists(output):
         return report_error(f"{output!r} already exists. Move it away first, so that no grades are lost.")
     try:
@@ -1174,7 +1272,24 @@ def run_sheet(args: argparse.Namespace) -> int:
         carried = read_carried_grades(args.carry_from) if args.carry_from else None
     except (GoldenSetError, JudgingError) as exc:
         return report_error(exc)
-    selected, _ = select_questions(answers, {question.id: question for question in questions})
+    by_id = {question.id: question for question in questions}
+    contradicted = None
+    if args.contradicted:
+        try:
+            contradicted, problems = read_contradicted(args.contradicted, run_sha256, by_id)
+        except JudgingError as exc:
+            return report_error(exc)
+        if problems:
+            for message in problems:
+                report_error(message)
+            return report_error("No sheet was written.")
+        if contradicted is not None and not contradicted.facts:
+            print(
+                f"{args.contradicted} graded no fact contradicted, so there is nothing to check. "
+                "No sheet was written."
+            )
+            return 0
+    selected, _ = select_questions(answers, by_id)
     named = list(dict.fromkeys(args.questions)) if args.questions else None
     if named is not None:
         selected, problems = limit_questions(
@@ -1184,9 +1299,14 @@ def run_sheet(args: argparse.Namespace) -> int:
             for message in problems:
                 report_error(message)
             return report_error("No sheet was written.")
-    text = format_sheet(args.run, run_sha256, selected, carried, named)
-    entries = sum(len(q.graded_facts()) for answer, q in selected if is_judged(q, answer.outcome))
+    text = format_sheet(args.run, run_sha256, selected, carried, named, contradicted)
+    entries = len(tomllib.loads(text)["grade"])
     filled = sum(entry["verdict"] != "" for entry in tomllib.loads(text)["grade"]) if carried else 0
+    if contradicted is not None and entries != len(contradicted.facts):
+        return report_error(
+            f"{args.contradicted} graded {len(contradicted.facts)} facts contradicted, but the run has only "
+            f"{entries} of them to grade. No sheet was written."
+        )
     try:
         os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
         with open(output, "x", encoding="utf-8") as file:

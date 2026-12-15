@@ -67,6 +67,8 @@ TRAP = Question(
 )
 OOC = Question("quic", "out-of-corpus", "How does QUIC multiplex streams?", (), ())
 SETTINGS = ModelSettings("judge:14b", "http://localhost:11434", 8192, 512, 30)
+# The prompt and reply counts the fake Ollama judge reports for each fact.
+OLLAMA_COUNTS = (1850, 45)
 
 
 def _reply(verdict, reason="Because."):
@@ -220,8 +222,13 @@ class FakeResponse:
         return self._body
 
 
-def _chat(content):
-    return FakeResponse(body={"message": {"role": "assistant", "content": content}})
+def _chat(content, prompt_eval_count=None, eval_count=None):
+    body = {"message": {"role": "assistant", "content": content}}
+    if prompt_eval_count is not None:
+        body["prompt_eval_count"] = prompt_eval_count
+    if eval_count is not None:
+        body["eval_count"] = eval_count
+    return FakeResponse(body=body)
 
 
 @pytest.fixture
@@ -495,7 +502,7 @@ def judging(tmp_path, monkeypatch):
             raise verdict
         if isinstance(verdict, FakeResponse):
             return verdict
-        return _chat(_reply(verdict, f"Judged {fact.lower()}."))
+        return _chat(_reply(verdict, f"Judged {fact.lower()}."), *OLLAMA_COUNTS)
 
     def fake_model_list(base_url, timeout):
         Judging.model_list_calls += 1
@@ -533,6 +540,8 @@ def test_judge_prints_the_report_and_writes_the_judged_file(judging, capsys):
         facts  stated 1/3 (0.33), missing 1/3 (0.33), contradicted 1/3 (0.33), judge-error 0/3 (0.00)
 
         Correct means every key fact is stated, unlike answer scoring's correct, which is about citations.
+
+        judge tokens  input 5,550, output 135, every fact judged reported both
 
         Left out 1 out-of-corpus questions, which answer scoring grades.
 
@@ -573,8 +582,16 @@ def test_judge_prints_the_report_and_writes_the_judged_file(judging, capsys):
                     "fact": "The server found nothing",
                     "verdict": STATED,
                     "reason": "Judged the server found nothing.",
+                    "input_tokens": 1850,
+                    "output_tokens": 45,
                 },
-                {"fact": "It may be temporary", "verdict": MISSING, "reason": "Judged it may be temporary."},
+                {
+                    "fact": "It may be temporary",
+                    "verdict": MISSING,
+                    "reason": "Judged it may be temporary.",
+                    "input_tokens": 1850,
+                    "output_tokens": 45,
+                },
             ],
         },
         {
@@ -588,6 +605,8 @@ def test_judge_prints_the_report_and_writes_the_judged_file(judging, capsys):
                     "fact": "A ticket resumes it",
                     "verdict": CONTRADICTED,
                     "reason": "Judged a ticket resumes it.",
+                    "input_tokens": 1850,
+                    "output_tokens": 45,
                 }
             ],
         },
@@ -636,8 +655,45 @@ def test_a_judge_error_is_reported_and_judging_goes_on(judging, capsys):
         "fact": "The server found nothing",
         "verdict": JUDGE_ERROR,
         "reason": "The judge's reply isn't JSON.",
+        "input_tokens": None,
+        "output_tokens": None,
     }
     assert judging.asked[-1] == "A ticket resumes it"
+
+
+def test_a_reply_without_counts_is_recorded_and_judging_goes_on(judging, capsys):
+    judging.verdicts["It may be temporary"] = _chat(_reply(MISSING))
+    assert judging.main() == 0
+    fact = judging.lines()[1]["facts"][1]
+    assert (fact["verdict"], fact["input_tokens"], fact["output_tokens"]) == (MISSING, None, None)
+    assert "judge tokens  input 3,700, output 90, from 2 of 3 facts: 1 didn't report both" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_reply_with_only_one_count_is_left_out_of_the_totals(judging, capsys):
+    judging.verdicts["It may be temporary"] = _chat(_reply(MISSING), 1900)
+    assert judging.main() == 0
+    fact = judging.lines()[1]["facts"][1]
+    assert (fact["input_tokens"], fact["output_tokens"]) == (1900, None)
+    assert "judge tokens  input 3,700, output 90, from 2 of 3 facts: 1 didn't report both" in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_token_counts_are_read_back_from_the_judged_file(judging):
+    assert judging.main() == 0
+    _, verdicts = judge_answers.read_judged(judging.default_output)
+    assert {(verdict.input_tokens, verdict.output_tokens) for verdict in verdicts.values()} == {OLLAMA_COUNTS}
+
+
+def test_a_judged_file_from_before_token_counts_reads_them_as_none():
+    committed = os.path.join(
+        score_retrieval.ROOT, "eval/baselines/v0.4.0/answers-20261209T013830Z.judged-mistral-large-4-0.jsonl"
+    )
+    _, verdicts = judge_answers.read_judged(committed)
+    assert verdicts
+    assert {(verdict.input_tokens, verdict.output_tokens) for verdict in verdicts.values()} == {(None, None)}
 
 
 def test_a_question_missing_from_the_golden_set_is_reported_and_left_out(judging, capsys):
@@ -1089,6 +1145,8 @@ def test_grades_prints_the_same_table_and_totals_as_the_judge(judging, tmp_path,
     capsys.readouterr()
     assert _grades(judging, sheet) == 0
     graded = capsys.readouterr().out.splitlines()
+    tokens = next(number for number, line in enumerate(judged) if line.startswith("judge tokens"))
+    del judged[tokens - 1 : tokens + 1]
     assert graded[3:] == judged[2:-2]
 
 
@@ -1509,8 +1567,11 @@ class HostedResponse(FakeResponse):
     headers: ClassVar[dict[str, str]] = {}
 
 
-def _hosted_reply(content, version="mistral-large-4-0"):
-    return HostedResponse(body={"model": version, "choices": [{"message": {"content": content}}]})
+def _hosted_reply(content, version="mistral-large-4-0", usage=None):
+    body = {"model": version, "choices": [{"message": {"content": content}}]}
+    if usage is not None:
+        body["usage"] = usage
+    return HostedResponse(body=body)
 
 
 @pytest.fixture
@@ -1585,6 +1646,17 @@ def test_hosted_judge_recorded(judging, hosted):
         "judge_reply_format": "json_schema",
     }
     assert "ollama_base_url" not in header
+
+
+def test_a_hosted_judges_token_counts_are_recorded(judging, hosted, capsys):
+    usage = {"prompt_tokens": 1900, "completion_tokens": 60, "total_tokens": 1960}
+    judging.verdicts["The server found nothing"] = _hosted_reply(_reply(STATED), usage=usage)
+    assert hosted.main() == 0
+    fact = judging.lines(hosted.default_output)[1]["facts"][0]
+    assert (fact["input_tokens"], fact["output_tokens"]) == (1900, 60)
+    assert "judge tokens  input 1,900, output 60, from 1 of 3 facts: 2 didn't report both" in (
+        capsys.readouterr().out
+    )
 
 
 def test_same_request_as_an_ollama_judge(judging, hosted):
@@ -1918,6 +1990,140 @@ def test_grades_and_compare_refuse_a_limited_sheet(judging, tmp_path, capsys):
     assert err.splitlines() == [
         f"{str(sheet)!r} grades only the questions ['resumption'], but every fact of the run needs a grade "
         "here. No correctness was reported."
+    ]
+    assert _compare(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.endswith("Nothing was compared.\n")
+
+
+# --- A hand-check sheet of a judged file's contradicted facts (record-baseline-v0-5-0 task 2.1) ---
+
+
+def _contradicted_sheet(judging, tmp_path, *extra):
+    output = tmp_path / "contradicted.grades.toml"
+    code = main(
+        [
+            "sheet",
+            judging.run_path,
+            "--golden",
+            str(judging.golden_path),
+            "--output",
+            str(output),
+            "--contradicted",
+            judging.default_output,
+            *extra,
+        ]
+    )
+    return code, output
+
+
+def test_a_contradicted_sheet_holds_only_the_judges_contradicted_facts(judging, tmp_path, capsys):
+    judging.verdicts["It may be temporary"] = CONTRADICTED
+    assert judging.main() == 0
+    capsys.readouterr()
+    code, output = _contradicted_sheet(judging, tmp_path)
+    assert code == 0
+    assert capsys.readouterr().out == f"Grading sheet with 2 facts to grade saved to {output}\n"
+    sheet = tomllib.loads(output.read_text(encoding="utf-8"))
+    assert sheet["run_sha256"] == _sha256(judging.run_path)
+    assert sheet["contradicted_in"] == judging.default_output
+    assert sheet["judged_sha256"] == _sha256(judging.default_output)
+    assert "questions" not in sheet
+    entries = [(entry["id"], entry["fact"], entry["key_fact"], entry["verdict"]) for entry in sheet["grade"]]
+    assert entries == [
+        ("not-found", 2, "It may be temporary", ""),
+        ("resumption", 1, "A ticket resumes it", ""),
+    ]
+
+
+def test_a_contradicted_gap_fact_is_on_the_sheet(partial, tmp_path, capsys):
+    partial.verdicts = partial.verdicts | {"A ticket resumes it": STATED, GAP_FACT_TEXT: CONTRADICTED}
+    assert partial.main() == 0
+    capsys.readouterr()
+    code, output = _contradicted_sheet(partial, tmp_path)
+    assert code == 0
+    sheet = tomllib.loads(output.read_text(encoding="utf-8"))
+    assert [(entry["id"], entry["fact"], entry["key_fact"]) for entry in sheet["grade"]] == [
+        ("partial-resume", 2, GAP_FACT_TEXT)
+    ]
+
+
+def test_a_contradicted_sheet_defaults_next_to_the_run(judging, capsys):
+    assert judging.main() == 0
+    capsys.readouterr()
+    args = ["sheet", judging.run_path, "--golden", str(judging.golden_path)]
+    assert main([*args, "--contradicted", judging.default_output]) == 0
+    expected = os.path.abspath(judging.run_path).removesuffix(".jsonl") + ".contradicted.grades.toml"
+    assert capsys.readouterr().out == f"Grading sheet with 1 facts to grade saved to {expected}\n"
+
+
+def test_a_judged_file_of_another_run_writes_no_contradicted_sheet(judging, tmp_path, capsys):
+    assert judging.main() == 0
+    with open(judging.run_path, "a", encoding="utf-8") as file:
+        file.write("\n")
+    capsys.readouterr()
+    code, output = _contradicted_sheet(judging, tmp_path)
+    assert code == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        f"{judging.default_output!r} judged another run: its run SHA-256 isn't this run file's.",
+        "No sheet was written.",
+    ]
+    assert not output.exists()
+
+
+def test_a_contradicted_fact_the_golden_set_changed_writes_no_sheet(judging, tmp_path, capsys):
+    assert judging.main() == 0
+    golden = judging.golden_path.read_text(encoding="utf-8")
+    judging.golden_path.write_text(golden.replace("A ticket resumes it", "A PSK resumes it"))
+    capsys.readouterr()
+    code, output = _contradicted_sheet(judging, tmp_path)
+    assert code == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "'resumption' fact 1, 'A ticket resumes it', isn't that fact in the golden set any longer.",
+        "No sheet was written.",
+    ]
+    assert not output.exists()
+
+
+def test_nothing_contradicted_writes_no_sheet(judging, tmp_path, capsys):
+    judging.verdicts["A ticket resumes it"] = MISSING
+    assert judging.main() == 0
+    capsys.readouterr()
+    code, output = _contradicted_sheet(judging, tmp_path)
+    assert code == 0
+    out, err = capsys.readouterr()
+    assert out == (
+        f"{judging.default_output} graded no fact contradicted, so there is nothing to check. "
+        "No sheet was written.\n"
+    )
+    assert err == ""
+    assert not output.exists()
+
+
+def test_contradicted_and_question_cant_be_combined(judging, tmp_path, capsys):
+    assert judging.main() == 0
+    capsys.readouterr()
+    code, output = _contradicted_sheet(judging, tmp_path, "--question", "resumption")
+    assert code == 1
+    err = capsys.readouterr().err
+    assert err == "--contradicted and --question can't be combined. No sheet was written.\n"
+    assert not output.exists()
+
+
+def test_grades_and_compare_refuse_a_contradicted_sheet(judging, tmp_path, capsys):
+    assert judging.main() == 0
+    _, sheet = _contradicted_sheet(judging, tmp_path)
+    _grade(sheet, MISSING)
+    capsys.readouterr()
+    assert _grades(judging, sheet) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.splitlines() == [
+        f"{str(sheet)!r} grades only the facts that {judging.default_output!r} graded contradicted, but "
+        "every fact of the run needs a grade here. No correctness was reported."
     ]
     assert _compare(judging, sheet) == 1
     out, err = capsys.readouterr()
