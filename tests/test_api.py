@@ -848,6 +848,7 @@ def test_serve_defaults(served, site):
         "timeout_seconds": 30.0,
         "max_in_flight": 8,
         "memory_answers": 0,
+        "web_dir": None,
     }
 
 
@@ -1811,3 +1812,175 @@ def test_serve_leaves_comparisons_off(served, site, flags):
     served["on_run"] = on_run
     assert serve(site, *flags) == 0
     assert served["response"] == NO_ROUTE
+
+
+# --- The web page (add-web-page, tasks 1.1 and 1.2) ---
+
+PAGE_INDEX = "<!doctype html><title>rfc-qa</title><div id=root></div>"
+PAGE_SCRIPT = "console.log('page');"
+
+
+@pytest.fixture
+def page_dir(tmp_path):
+    """A built page: index.html and a hashed asset, as Vite writes them."""
+    page = tmp_path / "page"
+    (page / "assets").mkdir(parents=True)
+    (page / "index.html").write_text(PAGE_INDEX)
+    (page / "assets" / "index-abc123.js").write_text(PAGE_SCRIPT)
+    return page
+
+
+@pytest.fixture
+def page_client(make_client, page_dir):
+    return make_client(web_dir=page_dir)
+
+
+def test_the_page_is_served_at_the_root(page_client):
+    response = page_client.get("/")
+    assert (response.status_code, response.text) == (200, PAGE_INDEX)
+    assert response.headers["content-type"].startswith("text/html")
+
+
+def test_the_pages_assets_are_served(page_client):
+    response = page_client.get("/assets/index-abc123.js")
+    assert (response.status_code, response.text) == (200, PAGE_SCRIPT)
+    assert "javascript" in response.headers["content-type"]
+
+
+def test_a_missing_page_file_gets_fastapis_404(page_client, request_log):
+    response = page_client.get("/assets/missing.js")
+    assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})
+    assert "X-Request-ID" not in response.headers
+    assert request_log() == []
+
+
+def test_without_a_page_directory_the_root_is_fastapis_404(client):
+    response = client.get("/")
+    assert (response.status_code, response.json()) == (404, {"detail": "Not Found"})
+
+
+def test_the_page_doesnt_change_answers(page_client, site):
+    site.model.replies[QUESTION] = FOUND
+    response = ask(page_client, QUESTION)
+    assert (response.status_code, response.json()["found"]) == (200, True)
+
+
+@pytest.fixture
+def shadowing_client(make_client, page_dir):
+    """A page directory holding files named like the server's own routes."""
+    for name in ("healthz", "readyz", "openapi.json", "docs", "api/query", "api/nowhere"):
+        (page_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (page_dir / name).write_text("from the page directory")
+    return make_client(web_dir=page_dir)
+
+
+def test_the_page_doesnt_replace_the_health_check(shadowing_client):
+    response = shadowing_client.get("/healthz")
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+
+
+def test_the_page_doesnt_replace_a_routes_wrong_method(shadowing_client):
+    response = shadowing_client.get("/api/query")
+    assert error_of(response) == (405, "METHOD_NOT_ALLOWED", "This route doesn't accept that method.")
+    assert response.headers["Allow"] == "POST"
+
+
+def test_the_page_doesnt_replace_the_apis_404(shadowing_client):
+    response = shadowing_client.get("/api/nowhere")
+    assert error_of(response) == (404, "NOT_FOUND", "The API has no such route.")
+
+
+def test_the_page_doesnt_replace_the_schema_or_its_page(shadowing_client):
+    schema = shadowing_client.get("/openapi.json")
+    docs = shadowing_client.get("/docs")
+    assert schema.json()["info"]["title"] == "rfc-qa"
+    assert "swagger-ui" in docs.text
+
+
+def test_the_page_doesnt_replace_readiness(shadowing_client):
+    response = shadowing_client.get("/readyz")
+    assert "checks" in response.json()
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/..%2fsecret.txt", "/assets/../../secret.txt", "/assets/..%2f..%2fsecret.txt", "/%2e%2e/secret.txt"],
+)
+def test_a_path_that_climbs_out_of_the_page_directory_is_404(page_client, page_dir, path):
+    (page_dir.parent / "secret.txt").write_text("outside the page")
+    response = page_client.get(path)
+    assert response.status_code == 404
+    assert "outside the page" not in response.text
+
+
+def test_a_link_out_of_the_page_directory_is_404(page_client, page_dir):
+    secret = page_dir.parent / "secret.txt"
+    secret.write_text("outside the page")
+    (page_dir / "linked.txt").symlink_to(secret)
+    response = page_client.get("/linked.txt")
+    assert response.status_code == 404
+    assert "outside the page" not in response.text
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html", "/assets/index-abc123.js"])
+def test_page_responses_carry_the_security_headers(page_client, path):
+    from rfc_qa.api.page import CONTENT_SECURITY_POLICY
+
+    headers = page_client.get(path).headers
+    policy = headers["Content-Security-Policy"]
+    assert policy == CONTENT_SECURITY_POLICY
+    assert {"default-src 'self'", "object-src 'none'", "frame-ancestors 'none'"} <= set(policy.split("; "))
+    assert headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html"])
+def test_the_index_is_checked_before_reuse(page_client, path):
+    assert page_client.get(path).headers["Cache-Control"] == "no-cache"
+
+
+def test_a_hashed_asset_isnt_marked_no_cache(page_client):
+    assert "Cache-Control" not in page_client.get("/assets/index-abc123.js").headers
+
+
+def test_api_responses_dont_carry_the_pages_headers(make_client, page_dir, site):
+    site.model.replies[QUESTION] = FOUND
+    with_page = ask(make_client(web_dir=page_dir), QUESTION).headers
+    without = ask(make_client(), QUESTION).headers
+    assert set(with_page) == set(without)
+
+
+def test_a_page_directory_that_doesnt_exist_is_refused(site, tmp_path):
+    with pytest.raises(ValueError, match="doesn't exist"):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, web_dir=tmp_path / "dist")
+
+
+def test_a_page_directory_without_an_index_is_refused(site, tmp_path):
+    with pytest.raises(ValueError, match=r"has no index\.html"):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, web_dir=tmp_path)
+
+
+def test_serve_passes_the_page_directory(served, site, page_dir):
+    assert serve(site, "--web-dir", str(page_dir)) == 0
+    assert served["create_app"]["web_dir"] == page_dir
+
+
+@pytest.mark.parametrize("make_dir", [False, True])
+def test_serve_refuses_a_page_directory_without_a_page(served, site, capsys, tmp_path, make_dir):
+    dist = tmp_path / "dist"
+    if make_dir:
+        dist.mkdir()
+    with pytest.raises(SystemExit) as exit_info:
+        serve(site, "--web-dir", str(dist))
+    err = capsys.readouterr().err
+    assert exit_info.value.code == 2
+    assert "usage:" in err
+    assert "--web-dir" in err
+    assert "run" not in served
+
+
+def test_serve_help_lists_the_page_directory(capsys):
+    from rfc_qa.api import main
+
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "--web-dir DIR" in capsys.readouterr().out

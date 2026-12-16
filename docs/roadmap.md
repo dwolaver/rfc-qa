@@ -7,7 +7,8 @@ so a question gets a cited answer from vector search with status-aware ranking a
 and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
 measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
 this project's README. Step 5 is complete too: the HTTP API, citations a page can use, and an
-answer without the RFCs, which ships switched off, for information.
+answer without the RFCs, which ships switched off, for information. Step 6 has begun: a web page
+asks a question and shows the answer with its linked sources, served by `rfc-serve --web-dir`.
 
 ```
  [0] Basic CI (complete)
@@ -212,17 +213,40 @@ order, because each depends on the ones before it:
    the earlier answer by its ID, never the question's text, and the server remembers recent IDs for
    a limited time. The ID and the limit narrow this path but don't prevent open chat on the owner's
    bill, since a question that mixes an RFC topic with another request can get a found answer.
-   Whether to ship or disable it is [decided by step 6](#decisions-for-later). It depends on change
-   1's IDs.
+   [Step 6](#step-6-web-ui) decided to show it on the page, labelled. It depends on change 1's IDs.
 
-## Steps 6 to 10: the page and deploying
+## Step 6: Web UI
 
-These steps give the API a page, then deploy and watch it:
+Step 6 gives the API a page, a single-page application in React with TypeScript, built with Vite,
+in `web/`. It is deliberately simple, to be enhanced later. Its changes are in this order, because
+each depends on the ones before it:
 
-- **Step 6, Web UI**, a single-page application in React with TypeScript, built with Vite, in
-  `web/` in this repository. It has its own lint, type-check and test jobs in CI. The HTTP API
-  serves its built files, so the page and the API share one origin and need no CORS. It comes after
-  the API because it is the API's client, and before Docker so that the image includes it.
+1. **The page** (complete). A question box with four example questions from the golden set, the
+   answer as text, its sources as links with an obsolete RFC marked, a declined answer shown as an
+   answer, and each error's message with its request ID. [The web page](web.md) describes it.
+   - **Served by the API.** `rfc-serve --web-dir web/dist` serves the built page at `/`, beside the
+     API on one origin, so it needs no CORS. The page isn't in the Python wheel, so installing the
+     package never needs Node; step 7's image builds it with Node and points the flag at it.
+   - **Its toolchain:** Node 26, the active LTS line, pinned in `web/.nvmrc`; npm with exact
+     versions and a lockfile; ESLint, Prettier, TypeScript and Vitest. Its checks are two CI jobs of
+     their own, `web-quality` and `web-test`. Browser end-to-end tests are left for later, when
+     there's an image to run them against.
+   - **Its API types** are generated from a committed copy of the server's schema, and checks fail
+     when either falls behind, so the page can't drift from the API unnoticed.
+   - **Its versions:** the page has none of its own. It's released with the package, and
+     CHANGELOG.md covers both.
+2. **The answer without the RFCs on the page.** A found answer gets a button that shows the same
+   model's answer from memory alone, labelled as unchecked and shown as plain text. The API says
+   when one is available, through a new field in each answer, `without_rfcs_url`: the path to ask,
+   or `null` when the server runs without `--memory-answers` or the answer wasn't found. It doesn't
+   reflect the limit, since an answer already made is returned again at no cost. The route stays
+   off by default, and its real spending cap is one of step 8's guardrails.
+3. **A release**, v0.6.0.
+
+## Steps 7 to 10: deploying
+
+These steps deploy the page and the API, then watch them:
+
 - **Step 7, Docker**, one image: Node builds the page, and the Python image serves it with the API.
 - **Step 8, Cloud + CD**, to two big-name providers. One serves the public link, which goes in this
   project's README. CD also deploys to the other, to prove the system runs there, without keeping it
@@ -255,22 +279,13 @@ Each of these is decided by the step it names, so that none is forgotten:
   question the passages don't answer, but nothing checks that each sentence of an answer is
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
-- **By step 6: ship or disable the answer without the RFCs.** It is switched off by default, for
-  the owner to compare by hand. Its answers have no sources, aren't checked and can be used as open
-  chat, so shipping it needs a label on the page and, before the public link, a real limit on what
-  it can cost. Disabling it means leaving it off or removing it.
-- **By step 6: the first page's scope.** Whether it is a question box with the answer and its
-  citations, or more; and how an abstention and an answer from an obsolete RFC are shown.
-- **By step 6: the page's toolchain:** the package manager, the Node version, the test runner and
-  the lint rules, and whether to add end-to-end tests in a browser.
-- **By step 6: the page's versions:** how they relate to the package's releases, and whether the
-  changelog covers both.
 - **By step 8: the two providers.**
 - **By step 8: which provider is public,** and how CD proves the other: deploying, testing and
   tearing it down, or keeping it scaled to zero.
 - **By step 8: the public link's guardrails:** rate limits, a spending cap with alerts, and what to
   do about abuse. They are in place before the link goes in the README, because anyone with the link
-  can make the system call the model.
+  can make the system call the model. They include a real limit on what answers without the RFCs can
+  cost, if the public server turns them on, since they follow no rules and can be used as open chat.
 - **By step 8: when CD deploys,** on a release tag or on each merge to `main`, and how CI
   authenticates to each cloud.
 - **By step 8: the link's address:** the provider's own URL or a custom domain.

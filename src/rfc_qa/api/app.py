@@ -1,5 +1,5 @@
 """The FastAPI application: ``POST /api/query``, ``/healthz`` and ``/readyz``, and, only when turned
-on, ``POST /api/query/{query_id}/without-rfcs``.
+on, ``POST /api/query/{query_id}/without-rfcs`` and a built web page at ``/``.
 
 Every question is answered by :func:`rfc_qa.query.query`, unchanged, in a worker thread, so that one
 visitor's wait for a model never holds up another's. A question waits at most ``timeout_seconds``
@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import math
+import os
 import traceback
 import uuid
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from rfc_qa import embedding, paths
 from rfc_qa.api import limits
+from rfc_qa.api.page import check_page_dir, page_mount
 from rfc_qa.api.recent import RecentAnswers
 from rfc_qa.errors import ConfigError, RfcQaError
 from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
@@ -591,6 +593,7 @@ def create_app(
     max_in_flight: int | None = None,
     memory_answers: int | None = None,
     memory_model: MemoryModel | None = None,
+    web_dir: str | os.PathLike[str] | None = None,
 ) -> FastAPI:
     """Build the API's application.
 
@@ -603,9 +606,13 @@ def create_app(
     0, the default, there's no route for them and nothing is remembered. ``memory_model`` gives
     those answers in place of the configured model, as ``answer_model`` does a question's.
 
+    ``web_dir`` is a directory holding a built web page, served at ``/`` after every route. With
+    ``None``, the default, the application serves no page.
+
     Raises :class:`ValueError` for a timeout that isn't a positive finite number, a cap that isn't
     a whole number from 1 to ``limits.MAX_IN_FLIGHT_LIMIT``, or ``memory_answers`` that isn't a
-    whole number of 0 or more, as ``rfc-serve``'s flags do.
+    whole number of 0 or more, or ``web_dir`` that doesn't exist or has no ``index.html``, as
+    ``rfc-serve``'s flags do.
     """
     timeout = limits.DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     cap = limits.DEFAULT_MAX_IN_FLIGHT if max_in_flight is None else max_in_flight
@@ -619,6 +626,7 @@ def create_app(
     allowed = limits.DEFAULT_MEMORY_ANSWERS if memory_answers is None else memory_answers
     if isinstance(allowed, bool) or not isinstance(allowed, int) or allowed < 0:
         raise ValueError(f"memory_answers must be a whole number of 0 or more, not {allowed!r}")
+    page_dir = None if web_dir is None else check_page_dir(web_dir)
     recent = RecentAnswers(allowed) if allowed else None
     server = _Server(
         config_dir=config_dir,
@@ -805,4 +813,7 @@ def create_app(
         body = Readiness(ready=ready, checks=checks)
         return JSONResponse(body.model_dump(), status_code=200 if ready else 503)
 
+    if page_dir is not None:
+        # Last, so that every route above, and FastAPI's own, answers before the page.
+        app.router.routes.append(page_mount(page_dir))
     return app

@@ -47,6 +47,56 @@ jobs:
           SKIP: gitleaks
         run: pre-commit run --all-files
 
+  # The web page's checks, separate from the Python ones. Both run on every pull request, also one
+  # that doesn't touch web/, since a required check that doesn't run would stay pending.
+  web-quality:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        # Fails when package.json and the lockfile disagree.
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Check the format
+        run: npm run format:check
+      - name: Type-check
+        run: npm run typecheck
+      - name: Check the API types against the schema copy
+        run: |
+          npm run gen:api
+          git diff --exit-code -- src/api/schema.d.ts || {
+            echo "::error file=web/src/api/schema.d.ts::The API types are out of date: run npm run gen:api in web/"
+            exit 1
+          }
+
+  web-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run the tests
+        run: npm test
+      - name: Build the page
+        run: npm run build
+
   secrets:
     runs-on: ubuntu-latest
     steps:
