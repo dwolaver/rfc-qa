@@ -93,6 +93,65 @@
         "title": "CitationBody",
         "type": "object"
       },
+      "CorpusBody": {
+        "description": "The RFCs in the index the server uses, in ascending order of number.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "rfcs": {
+            "items": {
+              "$ref": "#/components/schemas/CorpusRfcBody"
+            },
+            "title": "Rfcs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "rfcs"
+        ],
+        "title": "CorpusBody",
+        "type": "object"
+      },
+      "CorpusRfcBody": {
+        "description": "An RFC in the index: its number, title and family, its page at the RFC Editor, and the\ncorpus RFCs that obsolete it, empty for a current RFC.",
+        "properties": {
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "obsoleted_by": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Obsoleted By",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "title",
+          "family",
+          "url",
+          "obsoleted_by"
+        ],
+        "title": "CorpusRfcBody",
+        "type": "object"
+      },
       "ErrorBody": {
         "description": "A failure: the request's ID, the error code's name and a fixed message for it.",
         "properties": {
@@ -384,6 +443,55 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/corpus": {
+      "get": {
+        "description": "List the RFCs in the index the server uses. Reads the index on each request, takes no\nslot and never calls a model.",
+        "operationId": "corpus_api_corpus_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorpusBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "Corpus"
+      }
+    },
     "/api/query": {
       "post": {
         "description": "Answer a question from the indexed RFCs.",

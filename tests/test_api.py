@@ -2073,3 +2073,112 @@ def test_serve_help_lists_the_page_directory(capsys):
     with pytest.raises(SystemExit):
         main(["--help"])
     assert "--web-dir DIR" in capsys.readouterr().out
+
+
+# The corpus
+
+
+def test_the_corpus_lists_the_indexs_rfcs(client):
+    response = client.get("/api/corpus")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"id", "rfcs"}
+    assert body["id"] == response.headers["X-Request-ID"]
+    assert body["rfcs"] == [
+        {
+            "number": 9110,
+            "title": "HTTP Semantics",
+            "family": "http",
+            "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+            "obsoleted_by": [],
+        },
+        {
+            "number": 9293,
+            "title": "TCP",
+            "family": "tcp",
+            "url": "https://www.rfc-editor.org/rfc/rfc9293.html",
+            "obsoleted_by": [],
+        },
+    ]
+
+
+def test_the_corpus_names_what_obsoletes_an_rfc(client, site):
+    old = Chunk("rfc7230-s1-p0", 7230, "HTTP/1.1 Message Syntax", "http", "1", "Introduction", "Old text.")
+    build_vector_index([*CHUNKS, old], Path(site.data_dir) / "index.db", obsolete={7230: (9293, 9110)})
+    rfcs = {rfc["number"]: rfc for rfc in client.get("/api/corpus").json()["rfcs"]}
+    assert list(rfcs) == [7230, 9110, 9293]
+    assert rfcs[7230]["obsoleted_by"] == [9110, 9293]
+    assert rfcs[9110]["obsoleted_by"] == []
+
+
+def test_the_corpus_follows_a_rebuilt_index(client, site):
+    assert [rfc["number"] for rfc in client.get("/api/corpus").json()["rfcs"]] == [9110, 9293]
+    build_vector_index(CHUNKS[:1], Path(site.data_dir) / "index.db")
+    assert [rfc["number"] for rfc in client.get("/api/corpus").json()["rfcs"]] == [9110]
+
+
+def test_the_corpus_of_a_missing_index(client, site, request_log):
+    (Path(site.data_dir) / "index.db").unlink()
+    response = client.get("/api/corpus")
+    assert error_of(response) == (
+        503,
+        "INDEX_UNAVAILABLE",
+        "The RFC index isn't available right now. Try again later.",
+    )
+    assert response.json()["id"] == response.headers["X-Request-ID"]
+    assert "index.db" not in response.text
+    (line,) = request_log()
+    assert (line["path"], line["status"], line["outcome"]) == ("/api/corpus", 503, "failed")
+    assert line["error_code"] == "INDEX_UNAVAILABLE"
+    assert "index.db" in line["error_detail"]
+    assert line["question"] is None
+
+
+def test_the_corpus_takes_only_get(client):
+    response = client.post("/api/corpus")
+    assert error_of(response)[:2] == (405, "METHOD_NOT_ALLOWED")
+    assert response.headers["Allow"] == "GET"
+
+
+def test_a_listed_corpus_is_logged(client, request_log):
+    response = client.get("/api/corpus")
+    (line,) = request_log()
+    assert line["id"] == response.json()["id"]
+    assert (line["method"], line["path"], line["status"], line["outcome"]) == (
+        "GET",
+        "/api/corpus",
+        200,
+        "listed",
+    )
+    assert (line["question"], line["error_code"], line["error_detail"]) == (None, None, None)
+
+
+def test_the_corpus_is_listed_while_every_slot_is_taken(make_client, site):
+    client = make_client(max_in_flight=1)
+    site.model.hold(QUESTION)
+    question, _ = in_thread(lambda: ask(client, QUESTION))
+    assert site.model.started[QUESTION].wait(5)
+    assert error_of(ask(client, OTHER))[:2] == (503, "BUSY")
+    assert client.get("/api/corpus").status_code == 200
+    site.model.release_all()
+    question.join(5)
+
+
+def test_the_schema_describes_the_corpus(client, comparing):
+    for schema in (client.get("/openapi.json").json(), comparing.get("/openapi.json").json()):
+        operation = schema["paths"]["/api/corpus"]["get"]
+        assert "requestBody" not in operation
+        ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("/CorpusBody")
+        for status in ("500", "503", "504"):
+            error_ref = operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
+            assert error_ref.endswith("/ErrorBody")
+        components = schema["components"]["schemas"]
+        assert set(components["CorpusBody"]["required"]) == {"id", "rfcs"}
+        assert set(components["CorpusRfcBody"]["required"]) == {
+            "number",
+            "title",
+            "family",
+            "url",
+            "obsoleted_by",
+        }

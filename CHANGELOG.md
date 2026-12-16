@@ -48,7 +48,7 @@ All notable changes to this project are recorded here. The format follows
   `POST /api/query/{id}/without-rfcs`, which answers a found answer's question by that answer's ID
   for 15 minutes, with at most N model calls in one run of the server. Each call may be paid. See
   [The HTTP API](docs/api.md#answers-without-the-rfcs).
-- A web page to ask the indexed RFCs a question in a browser, in `web/`. It shows the answer as text
+- A web page, "RFC Answer Service", to ask the indexed RFCs a question in a browser, in `web/`. It shows the answer as text
   with its sources as links, marks a source whose RFC is obsolete, shows a declined answer as an
   answer and an error's message with its request ID, and offers four example questions. See
   [The web page](docs/web.md).
@@ -56,6 +56,12 @@ All notable changes to this project are recorded here. The format follows
   a button under its sources, when the server runs with `--memory-answers`. That answer is labelled
   as unchecked and from memory alone, with no sources, and is shown as plain text, with any Markdown
   left as written. See [The web page](docs/web.md#what-the-page-shows).
+- `GET /api/corpus` lists the RFCs in the index the server uses: each one's number, title, family,
+  link at the RFC Editor, and the RFCs in the corpus that obsolete it. It's read from the index on
+  each request and never calls a model. See [The HTTP API](docs/api.md#the-corpus).
+- The web page says what its answers come from, such as "Answers come from 59 RFCs on HTTP, TCP and
+  TLS.", with a "Which RFCs?" list of the RFCs by family, each linked, and an obsolete one naming
+  what replaces it. See [The web page](docs/web.md#what-the-page-shows).
 - Each API answer carries `without_rfcs_url`: the path to post to for its answer without the RFCs,
   or `null` when the server has them switched off or the answer wasn't found. A client uses it
   instead of building the path. See [The HTTP API](docs/api.md#answers-without-the-rfcs).

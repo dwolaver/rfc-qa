@@ -273,3 +273,41 @@ a {
   font-style: italic;
   color: var(--muted);
 }
+
+/* What the answers come from: a quiet line, with the RFCs behind a disclosure. */
+.corpus {
+  margin-top: 1rem;
+}
+
+.corpus-summary {
+  margin: 0;
+  color: var(--muted);
+}
+
+.corpus details {
+  margin-top: 0.25rem;
+}
+
+.corpus summary {
+  cursor: pointer;
+  color: var(--accent);
+  width: fit-content;
+}
+
+.corpus-family h3 {
+  margin: 0.75rem 0 0.25rem;
+}
+
+.corpus-family ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.corpus-family li + li {
+  margin-top: 0.25rem;
+}
+
+.corpus-obsolete {
+  font-size: 0.9rem;
+  color: var(--obsolete);
+}

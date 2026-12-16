@@ -53,6 +53,7 @@ from rfc_qa.query import (
     configured_model,
     load_query_config,
     query,
+    rfc_url,
 )
 from rfc_qa.retrieval import keyword_index, retriever
 from rfc_qa.retrieval.retriever import IndexEmbedding
@@ -151,6 +152,24 @@ class AnswerBody(BaseModel):
     citations: list[CitationBody]
     timings: TimingsBody
     without_rfcs_url: str | None
+
+
+class CorpusRfcBody(BaseModel):
+    """An RFC in the index: its number, title and family, its page at the RFC Editor, and the
+    corpus RFCs that obsolete it, empty for a current RFC."""
+
+    number: int
+    title: str
+    family: str
+    url: str
+    obsoleted_by: list[int]
+
+
+class CorpusBody(BaseModel):
+    """The RFCs in the index the server uses, in ascending order of number."""
+
+    id: str
+    rfcs: list[CorpusRfcBody]
 
 
 class ErrorDetail(BaseModel):
@@ -347,6 +366,24 @@ def answer_response(request_id: str, response: QueryResponse, without_rfcs_url: 
         without_rfcs_url=without_rfcs_url,
     )
     return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
+
+
+def read_corpus(data_dir: str | None) -> list[CorpusRfcBody]:
+    """The RFCs in the index, read now, each with the corpus RFCs that obsolete it. Raises
+    :class:`~rfc_qa.errors.RfcQaError` when the index is missing or can't be read."""
+    index_path = paths.resolve_data_dir(data_dir, explicit_source="data_dir argument").file(paths.INDEX_FILE)
+    rfcs = keyword_index.list_rfcs(index_path)
+    obsolete = keyword_index.obsolete_rfcs(index_path)
+    return [
+        CorpusRfcBody(
+            number=number,
+            title=title,
+            family=family,
+            url=rfc_url(number),
+            obsoleted_by=sorted(obsolete.get(number, ())),
+        )
+        for number, title, family in rfcs
+    ]
 
 
 def invalid_reason(question: str) -> str | None:
@@ -792,6 +829,49 @@ def create_app(
             Takes no body: the question is the one the server remembers under the answer's ID. Each
             new call may be paid, and counts toward the server's limit."""
             return await _compare(server, recent, query_id, request)
+
+    @app.get(
+        "/api/corpus", response_model=CorpusBody, responses={s: {"model": ErrorBody} for s in (500, 503, 504)}
+    )
+    async def corpus(request: Request) -> JSONResponse:
+        """List the RFCs in the index the server uses. Reads the index on each request, takes no
+        slot and never calls a model."""
+        request_id = new_request_id()
+        task = asyncio.ensure_future(run_in_threadpool(read_corpus, server.data_dir))
+        server.running.add(task)
+        task.add_done_callback(server.running.discard)
+        try:
+            # shield: the deadline stops the waiting; the read finishes in its thread.
+            rfcs = await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
+        except TimeoutError:
+            log_request(request_id, request, 504, "failed", question=None, error_code="TIMED_OUT")
+            return error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
+        except RfcQaError as exc:
+            status, message = QUERY_ERRORS[QueryErrorCode.INDEX_UNAVAILABLE]
+            log_request(
+                request_id,
+                request,
+                status,
+                "failed",
+                question=None,
+                error_code="INDEX_UNAVAILABLE",
+                error_detail=str(exc),
+            )
+            return error_response(request_id, status, "INDEX_UNAVAILABLE", message)
+        except Exception as exc:
+            log_request(
+                request_id,
+                request,
+                500,
+                "failed",
+                question=None,
+                error_code="INTERNAL_ERROR",
+                error_detail=_traceback(exc),
+            )
+            return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
+        log_request(request_id, request, 200, "listed", question=None)
+        body = CorpusBody(id=request_id, rfcs=rfcs)
+        return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

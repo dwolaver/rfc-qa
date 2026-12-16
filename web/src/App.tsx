@@ -1,7 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ask, askWithoutRfcs, type AskResult, withoutRfcsPath } from "./api/client";
+import {
+  ask,
+  askWithoutRfcs,
+  type AskResult,
+  type CorpusRfc,
+  fetchCorpus,
+  withoutRfcsPath,
+} from "./api/client";
 import { Answer } from "./components/Answer";
+import { Corpus } from "./components/Corpus";
 import { ErrorNotice } from "./components/ErrorNotice";
 import { QuestionForm } from "./components/QuestionForm";
 import { type Comparison, WithoutRfcs } from "./components/WithoutRfcs";
@@ -9,16 +17,30 @@ import { type Comparison, WithoutRfcs } from "./components/WithoutRfcs";
 type Status = { state: "idle" } | { state: "waiting" } | { state: "done"; result: AskResult };
 
 export const WAITING_MESSAGE = "Looking through the RFCs…";
+/** The page's name, in its heading; index.html's <title> says the same. */
+export const PAGE_TITLE = "RFC Answer Service";
 
 export function App() {
   const [question, setQuestion] = useState("");
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const [comparison, setComparison] = useState<Comparison>({ state: "none" });
+  // The corpus, once it arrives; null while loading or when it can't be had, and then left out.
+  const [corpus, setCorpus] = useState<CorpusRfc[] | null>(null);
   // The ID of the answer on show, so a late answer without the RFCs for another one is dropped.
   const shownId = useRef<string | null>(null);
   const waiting = status.state === "waiting";
   const comparing = comparison.state === "waiting";
   const busy = waiting || comparing;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchCorpus(controller.signal).then((rfcs) => {
+      if (!controller.signal.aborted) {
+        setCorpus(rfcs);
+      }
+    });
+    return () => controller.abort();
+  }, []);
 
   async function askQuestion(text: string) {
     // One request at a time; the form is disabled too, so this only guards a double submit.
@@ -47,12 +69,14 @@ export function App() {
   return (
     <>
       <header>
-        <h1>rfc-qa</h1>
+        <h1>{PAGE_TITLE}</h1>
         <p className="intro">
-          Ask a question about the indexed RFCs, and get an answer with the sections it comes from.
+          Ask a question about the Internet&apos;s protocol standards, the RFCs, and get an answer with the
+          sections it comes from.
         </p>
       </header>
       <main>
+        {corpus !== null && corpus.length > 0 && <Corpus rfcs={corpus} />}
         <QuestionForm
           question={question}
           waiting={busy}

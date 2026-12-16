@@ -11,6 +11,7 @@ from rfc_qa.chunk import Chunk
 from rfc_qa.errors import IndexBuildError, IndexUnavailableError
 from rfc_qa.retrieval.keyword_index import (
     build_index,
+    list_rfcs,
     list_sections,
     obsolete_rfcs,
     read_chunks,
@@ -274,6 +275,25 @@ def test_list_sections_gives_each_section_once(tmp_path):
     assert list_sections(path) == {(793, "3.4"), (9293, "3.5"), (9110, "8.6"), (9110, "1")}
 
 
+def test_list_rfcs_gives_each_rfc_once_in_order(tmp_path):
+    second = Chunk("rfc9110-s8.6-p1", 9110, "RFC 9110", "tcp", "8.6", "Content-Length", "More text.")
+    http = Chunk("rfc7230-s1-p0", 7230, "HTTP/1.1 Message Syntax", "http", "1", "Introduction", "Text.")
+    path = str(tmp_path / "index.db")
+    build_index([*CHUNKS, second, http], METADATA, path)
+    assert list_rfcs(path) == [
+        (793, "RFC 793", "tcp"),
+        (7230, "HTTP/1.1 Message Syntax", "http"),
+        (9110, "RFC 9110", "tcp"),
+        (9293, "RFC 9293", "tcp"),
+    ]
+
+
+def test_list_rfcs_of_an_empty_index(tmp_path):
+    path = str(tmp_path / "index.db")
+    build_index([], METADATA, path)
+    assert list_rfcs(path) == []
+
+
 def test_list_sections_of_an_empty_index(tmp_path):
     path = str(tmp_path / "index.db")
     build_index([], METADATA, path)
@@ -311,6 +331,7 @@ def test_read_chunks_of_an_empty_index(tmp_path):
         lambda path: search(path, "handshake"),
         lambda path: vector_search(path, [1.0, 0.0], 5),
         read_metadata,
+        list_rfcs,
         list_sections,
         read_section_texts,
         read_chunks,
@@ -331,6 +352,7 @@ def test_missing_index_raises_and_is_not_created(tmp_path, capsys, read):
         (lambda path: search(path, "handshake"), "search"),
         (lambda path: vector_search(path, [1.0, 0.0], 5), "search"),
         (read_metadata, "read"),
+        (list_rfcs, "read"),
         (list_sections, "read"),
         (read_chunks, "read"),
     ],

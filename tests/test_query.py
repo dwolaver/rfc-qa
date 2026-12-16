@@ -1293,6 +1293,11 @@ def test_citation_url_opens_at_a_numbered_section_or_appendix(section, fragment)
     assert query.citation_url(8446, section) == f"https://www.rfc-editor.org/rfc/rfc8446.html{fragment}"
 
 
+def test_rfc_url_is_the_rfcs_page():
+    assert query.rfc_url(9110) == "https://www.rfc-editor.org/rfc/rfc9110.html"
+    assert query.rfc_url(793) == "https://www.rfc-editor.org/rfc/rfc793.html"
+
+
 @pytest.mark.parametrize(
     "section",
     [

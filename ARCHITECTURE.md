@@ -45,8 +45,10 @@ one file, the index `index.db` in the data directory:
   it also serves a built web page from that directory at `/`, after every route, with
   `rfc_qa.api.page`.
 - **The web page (browser).** `web/` holds a single-page application in React with TypeScript,
-  built with Vite into `web/dist`, outside the Python package. Its one API module,
-  `web/src/api/client.ts`, posts the question to `/api/query` on the page's own origin and turns
+  built with Vite into `web/dist`, outside the Python package, titled "RFC Answer Service". As it
+  opens it gets the corpus from `/api/corpus` and shows a summary and a list of the RFCs by family,
+  or nothing if that fails. Its one API module, `web/src/api/client.ts`, posts the question to
+  `/api/query` on the page's own origin and turns
   the response into an answer, an API error or an unreachable server, which the page renders as
   text with linked sources. When a found answer carries a `without_rfcs_url` for its own ID, a
   button posts to it and shows the answer without the RFCs below, labelled as unchecked, as plain
@@ -509,6 +511,11 @@ sequenceDiagram
     P-->>B: index.html, with the CSP, nosniff and Cache-Control: no-cache
     B->>P: GET /assets/index-<hash>.js and .css
     P-->>B: the files, with the CSP and nosniff
+    B->>C: App mounts: fetchCorpus
+    C->>A: GET /api/corpus
+    A-->>C: CorpusBody or error body
+    C-->>B: the RFCs, or null
+    B->>B: Corpus renders the summary and the list, or nothing
     B->>C: the visitor asks, or chooses an example
     C->>A: POST /api/query {"question": ...}
     A-->>C: answer or error body
@@ -540,7 +547,12 @@ sequenceDiagram
    status is 200 and the body passes `isAnswer`, an `apiError` for an error status with the API's
    error body, and `unreachable` otherwise. The result goes into a polite live region, as `Answer`
    with its `Sources`, or `ErrorNotice`. Answers are React text nodes, never HTML.
-4. For a found answer, `withoutRfcsPath` returns its `without_rfcs_url` only when that is
+4. On mount, `App` calls `fetchCorpus`, which never rejects and resolves to the list when the status
+   is 200 and the body passes `isCorpus`, and to `null` otherwise. With a non-empty list, `Corpus`
+   in `web/src/components/Corpus.tsx` renders `corpusSummary`, such as "Answers come from 59 RFCs on
+   HTTP, TCP and TLS.", and a closed `<details>` with one heading and list per family, in
+   alphabetical order. While loading and on `null`, nothing is rendered and asking works as before.
+5. For a found answer, `withoutRfcsPath` returns its `without_rfcs_url` only when that is
    `/api/query/<id>/without-rfcs` for the answer's own ID, and `Result` then renders `WithoutRfcs`
    after the sources. `App` holds a second status for it, `none`, `waiting` or `done`, reset by every
    question; while either status is `waiting`, the form, the examples and the button are disabled.
@@ -549,7 +561,7 @@ sequenceDiagram
    that answer is still shown. `WithoutRfcs` shows the text in one `white-space: pre-wrap` element, so
    Markdown stays as written, with the `cut_off` note; an error goes to `ErrorNotice` with its own
    heading, and the button stays.
-5. In development, `npm run dev` serves the page with Vite on `127.0.0.1:5173` and proxies `/api` to
+6. In development, `npm run dev` serves the page with Vite on `127.0.0.1:5173` and proxies `/api` to
    `rfc-serve` on `127.0.0.1:8000`, so the page's relative URLs work the same way.
 
 ### Answering without the RFCs
@@ -1222,6 +1234,7 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 |---|---|
 | `POST /api/query` | Body `{"question": <string>}`. 200 with an answer body, including a declined question, or an error body with the status for its code |
 | `POST /api/query/{id}/without-rfcs` | Only when `--memory-answers` is above 0, and otherwise `NOT_FOUND` and absent from the schema. A found answer gives its path in `without_rfcs_url`. No body. 200 with a `MemoryAnswerBody` for the question of the found answer with that ID, or a `MemoryErrorBody` |
+| `GET /api/corpus` | No body. 200 with a `CorpusBody` of the RFCs in the index, read on each request, or an error body: `INDEX_UNAVAILABLE` when the index can't be read, `TIMED_OUT` past the question deadline, `INTERNAL_ERROR` for a bug. Takes no question slot and calls no model |
 | `GET /healthz` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
 | `GET /readyz` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
 | `GET /openapi.json` | The OpenAPI schema, from FastAPI |
@@ -1264,12 +1277,13 @@ keep FastAPI's own error responses, and the page's files carry no request ID and
 
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
 request: `id`, `method`, `path`, `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
-`timed_out` or `busy`, and for an answer without the RFCs also `saved` or `limited`), `late`,
-`error_code`, `error_detail` (the `error_string` of `query()` or `answer_without_rfcs`, or a bug's
-traceback), `answer_rejected`, `question` (at most its first 500 characters), `question_chars`, and
-all seven `Timings` fields. A timed-out question gets a second line with `late` true when its thread
-finishes. For an answer without the RFCs `question` is the remembered one, or null for an unknown
-ID, and only the request that started the call has its figures or a late line.
+`timed_out` or `busy`, for an answer without the RFCs also `saved` or `limited`, and for the corpus
+`listed` or `failed`), `late`, `error_code`, `error_detail` (the `error_string` of `query()` or
+`answer_without_rfcs`, or a bug's traceback), `answer_rejected`, `question` (at most its first 500
+characters), `question_chars`, and all seven `Timings` fields. A timed-out question gets a second
+line with `late` true when its thread finishes. For an answer without the RFCs `question` is the
+remembered one, or null for an unknown ID, and only the request that started the call has its
+figures or a late line.
 
 ### The web page (`web/`)
 
@@ -1290,8 +1304,10 @@ dependencies. `package.json` is private and has no `version`: the page is releas
 | `npm run check:api` | `gen:api`, then `git diff --exit-code` on `web/src/api/schema.d.ts` |
 | `npm run check` | Lint, format check, type check, `check:api`, tests and build: everything the two CI jobs run |
 
-The page talks only to its own origin: `POST /api/query`, and a POST with no body to a found
-answer's `without_rfcs_url` when it is that answer's own route. It reads an answer's `id`, `found`,
+The page talks only to its own origin: `GET /api/corpus` once as it opens, `POST /api/query`, and a
+POST with no body to a found answer's `without_rfcs_url` when it is that answer's own route. It reads
+the corpus's `rfcs`, each with `number`, `title`, `family`, `url` and `obsoleted_by`, an answer's
+`id`, `found`,
 `answer`, `citations` and `without_rfcs_url`, an answer without the RFCs' `id`, `query_id`, `answer`
 and `cut_off`, and an error body's `id`, `error.code` and `error.message`.
 `web/src/examples.ts` holds its four example questions, copied from `eval/golden.toml`.
@@ -1638,6 +1654,9 @@ All SQL in the project is in this module.
 - `obsolete_rfcs(path) -> dict[int, frozenset[int]]`: each obsolete RFC, mapped to the corpus RFCs
   that obsolete it. Raises `IndexUnavailableError` if the index is missing or unreadable, or has no
   `obsolete_rfcs` table because it was built before status-aware ranking.
+- `list_rfcs(path) -> list[tuple[int, str, str]]`: `(rfc_number, rfc_title, family)` for each RFC
+  with at least one chunk, in ascending order of number. Raises `IndexUnavailableError` like
+  `read_metadata`. `GET /api/corpus` uses it.
 - `list_sections(path) -> set[tuple[int, str]]`: each `(rfc_number, section_number)` with at least
   one chunk. Raises `IndexUnavailableError` like `read_metadata`. Nothing outside the tests calls it
   today.
@@ -1786,7 +1805,11 @@ query never load it.
 - `MEMORY_ROUTE`, `"/api/query/{query_id}/without-rfcs"`, the route's path template, and
   `memory_path(query_id) -> str`, that path for one answer's ID.
 - `invalid_reason(question) -> str | None`: the fixed message for a blank or over-long question.
-- The Pydantic models `Question`, `AnswerBody`, `CitationBody`, `TimingsBody`, `ErrorBody`,
+- `read_corpus(data_dir) -> list[CorpusRfcBody]`: the index's RFCs from `list_rfcs`, each with its
+  `rfc_url` and its sorted `obsoleted_by` from `obsolete_rfcs`; raises `RfcQaError` when the index
+  can't be read.
+- The Pydantic models `Question`, `AnswerBody`, `CitationBody`, `TimingsBody`, `CorpusBody`,
+  `CorpusRfcBody`, `ErrorBody`,
   `ErrorDetail`, `MemoryAnswerBody`, `MemoryErrorBody`, `MemoryErrorDetail` and `Readiness`; the
   types `ErrorCode` and `MemoryErrorCode`, which adds the two codes only that route uses; `QUERY_ERRORS`, each `QueryErrorCode`'s status
   and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
@@ -1853,10 +1876,11 @@ Besides the public API above:
   `chars_per_token`, `limit` and the limit's `setting` name.
 - `load_query_config(path) -> QueryConfig`: validates a `ConfigFile`, both provider tables
   included, applies `OLLAMA_BASE_URL`, and raises `ConfigError`.
-- `citation_url(rfc_number, section_number) -> str`: the RFC's page,
-  `https://www.rfc-editor.org/rfc/rfc<n>.html`, with `#section-<s>` for dotted ASCII numbers,
-  `#appendix-<s>` for a capital letter with optional dotted numbers, and no fragment for any other
-  section. It makes no network call.
+- `rfc_url(rfc_number) -> str`: the RFC's page, `https://www.rfc-editor.org/rfc/rfc<n>.html`, with
+  no network call.
+- `citation_url(rfc_number, section_number) -> str`: `rfc_url`'s page, with `#section-<s>` for
+  dotted ASCII numbers, `#appendix-<s>` for a capital letter with optional dotted numbers, and no
+  fragment for any other section. It makes no network call.
 - `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
   each passage, rounded up.
 - `budget_error(config, max_chunk_chars) -> str | None`: why the configuration doesn't fit its prompt
@@ -2209,7 +2233,12 @@ Nothing imports it.
   `askWithoutRfcs(path, queryId) -> Promise<WithoutRfcsResult>`, which never rejects;
   `WithoutRfcsResult`, one of `{kind: "memoryAnswer", answer}`, `ApiError` and `Unreachable`;
   `MemoryAnswer`, the `MemoryAnswerBody` fields the page reads; and `isMemoryAnswer(value)`.
-- `App.tsx`: `App`, the page, and `WAITING_MESSAGE`.
+- `api/client.ts`, for the corpus: `fetchCorpus(signal) -> Promise<CorpusRfc[] | null>`, which never
+  rejects; `CorpusRfc`, the generated `CorpusRfcBody`; `isCorpus(value)`; and `CORPUS_URL`
+  (`/api/corpus`).
+- `App.tsx`: `App`, the page, `WAITING_MESSAGE` and `PAGE_TITLE` ("RFC Answer Service").
+- `components/Corpus.tsx`: `Corpus({rfcs})`, the summary and the list; `corpusSummary(rfcs)`;
+  `families(rfcs)`, in alphabetical order; `familyName(family)`, in capitals; and `WHICH_RFCS`.
 - `components/QuestionForm.tsx`: `QuestionForm({question, waiting, onChange, onAsk})`, with the
   characters-left hint from `HINT_FROM_CHARS_LEFT` (50) characters left.
 - `components/Answer.tsx`: `Answer({answer})` and `paragraphs(text)`, which splits at blank lines.

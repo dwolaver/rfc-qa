@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+  "/api/corpus": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Corpus
+     * @description List the RFCs in the index the server uses. Reads the index on each request, takes no
+     *     slot and never calls a model.
+     */
+    get: operations["corpus_api_corpus_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/query": {
     parameters: {
       query?: never;
@@ -129,6 +150,33 @@ export interface components {
       section_number: string;
       /** Section Title */
       section_title: string;
+      /** Url */
+      url: string;
+    };
+    /**
+     * CorpusBody
+     * @description The RFCs in the index the server uses, in ascending order of number.
+     */
+    CorpusBody: {
+      /** Id */
+      id: string;
+      /** Rfcs */
+      rfcs: components["schemas"]["CorpusRfcBody"][];
+    };
+    /**
+     * CorpusRfcBody
+     * @description An RFC in the index: its number, title and family, its page at the RFC Editor, and the
+     *     corpus RFCs that obsolete it, empty for a current RFC.
+     */
+    CorpusRfcBody: {
+      /** Family */
+      family: string;
+      /** Number */
+      number: number;
+      /** Obsoleted By */
+      obsoleted_by: number[];
+      /** Title */
+      title: string;
       /** Url */
       url: string;
     };
@@ -272,6 +320,53 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  corpus_api_corpus_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CorpusBody"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+      /** @description Gateway Timeout */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   ask_api_query_post: {
     parameters: {
       query?: never;

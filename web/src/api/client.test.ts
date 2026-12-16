@@ -1,21 +1,28 @@
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 
 import {
   answer,
   citation,
   comparable,
+  CORPUS,
+  corpusBody,
+  corpusFetch,
+  corpusRfc,
   DECLINED,
   errorBody,
   ID,
   json,
   MEMORY_PATH,
   memoryAnswer,
+  stubCorpus,
   stubFetch,
 } from "../test/responses";
 import {
   ask,
   askWithoutRfcs,
   canAsk,
+  CORPUS_URL,
+  fetchCorpus,
   MAX_QUESTION_CHARS,
   QUERY_URL,
   questionLength,
@@ -205,5 +212,60 @@ describe("askWithoutRfcs", () => {
   test("a request that fails without a response", async () => {
     stubFetch(new TypeError("Failed to fetch"));
     expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "unreachable" });
+  });
+});
+
+describe("fetchCorpus", () => {
+  beforeEach(() => {
+    stubFetch();
+  });
+
+  test("gets the corpus from the API on the page's own origin", async () => {
+    stubCorpus(json(corpusBody()));
+    expect(await fetchCorpus()).toEqual(CORPUS);
+    expect(corpusFetch).toHaveBeenCalledOnce();
+    const [url, init] = corpusFetch.mock.calls[0]!;
+    expect(url).toBe(CORPUS_URL);
+    expect(url).toBe("/api/corpus");
+    expect(init?.method ?? "GET").toBe("GET");
+  });
+
+  test("an error body", async () => {
+    stubCorpus(
+      json(errorBody("INDEX_UNAVAILABLE", "The RFC index isn't available right now. Try again later."), 503),
+    );
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test("a proxy's HTML page", async () => {
+    stubCorpus(new Response("<html><body>Bad gateway</body></html>", { status: 502 }));
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test("a 200 that isn't JSON", async () => {
+    stubCorpus(new Response("not json", { status: 200 }));
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test("a request that fails without a response", async () => {
+    stubCorpus(new TypeError("Failed to fetch"));
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test("a body without rfcs", async () => {
+    stubCorpus(json({ id: ID }));
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test.each(["number", "title", "family", "url", "obsoleted_by"])("an entry missing %s", async (field) => {
+    const entry: Record<string, unknown> = { ...corpusRfc() };
+    delete entry[field];
+    stubCorpus(json({ id: ID, rfcs: [entry] }));
+    expect(await fetchCorpus()).toBeNull();
+  });
+
+  test("an empty corpus is a corpus", async () => {
+    stubCorpus(json(corpusBody([])));
+    expect(await fetchCorpus()).toEqual([]);
   });
 });

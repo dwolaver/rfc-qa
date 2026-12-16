@@ -154,6 +154,38 @@ The same holds when the model's answer is rejected: when it says it found an ans
 its citations names a passage it was given, or the answer is blank. The request log tells the two
 apart.
 
+## The corpus
+
+`GET /api/corpus` lists the RFCs in the index the server uses, so a client can say what questions
+it can answer:
+
+```
+curl -s http://127.0.0.1:8000/api/corpus
+```
+
+The answer has status 200. This one is an example, shortened to three of its RFCs:
+
+```json
+{
+  "id": "2d4f8a1c9b3e4d7f8a6c1e5b9d2f4a7c",
+  "rfcs": [
+    {"number": 2616, "title": "Hypertext Transfer Protocol -- HTTP/1.1", "family": "http", "url": "https://www.rfc-editor.org/rfc/rfc2616.html", "obsoleted_by": [7230, 7231, 7232, 7233, 7234, 7235]},
+    {"number": 9110, "title": "HTTP Semantics", "family": "http", "url": "https://www.rfc-editor.org/rfc/rfc9110.html", "obsoleted_by": []},
+    {"number": 9293, "title": "Transmission Control Protocol (TCP)", "family": "tcp", "url": "https://www.rfc-editor.org/rfc/rfc9293.html", "obsoleted_by": []}
+  ]
+}
+```
+
+There's one entry for each RFC with a chunk in the index, in ascending order of number. `url` is the
+RFC's page at the RFC Editor. `obsoleted_by` lists the RFCs in the corpus that obsolete it, and is
+empty for a current RFC.
+
+The list is read from the index on every request, so a rebuilt index shows at once, without
+restarting the server. The route takes no body, never calls a model and doesn't use one of the
+question slots, but it has the same deadline as a question. An index that is missing or can't be
+read gets 503 `INDEX_UNAVAILABLE`, a read that runs past the deadline gets 504 `TIMED_OUT`, and
+each request writes a [request log](#the-request-log) line with outcome `listed` or `failed`.
+
 ## Answers without the RFCs
 
 With `--memory-answers` above 0, the server can also show what the same model says to a found
@@ -360,7 +392,7 @@ or without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
 | --- | --- |
 | `id` | The request's ID |
 | `method`, `path`, `status` | The request and the status it was answered with |
-| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy`; for an answer without the RFCs also `saved` and `limited` |
+| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy`; for an answer without the RFCs also `saved` and `limited`; for the corpus `listed` or `failed` |
 | `late` | `true` on the extra line for a timed-out question, written when its work finishes |
 | `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the traceback |
 | `answer_rejected` | Whether the model's answer was rejected |
