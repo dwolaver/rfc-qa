@@ -6,8 +6,10 @@ works without the ``api`` extra, and so that without it the command says which e
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from rfc_qa import paths
 from rfc_qa.api import limits
@@ -18,6 +20,27 @@ from rfc_qa.query import load_query_config
 # The packages the api extra brings, by top-level name.
 EXTRA_PACKAGES = frozenset({"fastapi", "uvicorn", "starlette"})
 EXTRA_MISSING = "rfc-serve needs the api extra: install it with pip install 'rfc-qa[api]'."
+# The file a built page's directory must hold, served at /.
+INDEX_FILE = "index.html"
+
+
+def check_page_dir(directory: str | os.PathLike[str]) -> Path:
+    """Return a built page's directory as a path, or raise ``ValueError`` if it can't hold one: it
+    doesn't exist, isn't a directory, or has no ``index.html`` that the page's files would serve.
+
+    The index must resolve to a regular file inside the directory. The page's files don't follow a
+    symbolic link out of it, so an index linked to a file outside would be accepted here and then
+    never served. Here rather than with the page's mount, so that ``rfc-serve`` checks its flag
+    without FastAPI."""
+    path = Path(directory)
+    if not path.is_dir():
+        raise ValueError(f"{str(path)!r} doesn't exist or isn't a directory")
+    index = path / INDEX_FILE
+    if not index.is_file():
+        raise ValueError(f"{str(path)!r} has no {INDEX_FILE}; build the page first")
+    if not index.resolve().is_relative_to(path.resolve()):
+        raise ValueError(f"{str(path)!r} has an {INDEX_FILE} that leads outside the directory")
+    return path
 
 
 def _positive_seconds(text: str) -> float:
@@ -50,6 +73,13 @@ def _answers(text: str) -> int:
     return value
 
 
+def _page_dir(text: str) -> Path:
+    try:
+        return check_page_dir(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     default_data_dir = paths.default_data_dir()
     parser = argparse.ArgumentParser(description="Serve the HTTP API that answers questions about RFCs.")
@@ -79,6 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=limits.DEFAULT_MEMORY_ANSWERS,
         help="Answers without the RFCs this server run makes at most, for information, each of them a "
         f"model call that may be paid. 0 turns them off. Defaults to {limits.DEFAULT_MEMORY_ANSWERS}.",
+    )
+    parser.add_argument(
+        "--web-dir",
+        type=_page_dir,
+        metavar="DIR",
+        help=f"Directory of a built web page to serve at /, beside the API. It must hold {INDEX_FILE}. "
+        "By default no page is served.",
     )
     parser.add_argument(
         "--config-dir",
@@ -145,6 +182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=args.timeout,
         max_in_flight=args.max_in_flight,
         memory_answers=args.memory_answers,
+        web_dir=args.web_dir,
     )
     uvicorn.run(app, host=args.host, port=args.port, access_log=False)
     return 0

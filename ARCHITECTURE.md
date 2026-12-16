@@ -41,7 +41,15 @@ one file, the index `index.db` in the data directory:
   fixed message, and writes one JSON line a request to its request log. Only when started with
   `--memory-answers` above 0, it also remembers found answers' questions for a short time and, on
   `POST /api/query/{id}/without-rfcs`, answers one from the model's memory alone through
-  `answer_without_rfcs`, which doesn't call `query()` or read the index.
+  `answer_without_rfcs`, which doesn't call `query()` or read the index. Started with `--web-dir`,
+  it also serves a built web page from that directory at `/`, after every route, with
+  `rfc_qa.api.page`.
+- **The web page (browser).** `web/` holds a single-page application in React with TypeScript,
+  built with Vite into `web/dist`, outside the Python package. Its one API module,
+  `web/src/api/client.ts`, posts the question to `/api/query` on the page's own origin and turns
+  the response into an answer, an API error or an unreachable server, which the page renders as
+  text with linked sources. Its types are generated from `web/openapi.json`, a committed copy of the
+  server's schema that `scripts/export_openapi.py` writes.
 
 The default configuration ships inside the package, in `src/rfc_qa/config/`, and is read with
 `importlib.resources`. A flag or environment variable can select another configuration directory.
@@ -100,7 +108,7 @@ most list key facts that a correct answer states:
   answer model, to measure the characters-per-token ratios the configuration uses.
 
 Development is supported by GitHub Actions workflows in `.github/workflows/` that gate pull
-requests, a pre-commit configuration in `.pre-commit-config.yaml` with lint, format, type and secret
+requests, including the web page's own checks, a pre-commit configuration in `.pre-commit-config.yaml` with lint, format, type and secret
 checks, and the `update-architecture` skill in `.claude/skills/`, which checks this file against
 the code before each release.
 
@@ -139,6 +147,11 @@ flowchart LR
     api -->|"answer or error JSON, X-Request-ID"| client
     api <-->|"found answers' questions, when switched on"| recent["api/recent.py, in memory"]
     api -->|"answer_without_rfcs, when switched on"| mem["memory_answer.py"]
+    dist[("web/dist: the built page")] -->|"PageFiles, with --web-dir"| api
+    api -->|"GET /: index.html and assets"| client
+    schema[("web/openapi.json")] -->|"npm run gen:api"| webapp["web/: React page"]
+    api -.->|"scripts/export_openapi.py"| schema
+    webapp -->|"npm run build"| dist
     cfg --> mem
     mem -->|"answer_plain"| gen
 
@@ -444,7 +457,7 @@ sequenceDiagram
 ```
 
 1. `create_app(config_dir, data_dir, answer_model, timeout_seconds, max_in_flight, memory_answers,
-   memory_model)` in `rfc_qa/api/app.py` builds the FastAPI application once, with the directories `rfc-serve`
+   memory_model, web_dir)` in `rfc_qa/api/app.py` builds the FastAPI application once, with the directories `rfc-serve`
    resolved at startup and an `asyncio.Semaphore` of `max_in_flight` slots, raising `ValueError`
    for limits out of range. With `memory_answers` above 0 it also creates a `RecentAnswers` and
    registers the route for answers without the RFCs. The `BodyCap` middleware turns away a POST to `/api` whose body passes
@@ -476,7 +489,50 @@ sequenceDiagram
 application, or reports the missing extra, resolves the two directories, loads `query.toml` to
 check it, writes `bound_line` from `rfc_qa/api/limits.py`, and runs `uvicorn.run` with one process
 and no access log. It passes `--memory-answers` to `create_app`, so an edit to `query.toml` can't
-change that limit.
+change that limit. `--web-dir` is checked by `check_page_dir` while the flags are parsed, before
+FastAPI is imported, so a directory that doesn't exist or has no `index.html` exits with status 2.
+
+### Serving and using the web page
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant R as FastAPI router
+    participant P as api/page.py PageMount, PageFiles
+    participant C as web/src/api/client.ts ask
+    participant A as api/app.py ask
+    B->>R: GET /
+    R->>R: every route first: /api/*, /healthz, /readyz, /openapi.json, /docs
+    R->>P: PageMount.matches, never for /api or a path under it
+    P-->>B: index.html, with the CSP, nosniff and Cache-Control: no-cache
+    B->>P: GET /assets/index-<hash>.js and .css
+    P-->>B: the files, with the CSP and nosniff
+    B->>C: the visitor asks, or chooses an example
+    C->>A: POST /api/query {"question": ...}
+    A-->>C: answer or error body
+    C-->>B: AskResult: answer, apiError or unreachable
+    B->>B: App renders Answer and Sources, or ErrorNotice
+```
+
+1. With `web_dir`, `create_app` checks it with `check_page_dir` and, after every route, appends
+   `page_mount(page_dir)` from `rfc_qa/api/page.py` to the router: a `PageMount` at `/` around a
+   `PageFiles`, a `StaticFiles` with `html=True`. Starlette takes the first route that fully
+   matches, and a mount at `/` matches every path, so `PageMount.matches` returns no match for
+   `/api` and any path under it. A wrong method on an API route stays the route's 405, and an unknown
+   API path stays the API's own 404 body. FastAPI's `/docs` and `/openapi.json`, and `/healthz` and
+   `/readyz`, are exact routes placed earlier.
+2. `PageFiles.get_response` adds `CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff` to
+   every file it serves, and `Cache-Control: no-cache` to `index.html`. `StaticFiles` refuses a path
+   that resolves outside the directory, by `..` or a symbolic link, since `follow_symlink` is off.
+   A missing file raises a 404 that the routing-error handler leaves as FastAPI's own response.
+3. In the browser, `App` in `web/src/App.tsx` holds the question and an `idle`, `waiting` or `done`
+   status. `QuestionForm` sends a question only when `canAsk` allows it, and only while nothing is
+   waiting. `ask` in `web/src/api/client.ts` never rejects: it resolves to an `answer` when the
+   status is 200 and the body passes `isAnswer`, an `apiError` for an error status with the API's
+   error body, and `unreachable` otherwise. The result goes into a polite live region, as `Answer`
+   with its `Sources`, or `ErrorNotice`. Answers are React text nodes, never HTML.
+4. In development, `npm run dev` serves the page with Vite on `127.0.0.1:5173` and proxies `/api` to
+   `rfc-serve` on `127.0.0.1:8000`, so the page's relative URLs work the same way.
 
 ### Answering without the RFCs
 
@@ -1027,6 +1083,11 @@ flowchart LR
     PR["Pull request to main"] --> T["ci.yml job test"]
     PR --> Q["ci.yml job quality"]
     PR --> S["ci.yml job secrets"]
+    PR --> WQ["ci.yml job web-quality"]
+    PR --> WT["ci.yml job web-test"]
+    WQ --> WQ1["Node from web/.nvmrc, npm ci, lint, format:check, typecheck"]
+    WQ1 --> WQ2["npm run check:api: gen:api, then git diff --exit-code src/api/schema.d.ts"]
+    WT --> WT1["Node from web/.nvmrc, npm ci, npm test, npm run build"]
     PR --> A["archive-check.yml job archive-check"]
     T --> T1["Python 3.12 and 3.14, pip install -r requirements-dev.txt, RFC_QA_INSTALL_TESTS=1 pytest"]
     Q --> Q1["pre-commit run --all-files, with SKIP=gitleaks"]
@@ -1038,7 +1099,7 @@ flowchart LR
     A2 -- no --> P["Pass"]
 ```
 
-- `.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with three jobs:
+- `.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with five jobs:
   - `test` runs once on Python 3.12 and once on 3.14, the oldest and newest supported, as the
     checks `test (3.12)` and `test (3.14)`, neither cancelling the other. Each installs
     `requirements-dev.txt`, which includes an editable install of the package, and runs `pytest`
@@ -1048,13 +1109,21 @@ flowchart LR
     installs the `api` extra and runs `rfc-serve` there. The
     tests in `tests/scripts/` import the scripts through `pytest.ini`'s `pythonpath = .`, and
     check `eval/golden.toml`'s structure and RFC numbers without an index, so CI checks the golden
-    set but scores nothing.
+    set but scores nothing. `tests/scripts/test_export_openapi.py` fails when `web/openapi.json`
+    differs from the schema `create_app()` publishes.
   - `quality` runs `pre-commit run --all-files`, skipping the gitleaks hook. The hooks in
     `.pre-commit-config.yaml` are `ruff check`, `ruff format --check` and `mypy` on the whole
     project, run from the project's environment, and `gitleaks` on staged changes.
   - `secrets` checks out the full history, reads the gitleaks `rev` from `.pre-commit-config.yaml`,
     downloads that release's `linux_x64` archive, checks it against the release's checksums file,
     and runs `gitleaks git --redact` over the pull request's commits, or over the pushed range.
+  - `web-quality` and `web-test` run in `web/`, with `actions/setup-node` reading `web/.nvmrc` and
+    npm's cache keyed on `web/package-lock.json`, and each starts with `npm ci`, which fails when
+    `package.json` and the lockfile disagree. `web-quality` runs `npm run lint` (warnings fail),
+    `npm run format:check` and `npm run typecheck`, then `npm run check:api`, which runs `gen:api`
+    and fails if `web/src/api/schema.d.ts` changed. `web-test` runs `npm test` and `npm run build`. Neither needs
+    a server or a model, and both run on every pull request, since a required check that didn't run
+    would stay pending. The page's checks aren't in the pre-commit configuration.
 - `.github/workflows/archive-check.yml` runs the `archive-check` job on pull requests to `main`,
   including label changes. It fails when the pull request adds or modifies files under
   `openspec/changes/` outside `openspec/changes/archive/`, unless the pull request has the
@@ -1134,6 +1203,7 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | `GET /healthz` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
 | `GET /readyz` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
 | `GET /openapi.json` | The OpenAPI schema, from FastAPI |
+| `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
 `citations`, a list of `CitationBody` with the seven fields of `Citation`, and `timings`, a
@@ -1166,7 +1236,7 @@ Every `/api` response carries its `id` in the `X-Request-ID` header too. `/ready
 `index` (`ok` or `unavailable`), `embedding_model` (`ok`, `unavailable`, `changed` or `unchecked`),
 `answer_model` (`ok`, `unavailable`, `no_key`, `invalid_config` or `unchecked`) and `capacity` (`ok`
 or `busy`); the first three are `timed_out` when unfinished at the deadline. Paths outside `/api`
-keep FastAPI's own error responses.
+keep FastAPI's own error responses, and the page's files carry no request ID and no log line.
 
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
 request: `id`, `method`, `path`, `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
@@ -1176,6 +1246,29 @@ traceback), `answer_rejected`, `question` (at most its first 500 characters), `q
 all seven `Timings` fields. A timed-out question gets a second line with `late` true when its thread
 finishes. For an answer without the RFCs `question` is the remembered one, or null for an unknown
 ID, and only the request that started the call has its figures or a late line.
+
+### The web page (`web/`)
+
+A Node project, not part of the Python package. Node 26 is pinned in `web/.nvmrc` and `engines`,
+and every package to an exact version in `web/package.json` (`save-exact` and `engine-strict` in
+`web/.npmrc`), with the tree in `web/package-lock.json`. React and react-dom are its only runtime
+dependencies. `package.json` is private and has no `version`: the page is released with the package.
+
+| Script, in `web/` | Runs |
+|---|---|
+| `npm run dev` | Vite on `127.0.0.1:5173`, proxying `/api` to `127.0.0.1:8000` |
+| `npm run build` | `vite build` into `web/dist` |
+| `npm test` | `vitest run`, with jsdom and Testing Library, and `fetch` stubbed |
+| `npm run lint` | `eslint . --max-warnings 0`: `@eslint/js` recommended, typescript-eslint `recommendedTypeChecked`, `eslint-plugin-react-hooks`, and `no-restricted-syntax` banning `dangerouslySetInnerHTML` |
+| `npm run format`, `npm run format:check` | Prettier at a print width of 110; `web/.prettierignore` leaves out `openapi.json` and the lockfile |
+| `npm run typecheck` | `tsc -p tsconfig.json`, `strict` with `noUncheckedIndexedAccess` |
+| `npm run gen:api` | `openapi-typescript` from `web/openapi.json` to `web/src/api/schema.d.ts`, then Prettier |
+| `npm run check:api` | `gen:api`, then `git diff --exit-code` on `web/src/api/schema.d.ts` |
+| `npm run check` | Lint, format check, type check, `check:api`, tests and build: everything the two CI jobs run |
+
+The page talks only to `POST /api/query` on its own origin, and reads an answer's `id`, `found`,
+`answer` and `citations`, and an error body's `id`, `error.code` and `error.message`.
+`web/src/examples.ts` holds its four example questions, copied from `eval/golden.toml`.
 
 ### Errors (`rfc_qa.errors`)
 
@@ -1205,7 +1298,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr, including when Ollama or the embedding model is unavailable |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` with each link and any ` [obsolete]` mark, and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
-| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range. `python -m rfc_qa.api` does the same |
+| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--web-dir DIR`, a built page's directory holding `index.html`, served at `/` (default none); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range or a `--web-dir` without a page. `python -m rfc_qa.api` does the same |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory; `--answer-model PROVIDER:MODEL`, a hosted candidate from `CANDIDATES` at `anthropic`, `openai` or `google` | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
@@ -1216,6 +1309,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `python -m scripts.compare_baselines JUDGED [JUDGED ...]` | `main` | `judged`, a judged file per run, next to its run; `--retrieval`, the saved `score_retrieval` output; `--hand-check SHEET`, repeatable, a graded `--contradicted` sheet; `--previous-grades SHEET`, the previous baseline's graded sheet, next to its run; `--previous-retrieval` | Prints each run's figures and their medians, from the judge and hand-checked, the verdicts the hand check changed, each run's tokens and the comparison on the common part; exits 0, or 1 when a contradicted verdict has no hand grade, after the judge's figures, or when the files can't give the figures |
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 | `python -m scripts.compare_chunk_sizes DIR [DIR ...]` | `main` | `data_dirs`, a data directory per index; `--golden`; `--config-dir`, for Ollama's address | Prints the indexes and golden set compared, the totals, the ranks by question and the test against the current size; exits 0 once every index is scored, or 1 otherwise |
+| `python -m scripts.export_openapi` | `main` | `--check`, to write nothing and compare | Writes `create_app().openapi()` to `web/openapi.json` with sorted keys, two-space indents and a final newline; exits 0, or with `--check` 1 when the copy differs, naming the command to run. Needs the `api` extra |
 | `python -m scripts.count_tokens` | `main` | `--data-dir`; `--config-dir`, for Ollama's address and the Ollama answer model | Prints, for the embedding model and the Ollama answer model, the chunk with the most tokens, its length and the characters-per-token ratio; exits 0 once both have counted every chunk, or 1 otherwise |
 
 The `-m` scripts must be run from the repository root. The evaluation scripts also take `-v`, and
@@ -1641,7 +1735,7 @@ query never load it.
 ### `rfc_qa.api`
 
 - `create_app(config_dir=None, data_dir=None, answer_model=None, timeout_seconds=None,
-  max_in_flight=None, memory_answers=None, memory_model=None) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
+  max_in_flight=None, memory_answers=None, memory_model=None, web_dir=None) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
   importing `rfc_qa.api` doesn't need FastAPI.
 - `main(argv=None) -> int`: the `rfc-serve` command, from `rfc_qa.api.command`.
 
@@ -1649,7 +1743,8 @@ query never load it.
 
 - `create_app(...) -> FastAPI`: as above; each limit defaults to `rfc_qa.api.limits`'s, and one out
   of range raises `ValueError`. `memory_answers` is a whole number of 0 or more, and `memory_model`
-  a `MemoryModel` that answers in place of the configured one.
+  a `MemoryModel` that answers in place of the configured one. `web_dir`, a path or `None`, is a
+  built page's directory, checked with `check_page_dir`, which raises `ValueError`.
 - `BodyCap`: the ASGI middleware that turns away an oversized `/api` POST body.
 - `new_request_id() -> str`: 32 lowercase hexadecimal characters, from `uuid4`.
 - `outcome(response) -> str`: `answered`, `declined`, `rejected` or `failed` for a `QueryResponse`.
@@ -1667,6 +1762,19 @@ query never load it.
   types `ErrorCode` and `MemoryErrorCode`, which adds the two codes only that route uses; `QUERY_ERRORS`, each `QueryErrorCode`'s status
   and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
   `READINESS_CHECKS`; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
+
+### `rfc_qa.api.page`
+
+Imported only by `rfc_qa.api.app`, as it needs Starlette.
+
+- `CONTENT_SECURITY_POLICY`: `default-src 'self'; img-src 'self' data:; object-src 'none';
+  base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
+- `PageFiles(StaticFiles)`: `get_response(path, scope)` adds the policy and `nosniff` to each
+  response, and `Cache-Control: no-cache` to `index.html` or a path ending in `/`.
+- `PageMount(Mount)`: `matches(scope)` returns `Match.NONE` for `/api` and every path under it, and
+  otherwise matches as a mount does.
+- `page_mount(directory) -> PageMount`: the mount at `/` around a `PageFiles(directory, html=True)`.
+- `check_page_dir`, re-exported from `rfc_qa.api.command`.
 
 ### `rfc_qa.api.recent`
 
@@ -1698,6 +1806,10 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
   missing; any other import failure is raised.
 - `show_request_log() -> None`: sends the request log to standard error, as described under
   Workflows.
+- `check_page_dir(directory) -> Path`: the directory as a `Path`, or `ValueError` when it doesn't
+  exist, isn't a directory, has no `INDEX_FILE` (`"index.html"`), or has one that resolves outside
+  it, which `PageFiles` wouldn't serve. Here, with no FastAPI, so that
+  `--web-dir` is checked while the flags are parsed.
 
 ### `rfc_qa.query`
 
@@ -2047,6 +2159,29 @@ Nothing imports it.
   ratio rounded down to two decimal places.
 - `main(argv=None, clock=time.perf_counter) -> int`: the command line.
 
+### `scripts/export_openapi.py`
+
+- `render_schema() -> str`: the schema of `create_app()` with its defaults, as JSON with sorted keys,
+  two-space indents and a final newline.
+- `main(argv=None) -> int`, `SCHEMA_COPY` (`web/openapi.json`), `REPO_ROOT` and `COMMAND`, the command
+  the messages name.
+
+### `web/src`
+
+- `api/client.ts`: `ask(question) -> Promise<AskResult>`, which never rejects; `AskResult`, one of
+  `{kind: "answer", answer}`, `{kind: "apiError", id, code, message}` and `{kind: "unreachable"}`;
+  `Answer`, the `AnswerBody` fields the page reads; `Citation` and `ErrorCode`, from the generated
+  `api/schema.d.ts`; `isAnswer(value)`, the type guard on a body; `canAsk(question)`, not blank and
+  at most `MAX_QUESTION_CHARS` (500) code points, as `questionLength` counts them, the way Python
+  counts; and `QUERY_URL` (`/api/query`).
+- `App.tsx`: `App`, the page, and `WAITING_MESSAGE`.
+- `components/QuestionForm.tsx`: `QuestionForm({question, waiting, onChange, onAsk})`, with the
+  characters-left hint from `HINT_FROM_CHARS_LEFT` (50) characters left.
+- `components/Answer.tsx`: `Answer({answer})` and `paragraphs(text)`, which splits at blank lines.
+- `components/Sources.tsx`: `Sources({citations})` and `sourceLabel(citation)`, the link text.
+- `components/ErrorNotice.tsx`: `ErrorNotice({failure})` and `UNREACHABLE_MESSAGE`.
+- `examples.ts`: `EXAMPLES`, each an `Example` with a `kind` and a `question`.
+
 ## Key decisions
 
 | Decision | Why | Assumption to revisit | Status | Last reviewed | Source |
@@ -2095,6 +2230,7 @@ Nothing imports it.
 | The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | A citation's link follows a rule from its RFC and section numbers and isn't stored, and its `obsolete` mark is the index's corpus-only status, read before the model is called | No rebuild, download or check at query time, and a fix to the rule needs no new index. 3,077 of the 3,264 sections open at the section, and the rest at the top of the document. The mark agrees with what status-aware ranking uses, and a failed read costs no paid call | The RFC Editor keeps `rfc<n>.html` and its `section-` and `appendix-` anchors, and the corpus holds the replacement of each obsolete RFC in it | New | - | [add-citation-links design](openspec/changes/archive/2026-12-15-add-citation-links/design.md) |
 | An answer without the RFCs has its own path, `answer_without_rfcs` and an API route that is off unless `rfc-serve --memory-answers N` turns it on, with found answers' questions and the count of at most N calls kept in the server process's memory | `query()` and what it sends stay as measured, removing the feature is deleting code, and the limit is exact without storage. One number is both the switch and the limit, and can't change while the server runs | One server process, a server that isn't public, and answers that are for information only. To be decided by step 6: ship or disable it | New | - | [add-answer-without-rfcs design](openspec/changes/archive/2026-12-15-add-answer-without-rfcs/design.md) |
+| The web page is served by `rfc-serve --web-dir` from a directory, not built into the wheel, behind a mount at `/` that never matches `/api`, with a content security policy of `'self'`; its API types are generated from a committed copy of the server's schema | The Python package stays free of Node, and step 7's image builds the page with Node and points the flag at it. One origin needs no CORS. Excluding `/api` keeps each route's 405 and the API's 404 body. The schema copy lets a Python test and the `web-quality` check catch drift between the page and the API | Starlette keeps matching routes in order with partial matches for a wrong method, `StaticFiles` keeps refusing paths that leave its directory, and a Vite build keeps needing no inline script | New | - | [add-web-page design](openspec/changes/archive/2026-12-15-add-web-page/design.md) |
 
 ---
 

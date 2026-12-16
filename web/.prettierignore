@@ -1,0 +1,5 @@
+dist
+node_modules
+package-lock.json
+# Written by python -m scripts.export_openapi, which fixes its layout.
+openapi.json

@@ -38,6 +38,7 @@ INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 | `--timeout` | Seconds a visitor waits for an answer before getting `TIMED_OUT` | `30` |
 | `--max-in-flight` | Questions worked on at once, from 1 to 32 | `8` |
 | `--memory-answers` | The most [answers without the RFCs](#answers-without-the-rfcs) one run of the server makes; 0 turns them off | `0` |
+| `--web-dir` | A directory of a built web page to [serve at `/`](#serving-the-page), beside the API | none: no page |
 | `--config-dir` | The directory holding `query.toml` | as for the commands, in [Configuration](configuration.md#choosing-the-configuration-directory) |
 | `--data-dir` | The directory holding `index.db` | as for the commands, in [Configuration](configuration.md#choosing-the-data-directory) |
 | `-v`, `-vv` | The library's progress and details on standard error, as in [Usage](usage.md#seeing-what-the-commands-are-doing) | off |
@@ -47,6 +48,33 @@ it can't. Each question reads it again, so an edit to `query.toml` takes effect 
 without a restart, though the bound stated at startup isn't restated. The server starts without an
 index, so that one can be built while it runs; until then questions get `INDEX_UNAVAILABLE`.
 `python -m rfc_qa.api` runs the same command.
+
+## Serving the page
+
+With `--web-dir`, the server also serves a built web page from that directory, on the same address
+as the API, so the page and the API share one origin:
+
+```
+rfc-serve --web-dir web/dist
+```
+
+- **What is served.** `index.html` at `/`, and every other file of the directory at its own path. A
+  path that names no file gets FastAPI's own 404, and isn't in the request log.
+- **The API comes first.** A file in the directory never replaces a route: every path under `/api`,
+  and `/healthz`, `/readyz`, `/openapi.json` and `/docs`, answer as they do without a page.
+- **Only the directory.** A path that leads out of it, by `..` or through a symbolic link, gets a 404.
+- **The page's headers.** Each file is sent with a `Content-Security-Policy` that lets the page load
+  scripts, styles, fonts and data only from its own origin and stops other sites from framing it,
+  and with `X-Content-Type-Options: nosniff`. `index.html` is also sent with
+  `Cache-Control: no-cache`, so a browser picks up a new build. The API's responses don't change.
+
+The server checks the directory when it starts. If it doesn't exist or holds no `index.html`, as
+before the page is built, or its `index.html` is a symbolic link that leads outside it, which would
+never be served, `rfc-serve` prints its usage message and exits with status 2. Without the
+flag, no page is served and `/` is a 404.
+
+The page isn't part of the Python package, so `pip install` never needs Node. [The web page](web.md)
+describes building it.
 
 ## Asking a question
 

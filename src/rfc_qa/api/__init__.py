@@ -5,6 +5,7 @@ application, and :func:`main` is the ``rfc-serve`` command. This package imports
 the application is built, so that ``rfc-serve`` can say which extra to install when it's missing.
 """
 
+import os
 from typing import TYPE_CHECKING
 
 from rfc_qa.api.command import main
@@ -24,6 +25,7 @@ def create_app(
     max_in_flight: int | None = None,
     memory_answers: int | None = None,
     memory_model: MemoryModel | None = None,
+    web_dir: str | os.PathLike[str] | None = None,
 ) -> "FastAPI":
     """Build the API's FastAPI application. See :func:`rfc_qa.api.app.create_app`."""
     from rfc_qa.api import app
@@ -36,4 +38,5 @@ def create_app(
         max_in_flight=max_in_flight,
         memory_answers=memory_answers,
         memory_model=memory_model,
+        web_dir=web_dir,
     )

@@ -48,6 +48,19 @@ All notable changes to this project are recorded here. The format follows
   `POST /api/query/{id}/without-rfcs`, which answers a found answer's question by that answer's ID
   for 15 minutes, with at most N model calls in one run of the server. Each call may be paid. See
   [The HTTP API](docs/api.md#answers-without-the-rfcs).
+- A web page to ask the indexed RFCs a question in a browser, in `web/`. It shows the answer as text
+  with its sources as links, marks a source whose RFC is obsolete, shows a declined answer as an
+  answer and an error's message with its request ID, and offers four example questions. See
+  [The web page](docs/web.md).
+- `rfc-serve --web-dir DIR` serves a built page from `DIR` at `/`, beside the API on the same
+  address. The API's routes always come first, and the page's files are sent with a content security
+  policy that keeps the page to its own origin. Without the flag nothing changes. See
+  [The HTTP API](docs/api.md#serving-the-page).
+- For contributors: the web page's lint, format, type check and tests, run by `npm run check` in
+  `web/` and by two new CI checks, `web-quality` and `web-test`. A copy of the API's schema,
+  `web/openapi.json`, written by `python -m scripts.export_openapi`, gives the page its types, and a
+  test and `web-quality` fail when the copy or the types fall behind the API. See
+  [Contributing](CONTRIBUTING.md#the-web-pages-checks).
 
 ### Changed
 

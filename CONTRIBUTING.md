@@ -70,20 +70,47 @@ If a finding is a real secret, follow [What to do about a leaked secret](SECURIT
 If a finding has been reviewed and isn't a secret, add the fingerprint from the report, exactly as
 printed, as a line in `.gitleaksignore` at the repository root. Only that finding is ignored.
 
+## The web page's checks
+
+The web page in `web/` has its own tools: [ESLint](https://eslint.org/),
+[Prettier](https://prettier.io/), TypeScript and [Vitest](https://vitest.dev/), pinned in
+`web/package.json` and `web/package-lock.json`, with Node 26 pinned in `web/.nvmrc`. The pre-commit
+hook doesn't run them, so that a Python change never needs Node. Run them all, as CI does, from
+`web/`:
+
+```
+nvm install
+npm ci
+npm run check
+```
+
+`npm run format` fixes the format. [The web page](docs/web.md#working-on-the-page) lists each command.
+
+The page's types are generated from `web/openapi.json`, a copy of the API's schema. After a change to
+the API's bodies, run both of these, or the Python tests and the `web-quality` check fail:
+
+```
+python -m scripts.export_openapi
+cd web && npm run gen:api
+```
+
 ## How a change reaches main
 
 Changes reach `main` through pull requests. On each pull request and each push to `main`, GitHub
-Actions runs three checks, without network access to external document sources:
+Actions runs five checks, without network access to external document sources:
 
 - `test` runs the tests, once on Python 3.12 and once on 3.14, the oldest and newest supported
   versions. Each run is its own check, `test (3.12)` and `test (3.14)`.
 - `quality` runs the same lint, format and type checks as the pre-commit hook. They judge the code
   against Python 3.12, so syntax or a standard-library function that 3.12 lacks fails them, even on
   3.14.
+- `web-quality` installs the web page's packages from the lockfile, then lints, checks the format
+  and type-checks the page, and checks its API types against `web/openapi.json`.
+- `web-test` runs the web page's tests and builds it for production.
 - `secrets` scans every commit the pull request adds, or every commit pushed, with the same gitleaks
   version as the hook. A secret added in one commit and deleted in a later one still fails it.
 
-A pull request can't merge until all three pass, so skipping the hook doesn't get unchecked code or a
+A pull request can't merge until all five pass, so skipping the hook doesn't get unchecked code or a
 secret onto `main`.
 
 Each change adds its entry to [CHANGELOG.md](CHANGELOG.md) under `[Unreleased]`, in the same pull
