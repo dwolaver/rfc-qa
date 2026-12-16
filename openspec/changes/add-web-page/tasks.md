@@ -130,18 +130,26 @@
 
 ## 5. CI and contributing
 
-- [ ] 5.1 Add the `web-quality` and `web-test` jobs to `.github/workflows/ci.yml` (design: "Two CI
+- [x] 5.1 Add the `web-quality` and `web-test` jobs to `.github/workflows/ci.yml` (design: "Two CI
   jobs"), with `actions/setup-node` reading `web/.nvmrc` and caching on `web/package-lock.json`.
   Verify by pushing the branch: both jobs pass. Then push a temporary commit with a lint finding,
   one with a failing test, and one that edits `web/openapi.json` without the types, and see the
   right job fail each time. Drop the temporary commits.
+
+  As done, on pull request #64: the first push passed all six checks but `archive-check`. Each
+  probe was then pushed and reverted, with no force-push:
+  - an unhandled promise failed `web-quality` at its lint step, and nothing else;
+  - a failing test failed `web-test` at its test step (that run also failed `web-quality`, because
+    the first probe's revert hadn't been made yet);
+  - the route's description changed with `web/openapi.json` written again but not the types: the
+    Python tests passed, and only `web-quality` failed, at its types step, naming `npm run gen:api`.
 - [x] 5.2 In CONTRIBUTING.md, describe the page's checks: `npm run check` in `web/`, that the
   pre-commit hook doesn't run them, and the two commands to run after an API change. Verify with
   `pytest tests/test_docs.py`.
 
 ## 6. Integration and project records
 
-- [ ] 6.1 Check the built page in a browser, on the real index, with no paid call: run
+- [x] 6.1 Check the built page in a browser, on the real index, with no paid call: run
   `create_app(web_dir="web/dist", answer_model=...)` under uvicorn from a scratch script, with a fake
   model that cites the passages it is given. Check that:
   - the console shows no content security policy violations;
@@ -151,6 +159,15 @@
     tabs) each look as the specs say.
 
   Report screenshots to the owner.
+
+  As done, in headless Chromium driven by Playwright, outside the repository, against the built page
+  and the real index, with a fake model and `max_in_flight=1`: no content security policy violation
+  (none in the console, none from `securitypolicyviolation`), and every request went to the page's
+  own origin. Tab reached the question box first, Enter asked, and Tab reached a source link. Markup
+  in an answer showed as text. The RFC 7540 example marked its three sources obsolete, the DNS example
+  showed a declined answer with no error styling, and a second tab got `BUSY` with its request ID.
+  The only console line was Chromium logging that 503. Screenshots of each, and of dark mode, went
+  to the owner.
 - [ ] 6.2 With the owner's approval at the time, ask each of the four example questions once on the
   real server, four paid calls of about $0.0003 each. Check that each shows its kind: found with
   current sources, an obsolete source marked, the gap stated, and declined. Replace an example that
