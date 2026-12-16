@@ -94,8 +94,3 @@ function isErrorBody(value: unknown): value is { id: string; error: { code: stri
     typeof value.error.message === "string"
   );
 }
-
-// CI probe (task 5.1): an unhandled promise, which only the lint catches.
-export function probe(): void {
-  Promise.resolve(1);
-}
