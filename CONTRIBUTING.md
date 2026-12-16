@@ -27,6 +27,35 @@ index](docs/usage.md#building-the-index). The commands find both from any direct
 The package is only imported as installed, never from the checkout. The commands, the tests and
 module runs such as `python -m rfc_qa.query` all need an install, editable or regular.
 
+## Dependencies
+
+`pyproject.toml` declares the ranges the package supports. `requirements.txt` locks every package
+that the package and its `api` extra need to an exact version, and `requirements-dev.txt` installs
+from it, so the tests run the same versions everywhere. The exception is the install tests, which
+install the wheel from the ranges, as a user would.
+
+Installing needs only pip. After pulling a change to `requirements.txt`, run
+`pip install -r requirements-dev.txt` again: a test fails while a runtime package is installed at
+another version, or is missing from the lock.
+
+Changing the lock needs [uv](https://docs.astral.sh/uv/). Don't edit the file by hand. After
+changing a dependency in `pyproject.toml`, regenerate it, which keeps every version that still fits:
+
+```
+uv pip compile pyproject.toml --extra api --universal --python-version 3.12 --no-annotate \
+  --custom-compile-command "see CONTRIBUTING.md" -o requirements.txt
+```
+
+To upgrade one package, such as for a security fix, name it with `--upgrade-package`, here
+`urllib3`:
+
+```
+uv pip compile pyproject.toml --extra api --universal --python-version 3.12 --no-annotate \
+  --custom-compile-command "see CONTRIBUTING.md" -o requirements.txt --upgrade-package urllib3
+```
+
+Then install it and run the tests. Each [release](docs/releasing.md) upgrades the whole lock.
+
 ## Running the tests
 
 The network integration test is skipped unless `RFC_DOWNLOADER_NETWORK_TESTS=1` is set. The
