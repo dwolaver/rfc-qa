@@ -1,7 +1,7 @@
 // Bodies and a fetch stub for the page's tests. No test reaches a server or a model.
 import { vi } from "vitest";
 
-import type { Answer, Citation } from "../api/client";
+import type { Answer, Citation, MemoryAnswer } from "../api/client";
 
 export const ID = "5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f";
 
@@ -30,6 +30,34 @@ export function answer(overrides: Partial<Answer> = {}): Answer & { timings: Rec
       generation_ms: 1950,
       prompt_tokens: 2183,
       answer_tokens: 95,
+    },
+    without_rfcs_url: null,
+    ...overrides,
+  };
+}
+
+export const MEMORY_PATH = `/api/query/${ID}/without-rfcs`;
+export const MEMORY_ID = "c27a9d0e4b1f4a6d8e3b5c7f9a1d2e40";
+
+/** A found answer that offers its answer without the RFCs. */
+export function comparable(overrides: Partial<Answer> = {}) {
+  return answer({ without_rfcs_url: MEMORY_PATH, ...overrides });
+}
+
+export function memoryAnswer(
+  overrides: Partial<MemoryAnswer> = {},
+): MemoryAnswer & { timings: Record<string, number | null> } {
+  return {
+    id: MEMORY_ID,
+    query_id: ID,
+    answer: "A 404 status code means the server couldn't find the requested page.",
+    cut_off: false,
+    timings: {
+      total_ms: 1210,
+      retrieval_ms: null,
+      generation_ms: 1190,
+      prompt_tokens: 18,
+      answer_tokens: 142,
     },
     ...overrides,
   };

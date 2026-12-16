@@ -48,8 +48,10 @@ one file, the index `index.db` in the data directory:
   built with Vite into `web/dist`, outside the Python package. Its one API module,
   `web/src/api/client.ts`, posts the question to `/api/query` on the page's own origin and turns
   the response into an answer, an API error or an unreachable server, which the page renders as
-  text with linked sources. Its types are generated from `web/openapi.json`, a committed copy of the
-  server's schema that `scripts/export_openapi.py` writes.
+  text with linked sources. When a found answer carries a `without_rfcs_url` for its own ID, a
+  button posts to it and shows the answer without the RFCs below, labelled as unchecked, as plain
+  text. Its types are generated from `web/openapi.json`, a committed copy of the server's schema
+  with answers without the RFCs switched on, that `scripts/export_openapi.py` writes.
 
 The default configuration ships inside the package, in `src/rfc_qa/config/`, and is read with
 `importlib.resources`. A flag or environment variable can select another configuration directory.
@@ -512,6 +514,13 @@ sequenceDiagram
     A-->>C: answer or error body
     C-->>B: AskResult: answer, apiError or unreachable
     B->>B: App renders Answer and Sources, or ErrorNotice
+    opt withoutRfcsPath gives the answer's own path
+        B->>C: the visitor presses the button
+        C->>A: POST without_rfcs_url, no body
+        A-->>C: MemoryAnswerBody or error body
+        C-->>B: WithoutRfcsResult: memoryAnswer, apiError or unreachable
+        B->>B: WithoutRfcs renders it below the sources
+    end
 ```
 
 1. With `web_dir`, `create_app` checks it with `check_page_dir` and, after every route, appends
@@ -531,7 +540,16 @@ sequenceDiagram
    status is 200 and the body passes `isAnswer`, an `apiError` for an error status with the API's
    error body, and `unreachable` otherwise. The result goes into a polite live region, as `Answer`
    with its `Sources`, or `ErrorNotice`. Answers are React text nodes, never HTML.
-4. In development, `npm run dev` serves the page with Vite on `127.0.0.1:5173` and proxies `/api` to
+4. For a found answer, `withoutRfcsPath` returns its `without_rfcs_url` only when that is
+   `/api/query/<id>/without-rfcs` for the answer's own ID, and `Result` then renders `WithoutRfcs`
+   after the sources. `App` holds a second status for it, `none`, `waiting` or `done`, reset by every
+   question; while either status is `waiting`, the form, the examples and the button are disabled.
+   `askWithoutRfcs` posts with no body and resolves to a `memoryAnswer` only when the body passes
+   `isMemoryAnswer` and its `query_id` is the shown answer's ID, and `App` keeps the result only if
+   that answer is still shown. `WithoutRfcs` shows the text in one `white-space: pre-wrap` element, so
+   Markdown stays as written, with the `cut_off` note; an error goes to `ErrorNotice` with its own
+   heading, and the button stays.
+5. In development, `npm run dev` serves the page with Vite on `127.0.0.1:5173` and proxies `/api` to
    `rfc-serve` on `127.0.0.1:8000`, so the page's relative URLs work the same way.
 
 ### Answering without the RFCs
@@ -569,7 +587,10 @@ sequenceDiagram
 ```
 
 1. The route exists only when `create_app`'s `memory_answers` is above 0. It declares no body: the
-   question comes only from the `RecentAnswers` entry for the ID in the path.
+   question comes only from the `RecentAnswers` entry for the ID in the path. `ask` makes that entry
+   for a found answer, and returns the answer with `without_rfcs_url` set to `memory_path(id)`, the
+   route's `MEMORY_ROUTE` for that ID; every other answer, and every answer while the route is off,
+   has `null`.
 2. The checks run on the event loop in the diagram's order, with no await between looking up the
    entry and storing the new task, apart from taking a slot known to be free. So requests that
    arrive together can't pass the limit or start two calls for one ID. The limit comes before the
@@ -1110,7 +1131,8 @@ flowchart LR
     tests in `tests/scripts/` import the scripts through `pytest.ini`'s `pythonpath = .`, and
     check `eval/golden.toml`'s structure and RFC numbers without an index, so CI checks the golden
     set but scores nothing. `tests/scripts/test_export_openapi.py` fails when `web/openapi.json`
-    differs from the schema `create_app()` publishes.
+    differs from the schema `create_app(memory_answers=1)` publishes, or when the default schema
+    isn't that copy without the route for answers without the RFCs and its bodies.
   - `quality` runs `pre-commit run --all-files`, skipping the gitleaks hook. The hooks in
     `.pre-commit-config.yaml` are `ruff check`, `ruff format --check` and `mypy` on the whole
     project, run from the project's environment, and `gitleaks` on staged changes.
@@ -1199,16 +1221,18 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | Route | Answers |
 |---|---|
 | `POST /api/query` | Body `{"question": <string>}`. 200 with an answer body, including a declined question, or an error body with the status for its code |
-| `POST /api/query/{id}/without-rfcs` | Only when `--memory-answers` is above 0, and otherwise `NOT_FOUND` and absent from the schema. No body. 200 with a `MemoryAnswerBody` for the question of the found answer with that ID, or a `MemoryErrorBody` |
+| `POST /api/query/{id}/without-rfcs` | Only when `--memory-answers` is above 0, and otherwise `NOT_FOUND` and absent from the schema. A found answer gives its path in `without_rfcs_url`. No body. 200 with a `MemoryAnswerBody` for the question of the found answer with that ID, or a `MemoryErrorBody` |
 | `GET /healthz` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
 | `GET /readyz` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
 | `GET /openapi.json` | The OpenAPI schema, from FastAPI |
 | `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
-`citations`, a list of `CitationBody` with the seven fields of `Citation`, and `timings`, a
+`citations`, a list of `CitationBody` with the seven fields of `Citation`, `timings`, a
 `TimingsBody` with `total_ms`, `retrieval_ms`, `generation_ms`, `prompt_tokens` and `answer_tokens`,
-each `null` when not measured.
+each `null` when not measured, and `without_rfcs_url`, required and nullable: the path of the route
+above for this answer while answers without the RFCs are on and the answer was found, and `null`
+otherwise. It doesn't reflect the limit.
 
 The error body, `ErrorBody`: `id` and `error`, with `code` and a fixed `message` for the code:
 
@@ -1266,8 +1290,10 @@ dependencies. `package.json` is private and has no `version`: the page is releas
 | `npm run check:api` | `gen:api`, then `git diff --exit-code` on `web/src/api/schema.d.ts` |
 | `npm run check` | Lint, format check, type check, `check:api`, tests and build: everything the two CI jobs run |
 
-The page talks only to `POST /api/query` on its own origin, and reads an answer's `id`, `found`,
-`answer` and `citations`, and an error body's `id`, `error.code` and `error.message`.
+The page talks only to its own origin: `POST /api/query`, and a POST with no body to a found
+answer's `without_rfcs_url` when it is that answer's own route. It reads an answer's `id`, `found`,
+`answer`, `citations` and `without_rfcs_url`, an answer without the RFCs' `id`, `query_id`, `answer`
+and `cut_off`, and an error body's `id`, `error.code` and `error.message`.
 `web/src/examples.ts` holds its four example questions, copied from `eval/golden.toml`.
 
 ### Errors (`rfc_qa.errors`)
@@ -1309,7 +1335,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `python -m scripts.compare_baselines JUDGED [JUDGED ...]` | `main` | `judged`, a judged file per run, next to its run; `--retrieval`, the saved `score_retrieval` output; `--hand-check SHEET`, repeatable, a graded `--contradicted` sheet; `--previous-grades SHEET`, the previous baseline's graded sheet, next to its run; `--previous-retrieval` | Prints each run's figures and their medians, from the judge and hand-checked, the verdicts the hand check changed, each run's tokens and the comparison on the common part; exits 0, or 1 when a contradicted verdict has no hand grade, after the judge's figures, or when the files can't give the figures |
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 | `python -m scripts.compare_chunk_sizes DIR [DIR ...]` | `main` | `data_dirs`, a data directory per index; `--golden`; `--config-dir`, for Ollama's address | Prints the indexes and golden set compared, the totals, the ranks by question and the test against the current size; exits 0 once every index is scored, or 1 otherwise |
-| `python -m scripts.export_openapi` | `main` | `--check`, to write nothing and compare | Writes `create_app().openapi()` to `web/openapi.json` with sorted keys, two-space indents and a final newline; exits 0, or with `--check` 1 when the copy differs, naming the command to run. Needs the `api` extra |
+| `python -m scripts.export_openapi` | `main` | `--check`, to write nothing and compare | Writes `create_app(memory_answers=1).openapi()`, the schema with answers without the RFCs on, to `web/openapi.json` with sorted keys, two-space indents and a final newline; exits 0, or with `--check` 1 when the copy differs, naming the command to run. Needs the `api` extra |
 | `python -m scripts.count_tokens` | `main` | `--data-dir`; `--config-dir`, for Ollama's address and the Ollama answer model | Prints, for the embedding model and the Ollama answer model, the chunk with the most tokens, its length and the characters-per-token ratio; exits 0 once both have counted every chunk, or 1 otherwise |
 
 The `-m` scripts must be run from the repository root. The evaluation scripts also take `-v`, and
@@ -1755,7 +1781,10 @@ query never load it.
   `memory_answer_response(request_id, query_id, result) -> JSONResponse`: the bodies of the route
   for answers without the RFCs.
 - `error_response(request_id, status, code, message, **headers) -> JSONResponse` and
-  `answer_response(request_id, response) -> JSONResponse`: the two bodies, with `X-Request-ID`.
+  `answer_response(request_id, response, without_rfcs_url) -> JSONResponse`: the two bodies, with
+  `X-Request-ID`.
+- `MEMORY_ROUTE`, `"/api/query/{query_id}/without-rfcs"`, the route's path template, and
+  `memory_path(query_id) -> str`, that path for one answer's ID.
 - `invalid_reason(question) -> str | None`: the fixed message for a blank or over-long question.
 - The Pydantic models `Question`, `AnswerBody`, `CitationBody`, `TimingsBody`, `ErrorBody`,
   `ErrorDetail`, `MemoryAnswerBody`, `MemoryErrorBody`, `MemoryErrorDetail` and `Readiness`; the
@@ -2161,8 +2190,9 @@ Nothing imports it.
 
 ### `scripts/export_openapi.py`
 
-- `render_schema() -> str`: the schema of `create_app()` with its defaults, as JSON with sorted keys,
-  two-space indents and a final newline.
+- `render_schema() -> str`: the schema of `create_app(memory_answers=MEMORY_ANSWERS)`, with answers
+  without the RFCs on, as JSON with sorted keys, two-space indents and a final newline.
+  `MEMORY_ANSWERS` is 1: the limit isn't in the schema.
 - `main(argv=None) -> int`, `SCHEMA_COPY` (`web/openapi.json`), `REPO_ROOT` and `COMMAND`, the command
   the messages name.
 
@@ -2174,12 +2204,22 @@ Nothing imports it.
   `api/schema.d.ts`; `isAnswer(value)`, the type guard on a body; `canAsk(question)`, not blank and
   at most `MAX_QUESTION_CHARS` (500) code points, as `questionLength` counts them, the way Python
   counts; and `QUERY_URL` (`/api/query`).
+- `api/client.ts`, for answers without the RFCs: `withoutRfcsPath(answer) -> string | null`, the
+  answer's `without_rfcs_url` when it is found and the path is its own route;
+  `askWithoutRfcs(path, queryId) -> Promise<WithoutRfcsResult>`, which never rejects;
+  `WithoutRfcsResult`, one of `{kind: "memoryAnswer", answer}`, `ApiError` and `Unreachable`;
+  `MemoryAnswer`, the `MemoryAnswerBody` fields the page reads; and `isMemoryAnswer(value)`.
 - `App.tsx`: `App`, the page, and `WAITING_MESSAGE`.
 - `components/QuestionForm.tsx`: `QuestionForm({question, waiting, onChange, onAsk})`, with the
   characters-left hint from `HINT_FROM_CHARS_LEFT` (50) characters left.
 - `components/Answer.tsx`: `Answer({answer})` and `paragraphs(text)`, which splits at blank lines.
 - `components/Sources.tsx`: `Sources({citations})` and `sourceLabel(citation)`, the link text.
-- `components/ErrorNotice.tsx`: `ErrorNotice({failure})` and `UNREACHABLE_MESSAGE`.
+- `components/ErrorNotice.tsx`: `ErrorNotice({failure, heading})`, with `QUESTION_FAILED` as the
+  default heading, and `UNREACHABLE_MESSAGE`.
+- `components/WithoutRfcs.tsx`: `WithoutRfcs({comparison, busy, onAsk})`, the button and what it
+  brings back; `Comparison`, its `none`, `waiting` or `done` status; and the page's texts for it,
+  `ASK_WITHOUT_RFCS`, `WITHOUT_RFCS_WAITING`, `WITHOUT_RFCS_HEADING`, `WITHOUT_RFCS_NOTICE`,
+  `CUT_OFF_NOTE` and `WITHOUT_RFCS_FAILED`.
 - `examples.ts`: `EXAMPLES`, each an `Example` with a `kind` and a `question`.
 
 ## Key decisions
@@ -2231,6 +2271,7 @@ Nothing imports it.
 | A citation's link follows a rule from its RFC and section numbers and isn't stored, and its `obsolete` mark is the index's corpus-only status, read before the model is called | No rebuild, download or check at query time, and a fix to the rule needs no new index. 3,077 of the 3,264 sections open at the section, and the rest at the top of the document. The mark agrees with what status-aware ranking uses, and a failed read costs no paid call | The RFC Editor keeps `rfc<n>.html` and its `section-` and `appendix-` anchors, and the corpus holds the replacement of each obsolete RFC in it | New | - | [add-citation-links design](openspec/changes/archive/2026-12-15-add-citation-links/design.md) |
 | An answer without the RFCs has its own path, `answer_without_rfcs` and an API route that is off unless `rfc-serve --memory-answers N` turns it on, with found answers' questions and the count of at most N calls kept in the server process's memory | `query()` and what it sends stay as measured, removing the feature is deleting code, and the limit is exact without storage. One number is both the switch and the limit, and can't change while the server runs | One server process, a server that isn't public, and answers that are for information only. To be decided by step 6: ship or disable it | New | - | [add-answer-without-rfcs design](openspec/changes/archive/2026-12-15-add-answer-without-rfcs/design.md) |
 | The web page is served by `rfc-serve --web-dir` from a directory, not built into the wheel, behind a mount at `/` that never matches `/api`, with a content security policy of `'self'`; its API types are generated from a committed copy of the server's schema | The Python package stays free of Node, and step 7's image builds the page with Node and points the flag at it. One origin needs no CORS. Excluding `/api` keeps each route's 405 and the API's 404 body. The schema copy lets a Python test and the `web-quality` check catch drift between the page and the API | Starlette keeps matching routes in order with partial matches for a wrong method, `StaticFiles` keeps refusing paths that leave its directory, and a Vite build keeps needing no inline script | New | - | [add-web-page design](openspec/changes/archive/2026-12-15-add-web-page/design.md) |
+| Answers without the RFCs are offered through `without_rfcs_url` in every answer, the route's path for a found answer while they're on and `null` otherwise, and the page trusts the path only when it is the shown answer's own route | The page needs no knowledge of how the server was started, and the answer body has one shape in both modes, so one schema copy, exported with the route on, types the page. The server builds the path from the route's own template. Checking the path keeps the page from posting anywhere else | The page and the API keep sharing an origin with no path prefix, and the route keeps taking no body | New | - | [add-answers-without-rfcs-to-page design](openspec/changes/archive/2026-12-15-add-answers-without-rfcs-to-page/design.md) |
 
 ---
 

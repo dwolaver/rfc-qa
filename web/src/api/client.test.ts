@@ -1,7 +1,26 @@
 import { describe, expect, test } from "vitest";
 
-import { answer, citation, DECLINED, errorBody, ID, json, stubFetch } from "../test/responses";
-import { ask, canAsk, MAX_QUESTION_CHARS, QUERY_URL, questionLength } from "./client";
+import {
+  answer,
+  citation,
+  comparable,
+  DECLINED,
+  errorBody,
+  ID,
+  json,
+  MEMORY_PATH,
+  memoryAnswer,
+  stubFetch,
+} from "../test/responses";
+import {
+  ask,
+  askWithoutRfcs,
+  canAsk,
+  MAX_QUESTION_CHARS,
+  QUERY_URL,
+  questionLength,
+  withoutRfcsPath,
+} from "./client";
 
 describe("ask", () => {
   test("posts the question as JSON to the API on the page's own origin", async () => {
@@ -80,5 +99,111 @@ describe("canAsk", () => {
     expect(canAsk(emoji.repeat(501))).toBe(false);
     expect(canAsk("a".repeat(500))).toBe(true);
     expect(canAsk("a".repeat(501))).toBe(false);
+  });
+});
+
+describe("an answer's without_rfcs_url", () => {
+  test("is read as a string, null or missing", async () => {
+    for (const body of [comparable(), answer()]) {
+      stubFetch(json(body));
+      expect(await ask("q")).toEqual({ kind: "answer", answer: body });
+    }
+    const missing: Record<string, unknown> = { ...answer() };
+    delete missing.without_rfcs_url;
+    stubFetch(json(missing));
+    expect(await ask("q")).toEqual({ kind: "answer", answer: missing });
+  });
+
+  test("of another type makes the body not an answer", async () => {
+    stubFetch(json({ ...answer(), without_rfcs_url: 7 }));
+    expect(await ask("q")).toEqual({ kind: "unreachable" });
+  });
+});
+
+describe("withoutRfcsPath", () => {
+  test("gives the path for a found answer's own ID", () => {
+    expect(withoutRfcsPath(comparable())).toBe(MEMORY_PATH);
+    expect(MEMORY_PATH).toBe(`/api/query/${ID}/without-rfcs`);
+  });
+
+  test("gives nothing when the server offers none", () => {
+    expect(withoutRfcsPath(answer({ without_rfcs_url: null }))).toBeNull();
+    const missing = answer();
+    delete missing.without_rfcs_url;
+    expect(withoutRfcsPath(missing)).toBeNull();
+  });
+
+  test("gives nothing for a declined answer", () => {
+    expect(withoutRfcsPath({ ...DECLINED, without_rfcs_url: MEMORY_PATH })).toBeNull();
+  });
+
+  test.each([
+    "https://example.com/x",
+    `https://example.com${MEMORY_PATH}`,
+    "//example.com/api/query/x/without-rfcs",
+    "/elsewhere",
+    "/api/query/other/without-rfcs",
+    `${MEMORY_PATH}?question=x`,
+    `/api/query/${ID}/without-rfcs/`,
+    "",
+  ])("gives nothing for %j", (path) => {
+    expect(withoutRfcsPath(comparable({ without_rfcs_url: path }))).toBeNull();
+  });
+
+  test("encodes the ID as a path segment", () => {
+    const id = "a/b";
+    expect(withoutRfcsPath(comparable({ id, without_rfcs_url: "/api/query/a/b/without-rfcs" }))).toBeNull();
+    const path = "/api/query/a%2Fb/without-rfcs";
+    expect(withoutRfcsPath(comparable({ id, without_rfcs_url: path }))).toBe(path);
+  });
+});
+
+describe("askWithoutRfcs", () => {
+  test("posts to the path with no body", async () => {
+    const stub = stubFetch(json(memoryAnswer()));
+    await askWithoutRfcs(MEMORY_PATH, ID);
+    expect(stub).toHaveBeenCalledOnce();
+    const [url, init] = stub.mock.calls[0]!;
+    expect(url).toBe(MEMORY_PATH);
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeUndefined();
+  });
+
+  test("an answer without the RFCs", async () => {
+    const body = memoryAnswer({ cut_off: true });
+    stubFetch(json(body));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "memoryAnswer", answer: body });
+  });
+
+  test("an answer for another question", async () => {
+    stubFetch(json(memoryAnswer({ query_id: "0".repeat(32) })));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "unreachable" });
+  });
+
+  test("an answer missing cut_off", async () => {
+    const body: Record<string, unknown> = { ...memoryAnswer() };
+    delete body.cut_off;
+    stubFetch(json(body));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "unreachable" });
+  });
+
+  test.each([
+    [503, "MEMORY_LIMIT_REACHED", "The server has used up its answers without the RFCs."],
+    [404, "ANSWER_NOT_AVAILABLE", "There's no recent answer with that ID to compare."],
+    [503, "BUSY", "The server is busy. Try again in a moment."],
+  ])("an error body with status %i and code %s", async (status, code, message) => {
+    const stub = stubFetch(json(errorBody(code, message), status));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "apiError", id: ID, code, message });
+    expect(stub).toHaveBeenCalledOnce();
+  });
+
+  test("a proxy's HTML page", async () => {
+    stubFetch(new Response("<html><body>Bad gateway</body></html>", { status: 502 }));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "unreachable" });
+  });
+
+  test("a request that fails without a response", async () => {
+    stubFetch(new TypeError("Failed to fetch"));
+    expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "unreachable" });
   });
 });

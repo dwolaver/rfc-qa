@@ -781,7 +781,14 @@ def test_the_schema_describes_the_query(client):
     assert components["Question"]["required"] == ["question"]
     answer_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
     assert answer_ref.endswith("/AnswerBody")
-    assert set(components["AnswerBody"]["properties"]) == {"id", "found", "answer", "citations", "timings"}
+    assert set(components["AnswerBody"]["properties"]) == {
+        "id",
+        "found",
+        "answer",
+        "citations",
+        "timings",
+        "without_rfcs_url",
+    }
     assert set(components["TimingsBody"]["properties"]) == TIMING_FIELDS
     citation = components["CitationBody"]
     assert {"url", "obsolete"} <= set(citation["required"])
@@ -1579,6 +1586,52 @@ def test_a_joiner_has_its_own_deadline(make_client, site, request_log):
     assert late["id"] == starter.json()["id"]
     assert (late["outcome"], late["status"], late["question"]) == ("answered", 504, QUESTION)
     assert (late["prompt_tokens"], late["answer_tokens"]) == (19, 33)
+
+
+# The path in each answer
+
+
+def test_a_found_answer_carries_its_path(comparing):
+    body = ask(comparing, QUESTION).json()
+    assert body["found"] is True
+    assert body["without_rfcs_url"] == f"/api/query/{body['id']}/without-rfcs"
+
+
+def test_the_path_leads_to_the_answer_without_the_rfcs(comparing):
+    body = ask(comparing, QUESTION).json()
+    response = comparing.post(body["without_rfcs_url"])
+    assert response.status_code == 200
+    assert response.json()["query_id"] == body["id"]
+
+
+def test_a_declined_answer_has_no_path(comparing, site):
+    site.model.replies[OTHER] = {"found": False, "answer": "", "citations": []}
+    body = ask(comparing, OTHER).json()
+    assert body["found"] is False
+    assert body["without_rfcs_url"] is None
+
+
+@pytest.mark.parametrize("options", [{}, {"memory_answers": 0}])
+def test_a_found_answer_has_no_path_while_off(make_client, options):
+    body = ask(make_client(**options), QUESTION).json()
+    assert body["found"] is True
+    assert body["without_rfcs_url"] is None
+
+
+def test_the_path_does_not_reflect_the_limit(make_client):
+    client = make_client(memory_answers=1)
+    assert compare(client, found_id(client)).status_code == 200
+    body = ask(client, OTHER).json()
+    assert body["without_rfcs_url"] == f"/api/query/{body['id']}/without-rfcs"
+    assert error_of(client.post(body["without_rfcs_url"])) == USED_UP
+
+
+def test_the_schema_requires_the_path(client, comparing):
+    for schema in (client.get("/openapi.json").json(), comparing.get("/openapi.json").json()):
+        body = schema["components"]["schemas"]["AnswerBody"]
+        assert "without_rfcs_url" in body["required"]
+        types = {option.get("type") for option in body["properties"]["without_rfcs_url"]["anyOf"]}
+        assert types == {"string", "null"}
 
 
 # The limit, the slots and the deadline

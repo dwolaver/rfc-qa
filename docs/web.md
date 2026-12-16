@@ -16,6 +16,13 @@ the page needs no CORS.
   RFC in the corpus replaces is marked obsolete; a question that names that RFC can rightly cite it.
 - A question the RFCs don't answer, as a normal answer saying so.
 - An error's message, with the request's ID to quote when reporting a problem.
+- When the server offers it, a button under a found answer's sources that asks the same model the
+  same question without the RFCs, to compare. Its answer is labelled as unchecked and from memory
+  alone, with no sources. It's shown as plain text, with its line breaks, so any Markdown in it shows
+  as written. If the model stopped at its length limit, the page says so. The button appears only
+  when the answer carries a `without_rfcs_url` for its own ID, which the server gives only with
+  [`--memory-answers`](api.md#answers-without-the-rfcs) above 0, and it goes away once the answer is
+  shown.
 
 ## Serving the built page
 
@@ -53,6 +60,10 @@ Then open `http://127.0.0.1:5173`. Vite reloads the page as you edit it, and pas
 `/api` to `rfc-serve` on `http://127.0.0.1:8000`. Each question asked this way is a real model call,
 so it may be paid. The page's tests never call a model or the server.
 
+The button for the answer without the RFCs appears only when the server runs with
+`--memory-answers`, for example `rfc-serve --memory-answers 5`. Each new answer it makes is another
+model call, which is paid with Anthropic as the provider, up to that many in one run of the server.
+
 | Command, in `web/` | What it does |
 | --- | --- |
 | `npm run dev` | Serves the page for development, on `http://127.0.0.1:5173` |
@@ -79,7 +90,11 @@ cd web && npm run gen:api
 ```
 
 The first writes `web/openapi.json` from the server's schema, and the second generates the page's
-types from it. The Python tests fail when the copy is out of date, and CI's `web-quality` check fails
+types from it. The copy is the schema the server publishes with
+[answers without the RFCs](api.md#answers-without-the-rfcs) switched on, so that the page has types
+for their route and its errors. It's the default schema plus that route: every answer carries
+`without_rfcs_url` either way, and a test checks that the default schema is the copy without the
+route. The Python tests fail when the copy is out of date, and CI's `web-quality` check fails
 when the types are, so the page can't fall behind the API unnoticed.
 
 ## Versions

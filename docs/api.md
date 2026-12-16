@@ -110,7 +110,8 @@ An answer has status 200. This one is an example, with its answer shortened:
     "generation_ms": 1950,
     "prompt_tokens": 2183,
     "answer_tokens": 95
-  }
+  },
+  "without_rfcs_url": null
 }
 ```
 
@@ -131,6 +132,10 @@ RFC by name, so a marked source isn't necessarily a wrong one.
 embedding the question, and `generation_ms` and the token counts are the answer model's. A figure
 that wasn't measured is `null`.
 
+`without_rfcs_url` is always there. It's the path to post to for the same question's
+[answer without the RFCs](#answers-without-the-rfcs), or `null` when there is none: the server runs
+without `--memory-answers`, as in this example, or the answer wasn't found.
+
 A question the indexed RFCs don't answer isn't an error. It also has status 200, with `found` false,
 the answer `The indexed RFCs don't answer this question.` and no citations:
 
@@ -140,7 +145,8 @@ the answer `The indexed RFCs don't answer this question.` and no citations:
   "found": false,
   "answer": "The indexed RFCs don't answer this question.",
   "citations": [],
-  "timings": {"total_ms": 1480, "retrieval_ms": 170, "generation_ms": 1300, "prompt_tokens": 2051, "answer_tokens": 12}
+  "timings": {"total_ms": 1480, "retrieval_ms": 170, "generation_ms": 1300, "prompt_tokens": 2051, "answer_tokens": 12},
+  "without_rfcs_url": null
 }
 ```
 
@@ -157,7 +163,12 @@ they may be wrong.** They can be off-topic or hold markup too, as the model has 
 so show them as text, never as HTML.
 
 They are off by default. Then the route doesn't exist (404 `NOT_FOUND`), the schema doesn't have it,
-and the server remembers no question.
+the server remembers no question, and every answer's `without_rfcs_url` is `null`.
+
+While they're on, a found answer's `without_rfcs_url` is the path of its route,
+`/api/query/<id>/without-rfcs`. Post to that path rather than building it. It doesn't say whether
+the limit is used up, because an answer already made is returned again at no cost: a post after the
+limit gets [`MEMORY_LIMIT_REACHED`](#errors-of-this-route).
 
 ### Comparing by hand
 
@@ -170,7 +181,7 @@ rfc-serve --memory-answers 5
 With Anthropic as the provider, every question and every new answer without the RFCs is a paid call.
 The server's process needs the key for as long as it runs, so stop the server when you've finished.
 
-Ask a question, and copy the `id` from a response whose `found` is true:
+Ask a question, and copy the `without_rfcs_url` from a response whose `found` is true:
 
 ```
 curl -s http://127.0.0.1:8000/api/query \
@@ -178,7 +189,7 @@ curl -s http://127.0.0.1:8000/api/query \
   -d '{"question": "What does a 404 status code mean?"}'
 ```
 
-Within 15 minutes, post to that ID's route, with no body:
+Within 15 minutes, post to that path, with no body:
 
 ```
 curl -s -X POST http://127.0.0.1:8000/api/query/5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f/without-rfcs

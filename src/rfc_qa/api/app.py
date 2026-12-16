@@ -141,13 +141,16 @@ class TimingsBody(BaseModel):
 
 
 class AnswerBody(BaseModel):
-    """An answer, or a question the indexed RFCs don't answer (``found`` false)."""
+    """An answer, or a question the indexed RFCs don't answer (``found`` false). ``without_rfcs_url``
+    is the path to post to for this question's answer without the RFCs, or ``null`` when there is
+    none: the server has them switched off, or the answer wasn't found."""
 
     id: str
     found: bool
     answer: str
     citations: list[CitationBody]
     timings: TimingsBody
+    without_rfcs_url: str | None
 
 
 class ErrorDetail(BaseModel):
@@ -315,7 +318,15 @@ def memory_answer_response(request_id: str, query_id: str, result: MemoryAnswer)
     return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
 
 
-def answer_response(request_id: str, response: QueryResponse) -> JSONResponse:
+MEMORY_ROUTE = "/api/query/{query_id}/without-rfcs"
+
+
+def memory_path(query_id: str) -> str:
+    """The path of the route for an answer without the RFCs, for one answer's ID."""
+    return MEMORY_ROUTE.format(query_id=query_id)
+
+
+def answer_response(request_id: str, response: QueryResponse, without_rfcs_url: str | None) -> JSONResponse:
     body = AnswerBody(
         id=request_id,
         found=bool(response.found),
@@ -333,6 +344,7 @@ def answer_response(request_id: str, response: QueryResponse) -> JSONResponse:
             for c in response.citations
         ],
         timings=_timings_body(response.timings),
+        without_rfcs_url=without_rfcs_url,
     )
     return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
 
@@ -757,11 +769,12 @@ def create_app(
 
         if response.success:
             log_request(request_id, request, 200, outcome(response), question=question, response=response)
-            answer = answer_response(request_id, response)
             # Only here, so that a declined answer, a failure or a late answer is never remembered.
+            without_rfcs_url = None
             if recent is not None and response.found:
                 recent.remember(request_id, question)
-            return answer
+                without_rfcs_url = memory_path(request_id)
+            return answer_response(request_id, response, without_rfcs_url)
         code = response.error_code or QueryErrorCode.CONFIG_INVALID
         status, message = QUERY_ERRORS[code]
         log_request(request_id, request, status, "failed", question=question, response=response)
@@ -772,9 +785,7 @@ def create_app(
             status: {"model": MemoryErrorBody} for status in (400, 404, 500, 502, 503, 504)
         }
 
-        @app.post(
-            "/api/query/{query_id}/without-rfcs", response_model=MemoryAnswerBody, responses=memory_errors
-        )
+        @app.post(MEMORY_ROUTE, response_model=MemoryAnswerBody, responses=memory_errors)
         async def ask_without_rfcs(query_id: str, request: Request) -> JSONResponse:
             """Answer an earlier found answer's question from the model's memory alone, for information.
 
