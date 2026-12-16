@@ -253,11 +253,39 @@ each depends on the ones before it:
    neither retrieval, chunking nor the answer model or its prompt, so
    [the v0.5.0 baseline](baselines.md#v050) still stands.
 
-## Steps 7 to 10: deploying, then an MCP server
+## Step 7: Docker
 
-These steps deploy the page and the API, watch them, then open the service to MCP clients:
+Step 7 puts the page, the API and everything a question needs, apart from Anthropic, in one image.
+It was scoped on 2026-12-16:
 
-- **Step 7, Docker**, one image: Node builds the page, and the Python image serves it with the API.
+- **One private image:** the page built with Node, the package at locked versions, the index, and
+  Ollama, for the CPU only, with `embeddinggemma`'s weights. It's private because it holds the
+  RFCs' text and the model's weights, which have redistribution terms of their own. The Dockerfile
+  and the site are public. Letting others pull the image isn't a goal.
+- **The index is built before the image,** where there's a GPU, and copied in. The build fails
+  unless the weights' digest is the one the index records. Queries embed on the CPU, and nothing is
+  downloaded when the container runs.
+- **Its defaults:** `linux/amd64` only; a user other than root; the key passed only when the
+  container runs; Ollama reachable only inside the container; the model loaded before serving and
+  kept loaded; the container stops if either process dies; `/healthz` for liveness and `/readyz`
+  for readiness; port 8000 published on `127.0.0.1` until step 8's guardrails exist; no local
+  answer model; and answers without the RFCs off.
+
+Its changes are in this order, because each depends on the ones before it:
+
+1. **Pin the runtime dependencies** (complete): every package the server needs, at an exact
+   version in `requirements.txt`, so that the image runs what the tests ran.
+2. **The image,** starting with proof that Ollama works without its GPU libraries. CI builds it
+   with an index of the test fixtures, runs it with no internet beside a fake Anthropic, and never
+   publishes, uploads or caches it.
+3. **One browser test** against that image: a visitor asks a question and sees a linked source.
+4. **A release,** v0.7.0, with the golden set's retrieval scored inside the image built with the
+   real index, where hit@5 is expected to match the v0.5.0 baseline's 61/80.
+
+## Steps 8 to 10: deploying, then an MCP server
+
+These steps deploy the image, watch it, then open the service to MCP clients:
+
 - **Step 8, Cloud + CD**, to two big-name providers. One serves the public link, which goes in this
   project's README. CD also deploys to the other, to prove the system runs there, without keeping it
   public.
@@ -303,6 +331,10 @@ Each of these is decided by the step it names, so that none is forgotten:
   cost, if the public server turns them on, since they follow no rules and can be used as open chat.
 - **By step 8: when CD deploys,** on a release tag or on each merge to `main`, and how CI
   authenticates to each cloud.
+- **By step 8: how CD gets the index.** It can't be in git, a GitHub release or an Actions cache,
+  which are public with this repository, and building it on a CPU takes an estimated 15 to 40
+  minutes and gives an index that hasn't been scored.
+- **By step 8: Arm.** The image is `linux/amd64` only, unless a provider makes Arm worth building.
 - **By step 8: the link's address:** the provider's own URL or a custom domain.
 - **By step 8: the question in the request log.** `rfc-serve`'s request log records each visitor's
   question as they typed it, which helps in reading the first logs but keeps what the public types.

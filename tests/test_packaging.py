@@ -1,9 +1,12 @@
 import importlib
 import os
 import re
+import tomllib
 from importlib import metadata
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from rfc_qa import paths
 from tests.conftest import REPO_ROOT
@@ -165,3 +168,68 @@ def test_the_comment_check_finds_uncommented_lines(text, missing):
 )
 def test_stage_modules_import_from_their_subpackages(module):
     importlib.import_module(module)
+
+
+# --- The runtime lock ---
+
+
+def _locked():
+    """Return the lock's entries by package. A universal lock can give a package several, by marker."""
+    with open(os.path.join(REPO_ROOT, "requirements.txt"), encoding="utf-8") as lock:
+        lines = [line.split("#")[0].strip() for line in lock]
+    locked: dict[str, list[Requirement]] = {}
+    for requirement in map(Requirement, filter(None, lines)):
+        specifiers = list(requirement.specifier)
+        exact = len(specifiers) == 1 and specifiers[0].operator == "==" and "*" not in specifiers[0].version
+        assert exact, f"requirements.txt must give one exact version: {requirement}"
+        locked.setdefault(canonicalize_name(requirement.name), []).append(requirement)
+    return locked
+
+
+def test_the_lock_has_every_declared_dependency_within_its_range():
+    with open(os.path.join(REPO_ROOT, "pyproject.toml"), "rb") as file:
+        project = tomllib.load(file)["project"]
+    locked = _locked()
+    problems = []
+    for text in project["dependencies"] + project["optional-dependencies"]["api"]:
+        declared = Requirement(text)
+        name = canonicalize_name(declared.name)
+        if name not in locked:
+            problems.append(f"{name} isn't locked")
+        for entry in locked.get(name, []):
+            (pin,) = entry.specifier
+            if not declared.specifier.contains(pin.version):
+                problems.append(f"{name} is locked at {pin.version}, outside {declared.specifier}")
+    assert not problems, "; ".join(problems) + ". See Dependencies in CONTRIBUTING.md."
+
+
+def test_every_runtime_package_is_installed_at_its_locked_version():
+    try:
+        metadata.distribution("rfc-qa")
+    except metadata.PackageNotFoundError:
+        pytest.skip("rfc-qa is not installed; run pip install -r requirements-dev.txt")
+    locked = _locked()
+    problems = set()
+    to_visit, visited = [("rfc-qa", "api")], set()
+    while to_visit:
+        package, extra = to_visit.pop()
+        if (package, extra) in visited:
+            continue
+        visited.add((package, extra))
+        for text in metadata.distribution(package).requires or []:
+            needed = Requirement(text)
+            if needed.marker and not any(needed.marker.evaluate({"extra": e}) for e in {"", extra}):
+                continue
+            name = canonicalize_name(needed.name)
+            pins = [entry for entry in locked.get(name, []) if not entry.marker or entry.marker.evaluate()]
+            if not pins:
+                problems.add(f"{name} isn't locked")
+            try:
+                installed = metadata.version(name)
+            except metadata.PackageNotFoundError:
+                problems.add(f"{name} isn't installed")
+                continue
+            if pins and not any(entry.specifier.contains(installed, prereleases=True) for entry in pins):
+                problems.add(f"{name} {installed} is installed, not the locked {pins[0].specifier}")
+            to_visit.extend((name, e) for e in needed.extras | {""})
+    assert not problems, "; ".join(sorted(problems)) + ". See Dependencies in CONTRIBUTING.md."

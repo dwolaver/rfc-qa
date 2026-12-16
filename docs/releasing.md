@@ -2,9 +2,9 @@
 
 [Back to README](../README.md)
 
-A release checks `ARCHITECTURE.md` for drift, updates the changelog, sets the version, and goes
-through a pull request like any other change. The tag and the GitHub release come after the merge.
-The steps below use `v0.2.0` as the example version.
+A release upgrades the dependency lock, checks `ARCHITECTURE.md` for drift, updates the changelog,
+sets the version, and goes through a pull request like any other change. The tag and the GitHub
+release come after the merge. The steps below use `v0.2.0` as the example version.
 
 ## Steps
 
@@ -15,7 +15,21 @@ The steps below use `v0.2.0` as the example version.
    git checkout -b release/v0.2.0
    ```
 
-2. **Check `ARCHITECTURE.md` for drift**, as described in [Checking
+2. **Upgrade the dependency lock** with [uv](https://docs.astral.sh/uv/), then install it and run
+   the tests, in the virtual environment:
+
+   ```
+   uv pip compile pyproject.toml --extra api --universal --python-version 3.12 --no-annotate \
+     --custom-compile-command "see CONTRIBUTING.md" -o requirements.txt --upgrade
+   pip install -r requirements-dev.txt
+   RFC_QA_INSTALL_TESTS=1 pytest
+   ```
+
+   If an upgrade breaks the tests, hold that package back, to upgrade in a change of its own: run
+   the first command again with `--upgrade-package 'NAME==OLD_VERSION'` in place of `--upgrade`,
+   then install and test again. Review the diff and commit the lock to the release branch.
+
+3. **Check `ARCHITECTURE.md` for drift**, as described in [Checking
    ARCHITECTURE.md](#checking-architecturemd) below. In Claude Code, on the release branch, run:
 
    ```
@@ -26,20 +40,20 @@ The steps below use `v0.2.0` as the example version.
    need a pull request of its own: it merges to `main` with the changelog and the version, in the
    release pull request.
 
-3. **Turn `[Unreleased]` into the release** in [`CHANGELOG.md`](../CHANGELOG.md):
+4. **Turn `[Unreleased]` into the release** in [`CHANGELOG.md`](../CHANGELOG.md):
    - rename the `## [Unreleased]` heading to `## [0.2.0] - <today's date>`, in `YYYY-MM-DD` form;
    - add a new, empty `## [Unreleased]` above it;
    - at the bottom, point the `[Unreleased]` link at `v0.2.0...HEAD`, and add a `[0.2.0]` link
      comparing the previous tag with `v0.2.0`.
 
-4. **Set the version** in `pyproject.toml`: `version = "0.2.0"`. The wheel name in
+5. **Set the version** in `pyproject.toml`: `version = "0.2.0"`. The wheel name in
    [Installing](usage.md#installing) follows it.
 
-5. **Open a pull request** from the release branch. It doesn't change an OpenSpec change, so
+6. **Open a pull request** from the release branch. It doesn't change an OpenSpec change, so
    `archive-check` passes, and the other checks have to pass as for any change. The owner reviews
    and merges it.
 
-6. **Tag the merge on `main`**, after the merge:
+7. **Tag the merge on `main`**, after the merge:
 
    ```
    git checkout main && git pull
@@ -47,7 +61,7 @@ The steps below use `v0.2.0` as the example version.
    git push origin v0.2.0
    ```
 
-7. **Publish the GitHub release**, with the version's changelog section as its notes. v0.1.0 was
+8. **Publish the GitHub release**, with the version's changelog section as its notes. v0.1.0 was
    published as a pre-release, and `--prerelease` keeps that while the version is below 1.0:
 
    ```

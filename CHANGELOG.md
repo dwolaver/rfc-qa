@@ -14,6 +14,13 @@ All notable changes to this project are recorded here. The format follows
 
 - The [roadmap](docs/roadmap.md) replaces step 10, optional Kubernetes, with an MCP server that
   uses the RFC QA service, and lists the decisions that server needs.
+- Development installs and CI use an exact version of every runtime package, from `requirements.txt`,
+  and the tests fail when it's incomplete or out of step. After pulling, run
+  `pip install -r requirements-dev.txt` again. [Contributing](CONTRIBUTING.md#dependencies) explains
+  how to upgrade a package, and each release upgrades them all. Installing the package still accepts
+  ranges of versions.
+- The [roadmap](docs/roadmap.md#step-7-docker) describes step 7's image, one private image with the
+  index, Ollama and the embedding model inside, and the step's four changes.
 
 ## [0.6.0] - 2026-12-15
 
