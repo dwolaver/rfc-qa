@@ -824,6 +824,11 @@ def _run(data_dir, golden, *variants):
     )
 
 
+def _without_timings(section):
+    """A comparison table with its ms/question column blanked: the only numbers with one decimal."""
+    return re.sub(r"(?<= )\d+\.\d(?= |$)", "<ms>", section, flags=re.M)
+
+
 def _section(out, name):
     """The lines of one ranking's section in the output."""
     return out.split(f"== {name} ==\n", 1)[1].split("\n== ", 1)[0]
@@ -913,7 +918,8 @@ def test_a_rerun_reuses_the_chunk_vectors(ollama, data_dir, golden, capsys):
     second = capsys.readouterr().out
     assert all(texts[0].startswith("search_query: ") for _, texts in ollama.embeds)
     assert "reused from the cache" in second
-    assert _section(second, "Comparison") == _section(first, "Comparison")
+    # The scores must match. The time to embed a question is measured each run, so it's left out.
+    assert _without_timings(_section(second, "Comparison")) == _without_timings(_section(first, "Comparison"))
 
 
 def test_a_missing_model_stops_before_embedding(ollama, data_dir, golden, capsys):
