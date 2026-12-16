@@ -234,6 +234,25 @@ def list_sections(path: str) -> set[tuple[int, str]]:
     return {(int(number), str(section)) for number, section in rows}
 
 
+def list_rfcs(path: str) -> list[tuple[int, str, str]]:
+    """Return ``(rfc_number, rfc_title, family)`` for each RFC with at least one chunk in the index,
+    in ascending order of number.
+
+    Raises :class:`~rfc_qa.errors.IndexUnavailableError` if the index is missing or can't be read.
+    """
+    connection = _connect_read_only(path)
+    try:
+        rows = connection.execute(
+            "SELECT rfc_number, MIN(rfc_title), MIN(family) FROM chunks"
+            " GROUP BY rfc_number ORDER BY rfc_number"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise _unreadable("read", path, exc) from exc
+    finally:
+        connection.close()
+    return [(int(number), str(title), str(family)) for number, title, family in rows]
+
+
 def read_section_texts(path: str) -> dict[tuple[int, str], str]:
     """Return each section's text, keyed by ``(rfc_number, section_number)``.
 

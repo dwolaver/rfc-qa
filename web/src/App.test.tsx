@@ -2,7 +2,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 
-import { App, WAITING_MESSAGE } from "./App";
+import indexHtml from "../index.html?raw";
+import { App, PAGE_TITLE, WAITING_MESSAGE } from "./App";
 import { UNREACHABLE_MESSAGE } from "./components/ErrorNotice";
 import { EXAMPLES } from "./examples";
 import { ASK_WITHOUT_RFCS, WITHOUT_RFCS_HEADING, WITHOUT_RFCS_WAITING } from "./components/WithoutRfcs";
@@ -16,6 +17,7 @@ import {
   json,
   MEMORY_PATH,
   memoryAnswer,
+  stubCorpus,
   stubFetch,
 } from "./test/responses";
 
@@ -30,7 +32,17 @@ async function askTyped(question = "What does a 404 status code mean?") {
 
 test("the page has its heading", () => {
   render(<App />);
-  expect(screen.getByRole("heading", { level: 1, name: "rfc-qa" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "RFC Answer Service" })).toBeInTheDocument();
+  expect(PAGE_TITLE).toBe("RFC Answer Service");
+});
+
+test("the document is titled with the page's name", () => {
+  expect(indexHtml).toContain(`<title>${PAGE_TITLE}</title>`);
+});
+
+test("the intro says what the page answers from", () => {
+  render(<App />);
+  expect(screen.getByText(/Ask a question about the Internet's protocol standards, the RFCs/)).toBeVisible();
 });
 
 test("the page says that answers can be wrong before anything is asked", () => {
@@ -261,5 +273,45 @@ describe("the answer without the RFCs", () => {
     await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
     expect(await within(result()).findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
     expect(within(result()).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
+  });
+});
+
+describe("the corpus", () => {
+  const summary = () => screen.queryByText(/^Answers come from/);
+
+  test("its summary appears before the question box", async () => {
+    stubFetch();
+    render(<App />);
+    const line = await screen.findByText("Answers come from 3 RFCs on HTTP and TCP.");
+    expect(line.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Which RFCs?")).toBeInTheDocument();
+  });
+
+  test("nothing shows while it loads, and a question can be asked", async () => {
+    stubCorpus("hold");
+    stubFetch(json(answer()));
+    render(<App />);
+    expect(summary()).toBeNull();
+    await askTyped();
+    expect(await within(result()).findByRole("heading", { name: "Answer" })).toBeInTheDocument();
+    expect(summary()).toBeNull();
+  });
+
+  test.each([
+    [
+      "INDEX_UNAVAILABLE",
+      json(errorBody("INDEX_UNAVAILABLE", "The RFC index isn't available right now. Try again later."), 503),
+    ],
+    ["a body that isn't a corpus", json({ id: ID })],
+    ["a network failure", new TypeError("Failed to fetch")],
+  ])("after %s, nothing shows, no error, and asking works", async (_name, response) => {
+    stubCorpus(response);
+    stubFetch(json(answer()));
+    render(<App />);
+    await askTyped();
+    expect(await within(result()).findByRole("heading", { name: "Answer" })).toBeInTheDocument();
+    expect(summary()).toBeNull();
+    expect(screen.queryByText("Which RFCs?")).toBeNull();
+    expect(screen.queryByText(/isn't available/)).toBeNull();
   });
 });

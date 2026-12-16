@@ -2,13 +2,18 @@
 
 [Back to README](../README.md)
 
-The web page lets a visitor ask the indexed RFCs a question in a browser, and read the answer with
-links to the sections it comes from. It's a single page in React with TypeScript, built with Vite,
+The web page, titled "RFC Answer Service", lets a visitor ask the indexed RFCs a question in a
+browser, and read the answer with links to the sections it comes from. It's a single page in React with TypeScript, built with Vite,
 in `web/`. `rfc-serve` serves the built page beside [the HTTP API](api.md), on the same address, so
 the page needs no CORS.
 
 ## What the page shows
 
+- What the answers come from: a line such as "Answers come from 59 RFCs on HTTP, TCP and TLS.", and
+  under it a closed "Which RFCs?" list of the RFCs by family. Each RFC links to its page at the RFC
+  Editor, and an obsolete one names the RFCs in the corpus that replace it. The page reads the list
+  from [`/api/corpus`](api.md#the-corpus) as it opens, so it's the index the server uses. If the list
+  can't be read, the page leaves out both and works as before.
 - A question box, with four example questions from the golden set to try.
 - The answer, as plain text. It's written by a language model from the indexed RFCs and can be
   wrong, as the page says.

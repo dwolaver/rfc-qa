@@ -1,7 +1,7 @@
 // Bodies and a fetch stub for the page's tests. No test reaches a server or a model.
 import { vi } from "vitest";
 
-import type { Answer, Citation, MemoryAnswer } from "../api/client";
+import type { Answer, Citation, CorpusRfc, MemoryAnswer } from "../api/client";
 
 export const ID = "5f0c3a9e2b7d4c1e8a6f9b2d4e7c1a3f";
 
@@ -80,6 +80,36 @@ export function json(body: unknown, status = 200, headers: Record<string, string
   });
 }
 
+// The page asks for the corpus as it opens. The stubs below answer that request apart, from
+// `corpusFetch`, so a test's queued responses go to its own requests, and `stub.mock.calls` holds only
+// those. A test changes the corpus's answer with stubCorpus().
+const CORPUS_PATH = "/api/corpus";
+
+export const corpusFetch = vi.fn<typeof fetch>();
+
+/** Answer the page's corpus request with `response`, or never, for "hold". */
+export function stubCorpus(response: Response | Error | "hold") {
+  corpusFetch.mockReset();
+  if (response === "hold") {
+    corpusFetch.mockReturnValue(new Promise<Response>(() => undefined));
+  } else if (response instanceof Error) {
+    corpusFetch.mockRejectedValue(response);
+  } else {
+    corpusFetch.mockImplementation(() => Promise.resolve(response.clone()));
+  }
+}
+
+/** The default for each test: the small corpus. */
+export function resetCorpus() {
+  stubCorpus(json(corpusBody()));
+}
+
+function install(stub: ReturnType<typeof vi.fn<typeof fetch>>) {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    input === CORPUS_PATH ? corpusFetch(input, init) : stub(input, init),
+  );
+}
+
 /** Replace fetch with a stub that gives each response in turn, and return the stub. */
 export function stubFetch(...responses: (Response | Error)[]) {
   const stub = vi.fn<typeof fetch>();
@@ -90,7 +120,7 @@ export function stubFetch(...responses: (Response | Error)[]) {
       stub.mockResolvedValueOnce(response);
     }
   }
-  vi.stubGlobal("fetch", stub);
+  install(stub);
   return stub;
 }
 
@@ -101,6 +131,29 @@ export function holdFetch() {
     release = resolve;
   });
   const stub = vi.fn<typeof fetch>().mockReturnValue(pending);
-  vi.stubGlobal("fetch", stub);
+  install(stub);
   return { stub, release: (response: Response) => release(response) };
+}
+
+export function corpusRfc(overrides: Partial<CorpusRfc> = {}): CorpusRfc {
+  const number = overrides.number ?? 9110;
+  return {
+    number,
+    title: "HTTP Semantics",
+    family: "http",
+    url: `https://www.rfc-editor.org/rfc/rfc${number}.html`,
+    obsoleted_by: [],
+    ...overrides,
+  };
+}
+
+/** A small corpus in two families, with one obsolete RFC. */
+export const CORPUS = [
+  corpusRfc({ number: 793, title: "Transmission Control Protocol", family: "tcp", obsoleted_by: [9293] }),
+  corpusRfc({ number: 9110, title: "HTTP Semantics", family: "http" }),
+  corpusRfc({ number: 9293, title: "Transmission Control Protocol (TCP)", family: "tcp" }),
+];
+
+export function corpusBody(rfcs: CorpusRfc[] = CORPUS) {
+  return { id: ID, rfcs };
 }

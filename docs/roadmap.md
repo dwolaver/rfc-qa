@@ -242,7 +242,13 @@ each depends on the ones before it:
    when the server runs without `--memory-answers` or the answer wasn't found. It doesn't reflect
    the limit, since an answer already made is returned again at no cost. The route stays off by
    default, and its real spending cap is one of step 8's guardrails.
-3. **A release**, v0.6.0.
+3. **The corpus and the page's name** (complete). A visitor couldn't tell which RFCs "the indexed
+   RFCs" were, so the page now says, under the intro: "Answers come from 59 RFCs on HTTP, TCP and
+   TLS.", with a closed "Which RFCs?" list by family, each RFC linked and an obsolete one naming its
+   replacements. It reads the list from a new route, `GET /api/corpus`, which reads the index the
+   server uses on each request and calls no model. The page is now called "RFC Answer Service"; the
+   project, the package and the commands keep the name rfc-qa.
+4. **A release**, v0.6.0.
 
 ## Steps 7 to 10: deploying
 

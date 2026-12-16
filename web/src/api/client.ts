@@ -13,6 +13,9 @@ export type Answer = Pick<Schemas["AnswerBody"], "id" | "found" | "answer" | "ci
   without_rfcs_url?: Schemas["AnswerBody"]["without_rfcs_url"];
 };
 
+/** An RFC in the corpus: its number, title, family, link, and the corpus RFCs that obsolete it. */
+export type CorpusRfc = Schemas["CorpusRfcBody"];
+
 /** The fields of an answer without the RFCs the page reads. */
 export type MemoryAnswer = Pick<Schemas["MemoryAnswerBody"], "id" | "query_id" | "answer" | "cut_off">;
 
@@ -23,6 +26,7 @@ export type AskResult = { kind: "answer"; answer: Answer } | ApiError | Unreacha
 export type WithoutRfcsResult = { kind: "memoryAnswer"; answer: MemoryAnswer } | ApiError | Unreachable;
 
 export const QUERY_URL = "/api/query";
+export const CORPUS_URL = "/api/corpus";
 /** The API's limit on a question, counted as Python counts it: in code points. */
 export const MAX_QUESTION_CHARS = 500;
 
@@ -74,6 +78,29 @@ export async function ask(question: string): Promise<AskResult> {
     return { kind: "answer", answer: response.body };
   }
   return apiError(response) ?? UNREACHABLE;
+}
+
+/**
+ * The RFCs the server answers from, or `null` when they can't be had: no response, an error, or a
+ * body that isn't a corpus. Never rejects; the page leaves the corpus out on `null`.
+ */
+export async function fetchCorpus(signal?: AbortSignal): Promise<CorpusRfc[] | null> {
+  let response: Response;
+  try {
+    response = await fetch(CORPUS_URL, { headers: { Accept: "application/json" }, signal });
+  } catch {
+    return null;
+  }
+  if (!response.ok) {
+    return null;
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+  return isCorpus(body) ? body.rfcs : null;
 }
 
 /**
@@ -130,6 +157,22 @@ export function isAnswer(value: unknown): value is Answer {
       value.without_rfcs_url === null ||
       typeof value.without_rfcs_url === "string")
   );
+}
+
+function isCorpusRfc(value: unknown): value is CorpusRfc {
+  return (
+    isRecord(value) &&
+    typeof value.number === "number" &&
+    typeof value.title === "string" &&
+    typeof value.family === "string" &&
+    typeof value.url === "string" &&
+    Array.isArray(value.obsoleted_by) &&
+    value.obsoleted_by.every((number) => typeof number === "number")
+  );
+}
+
+export function isCorpus(value: unknown): value is { id: string; rfcs: CorpusRfc[] } {
+  return isRecord(value) && Array.isArray(value.rfcs) && value.rfcs.every(isCorpusRfc);
 }
 
 export function isMemoryAnswer(value: unknown): value is MemoryAnswer {

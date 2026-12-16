@@ -364,13 +364,18 @@ def budget_error(config: QueryConfig, max_chunk_chars: int) -> str | None:
     )
 
 
+def rfc_url(rfc_number: int) -> str:
+    """The link to an RFC's page at the RFC Editor, worked out without the network."""
+    return _RFC_PAGE.format(rfc_number)
+
+
 def citation_url(rfc_number: int, section_number: str) -> str:
     """The link to a section of an RFC at the RFC Editor, worked out without the network.
 
     It opens at a numbered section or an appendix, and at the top of the document for any other
     section, or where an early RFC's page has no anchor for the section.
     """
-    page = _RFC_PAGE.format(rfc_number)
+    page = rfc_url(rfc_number)
     if _NUMBERED_SECTION.fullmatch(section_number):
         return f"{page}#section-{section_number}"
     if _APPENDIX.fullmatch(section_number):
