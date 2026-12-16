@@ -1,0 +1,554 @@
+"""The container image as it runs: the scenarios of the container-image spec that need a running
+container or the image's files.
+
+Skipped unless ``RFC_QA_IMAGE`` names an image built from the Dockerfile, as CI's ``image`` job does
+with a fixture index. Every container runs on an internal Docker network, with no internet and no
+published port, beside a fake Anthropic (``tests/fake_anthropic.py``) and a client container, both
+run on the image's own Python. No test makes a paid call or needs the real index.
+"""
+
+import json
+import os
+import re
+import subprocess
+import time
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import REPO_ROOT
+
+IMAGE = os.environ.get("RFC_QA_IMAGE", "")
+pytestmark = pytest.mark.skipif(not IMAGE, reason="set RFC_QA_IMAGE to an image built from the Dockerfile")
+
+FAKE_ANTHROPIC = Path(REPO_ROOT) / "tests" / "fake_anthropic.py"
+DIGEST = "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1"
+QUESTION = "How does TCP open a connection with a three-way handshake?"
+# How long a container may take to load the model and serve, on a slow CI runner.
+START_SECONDS = 120
+# What the supervisor allows the server after a stop, and the documented stop timeout.
+STOP_SECONDS = 40
+THREADS = re.compile(r"threadpool init, n_threads = (\d+)")
+# The licence files Ollama's v0.40.12 archive puts beside its libraries.
+OLLAMA_LICENCES = {
+    "CPP_HTTPLIB_LICENSE",
+    "DLPACK_LICENSE",
+    "FMT_LICENSE",
+    "GO_LICENSE",
+    "LLAMA_CPP_LICENSE",
+    "LLAMA_CPP_VENDORS_LICENSE",
+    "MLX_C_LICENSE",
+    "MLX_LICENSE",
+    "PICOJSON_LICENSE",
+    "XGRAMMAR_LICENSE",
+    "XGRAMMAR_NOTICE",
+}
+
+
+def docker(*args: str, check: bool = True, timeout: float = 300) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check, timeout=timeout)
+
+
+def python_in_image(code: str, *args: str) -> str:
+    """Run ``code`` with the image's Python in a fresh container, with no network, and return its output."""
+    result = docker("run", "--rm", "--network", "none", "--entrypoint", "python3", IMAGE, "-c", code, *args)
+    return result.stdout
+
+
+class Container:
+    """One container of the image, on the test network."""
+
+    def __init__(self, network: str, *options: str, key: bool = True, command: tuple[str, ...] = ()) -> None:
+        self.network = network
+        self.name = f"rfcqa-test-{uuid.uuid4().hex[:10]}"
+        env = ["-e", "ANTHROPIC_API_KEY=sk-ant-fake-key-for-tests"] if key else []
+        docker(
+            "run",
+            "--detach",
+            "--name",
+            self.name,
+            "--network",
+            network,
+            *env,
+            "-e",
+            "ANTHROPIC_BASE_URL=http://anthropic:8080",
+            *options,
+            IMAGE,
+            *command,
+        )
+
+    def python(self, code: str, check: bool = True) -> str:
+        """Run ``code`` inside the running container, as its user, and return its output."""
+        return docker("exec", self.name, "python3", "-c", code, check=check).stdout
+
+    def status(self) -> str:
+        return docker("inspect", "-f", "{{.State.Status}}", self.name).stdout.strip()
+
+    def exit_code(self) -> int:
+        return int(docker("inspect", "-f", "{{.State.ExitCode}}", self.name).stdout)
+
+    def logs(self) -> str:
+        result = docker("logs", self.name)
+        return result.stdout + result.stderr
+
+    def wait_healthy(self, seconds: float = START_SECONDS) -> None:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.status() != "running":
+                raise AssertionError(f"{self.name} exited {self.exit_code()}:\n{self.logs()}")
+            probe = "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"
+            if docker("exec", self.name, "python3", "-c", probe, check=False).returncode == 0:
+                return
+            time.sleep(0.5)
+        raise AssertionError(f"{self.name} wasn't healthy within {seconds} seconds:\n{self.logs()}")
+
+    def wait_exit(self, seconds: float) -> int:
+        result = docker("wait", self.name, timeout=seconds)
+        return int(result.stdout.strip())
+
+    def stop(self, timeout: int = STOP_SECONDS) -> int:
+        docker("stop", "-t", str(timeout), self.name, timeout=timeout + 30)
+        return self.exit_code()
+
+    def pid_of(self, fragment: str) -> int:
+        """The process ID, inside the container, of the process whose command line holds ``fragment``."""
+        code = (
+            "import os, sys\n"
+            "for pid in filter(str.isdigit, os.listdir('/proc')):\n"
+            "    try: line = open(f'/proc/{pid}/cmdline', 'rb').read().replace(b'\\0', b' ').decode()\n"
+            "    except OSError: continue\n"
+            "    if sys.argv[1] in line and 'python3 -c' not in line: print(pid); break\n"
+        )
+        output = docker("exec", self.name, "python3", "-c", code, fragment).stdout.split()
+        assert output, f"no process {fragment!r} in {self.name}"
+        return int(output[0])
+
+    def kill(self, pid: int) -> None:
+        self.python(f"import os, signal; os.kill({pid}, signal.SIGKILL)")
+
+    def thread_counts(self) -> list[int]:
+        return [int(n) for n in THREADS.findall(self.logs())]
+
+    def remove(self) -> None:
+        docker("rm", "--force", self.name, check=False)
+
+
+@pytest.fixture(scope="module")
+def network() -> Iterator[str]:
+    """An internal network: its containers reach each other, and nothing else."""
+    name = f"rfcqa-test-{uuid.uuid4().hex[:10]}"
+    docker("network", "create", "--internal", name)
+    anthropic = f"{name}-anthropic"
+    docker(
+        "run",
+        "--detach",
+        "--name",
+        anthropic,
+        "--network",
+        name,
+        "--network-alias",
+        "anthropic",
+        "-v",
+        f"{FAKE_ANTHROPIC}:/fake_anthropic.py:ro",
+        "--entrypoint",
+        "python3",
+        IMAGE,
+        "/fake_anthropic.py",
+    )
+    try:
+        deadline = time.monotonic() + 30
+        probe = "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/ready', timeout=2)"
+        while docker("exec", anthropic, "python3", "-c", probe, check=False).returncode != 0:
+            assert time.monotonic() < deadline, docker("logs", anthropic, check=False).stderr
+            time.sleep(0.3)
+        yield name
+    finally:
+        docker("rm", "--force", anthropic, check=False)
+        docker("network", "rm", name, check=False)
+
+
+@pytest.fixture
+def start(network: str) -> Iterator[type[Container]]:
+    """Start containers of the image, each removed after the test."""
+    started: list[Container] = []
+
+    def run(*options: str, key: bool = True, command: tuple[str, ...] = ()) -> Container:
+        started.append(Container(network, *options, key=key, command=command))
+        return started[-1]
+
+    yield run  # type: ignore[misc]
+    for container in started:
+        container.remove()
+
+
+@pytest.fixture(scope="module")
+def running(network: str) -> Iterator[Container]:
+    """One healthy container, shared by the tests that only look at it."""
+    container = Container(network)
+    try:
+        container.wait_healthy()
+        yield container
+    finally:
+        container.remove()
+
+
+def client(network: str, code: str, *args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
+    """Run ``code`` in another container on the network, as a visitor or a neighbour would."""
+    return docker(
+        "run",
+        "--rm",
+        "--network",
+        network,
+        "--entrypoint",
+        "python3",
+        IMAGE,
+        "-c",
+        code,
+        *args,
+        timeout=timeout,
+    )
+
+
+ASK = """
+import json, sys, urllib.request
+request = urllib.request.Request(
+    f"http://{sys.argv[1]}:8000/api/query",
+    data=json.dumps({"question": sys.argv[2]}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+with urllib.request.urlopen(request, timeout=90) as response:
+    print(json.dumps({"status": response.status, "body": json.load(response)}))
+"""
+
+
+def ask(network: str, container: Container, question: str = QUESTION) -> dict[str, object]:
+    result = client(network, ASK, container.name, question)
+    reply: dict[str, object] = json.loads(result.stdout)
+    return reply
+
+
+# --- Answering ----------------------------------------------------------------------------------------
+
+
+def test_a_question_gets_a_cited_answer_with_no_internet(network, running):
+    reply = ask(network, running)
+    assert reply["status"] == 200
+    body = reply["body"]
+    assert isinstance(body, dict)
+    assert body["found"] is True
+    assert body["citations"], body
+    assert body["citations"][0]["rfc_number"] in {793, 1122, 2616, 9110}
+    # Answers without the RFCs are off.
+    assert body["without_rfcs_url"] is None
+
+
+def test_the_network_has_no_internet(network, running):
+    code = "import socket; socket.create_connection(('1.1.1.1', 443), timeout=3)"
+    assert docker("exec", running.name, "python3", "-c", code, check=False).returncode != 0
+
+
+def test_the_model_is_loaded_with_no_expiry(running):
+    loaded = json.loads(
+        running.python(
+            "import urllib.request as u; print(u.urlopen('http://127.0.0.1:11434/api/ps').read().decode())"
+        )
+    )
+    (model,) = loaded["models"]
+    assert model["name"] == "embeddinggemma:latest"
+    assert model["digest"] == DIGEST
+    assert int(model["expires_at"][:4]) >= 2100, model["expires_at"]
+
+
+def test_the_log_has_a_line_for_each_question_and_none_from_ollama(network, running):
+    before = len(running.logs().splitlines())
+    for _ in range(3):
+        assert ask(network, running)["status"] == 200
+    new = running.logs().splitlines()[before:]
+    queries = [line for line in new if '"/api/query"' in line]
+    assert len(queries) == 3, new
+    # The rest are the request lines of the health checks: nothing from Ollama.
+    assert all(line.startswith("{") for line in new), new
+
+
+# --- What runs, and as whom ----------------------------------------------------------------------------
+
+
+def test_no_process_runs_as_root(running):
+    uids = running.python(
+        "import os\n"
+        "for pid in filter(str.isdigit, os.listdir('/proc')):\n"
+        "    try: status = open(f'/proc/{pid}/status').read()\n"
+        "    except OSError: continue\n"
+        "    print(status.split('Uid:')[1].split()[0])\n"
+    ).split()
+    assert len(uids) >= 4, uids  # the supervisor, Ollama, its runner, the server
+    assert "0" not in uids
+
+
+def environment_of(container: Container, pid: int) -> dict[str, str]:
+    raw = container.python(f"import sys; sys.stdout.write(open('/proc/{pid}/environ').read())")
+    return dict(item.split("=", 1) for item in raw.split("\0") if "=" in item)
+
+
+def test_ollama_doesnt_get_the_key(running):
+    ollama = environment_of(running, running.pid_of("ollama serve"))
+    server = environment_of(running, running.pid_of("rfc-serve"))
+    assert "ANTHROPIC_API_KEY" not in ollama
+    assert not any("sk-ant-fake" in value for value in ollama.values())
+    assert server["ANTHROPIC_API_KEY"] == "sk-ant-fake-key-for-tests"
+
+
+def test_ollama_cant_be_reached_from_another_container(network, running):
+    code = """
+import socket, sys
+for port in (11434, 8000):
+    try:
+        socket.create_connection((sys.argv[1], port), timeout=5).close()
+        print(port, "open")
+    except ConnectionRefusedError:
+        print(port, "refused")
+"""
+    assert client(network, code, running.name).stdout.split() == ["11434", "refused", "8000", "open"]
+
+
+def test_without_a_key_its_healthy_but_not_ready(start):
+    container = start(key=False)
+    container.wait_healthy()
+    code = """
+import urllib.request as u, urllib.error as e
+for path in ("/healthz", "/readyz"):
+    try: print(u.urlopen("http://127.0.0.1:8000" + path).status)
+    except e.HTTPError as error: print(error.code)
+"""
+    assert container.python(code).split() == ["200", "503"]
+
+
+def test_the_image_names_no_key():
+    history = docker("history", "--no-trunc", "--format", "{{.CreatedBy}}", IMAGE).stdout
+    config = docker("inspect", "--format", "{{json .Config}}", IMAGE).stdout
+    for text in (history, config):
+        assert "ANTHROPIC" not in text
+        assert "sk-ant" not in text
+
+
+# --- Threads ------------------------------------------------------------------------------------------
+
+
+def started_threads(container: Container) -> list[int]:
+    container.wait_healthy()
+    return container.thread_counts()
+
+
+def test_one_pinned_core_runs_one_thread(start):
+    assert started_threads(start("--cpuset-cpus", "0")) == [1]
+
+
+def test_two_pinned_cores_run_two_threads_and_answer_in_time(network, start):
+    if (os.cpu_count() or 1) < 2:
+        pytest.skip("needs two CPUs")
+    container = start("--cpuset-cpus", "0,1")
+    assert started_threads(container) == [2]
+    began = time.monotonic()
+    assert ask(network, container)["status"] == 200
+    assert time.monotonic() - began < 30
+
+
+def test_a_quota_rounds_up(start):
+    if (os.cpu_count() or 1) <= 2:
+        pytest.skip("needs more than two CPUs")
+    assert started_threads(start("--cpus", "1.5")) == [2]
+
+
+def test_with_no_limit_ollama_gets_no_thread_count(running):
+    assert "LLAMA_ARG_THREADS" not in environment_of(running, running.pid_of("ollama serve"))
+    assert "Ollama uses its default threads" in running.logs()
+
+
+# --- Stopping and failing -----------------------------------------------------------------------------
+
+
+def test_a_stop_during_a_question_lets_it_finish_and_exits_0(network, start):
+    container = start()
+    container.wait_healthy()
+    visitor = subprocess.Popen(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            network,
+            "--entrypoint",
+            "python3",
+            IMAGE,
+            "-c",
+            ASK,
+            container.name,
+            f"{QUESTION} SLOW",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    # Stopped once the question is with the fake Anthropic, which takes 5 seconds over it.
+    probe = (
+        "import json, urllib.request as u\n"
+        "print(json.load(u.urlopen('http://127.0.0.1:8080/count'))['in_flight'])"
+    )
+    deadline = time.monotonic() + 60
+    while docker("exec", f"{network}-anthropic", "python3", "-c", probe).stdout.strip() == "0":
+        assert visitor.poll() is None, visitor.communicate()
+        assert time.monotonic() < deadline, "the question never reached the fake Anthropic"
+        time.sleep(0.1)
+    assert container.stop() == 0
+    out, err = visitor.communicate(timeout=60)
+    assert visitor.returncode == 0, err
+    assert json.loads(out)["status"] == 200
+    assert "container: stopped" in container.logs()
+
+
+def test_a_stop_during_startup_exits_0(start):
+    container = start()
+    time.sleep(1)
+    assert container.stop() == 0
+    logs = container.logs()
+    assert "SIGTERM received" in logs
+    assert "Uvicorn running" not in logs
+
+
+def test_ollama_dying_ends_the_container_and_shows_its_last_lines(start):
+    container = start()
+    container.wait_healthy()
+    container.kill(container.pid_of("ollama serve"))
+    assert container.wait_exit(STOP_SECONDS + 20) != 0
+    logs = container.logs()
+    assert "Ollama exited by itself" in logs
+    assert "lines of error output:" in logs
+    # The tail holds lines the filter didn't pass on as they came.
+    tail = logs.split("lines of error output:", 1)[1]
+    assert len(tail.strip().splitlines()) > 1
+
+
+def test_the_server_dying_ends_the_container(start):
+    container = start()
+    container.wait_healthy()
+    container.kill(container.pid_of("rfc-serve"))
+    assert container.wait_exit(30) != 0
+    assert "the server exited by itself" in container.logs()
+
+
+def test_another_digest_stops_it_before_serving(start):
+    # A store whose manifest differs by one byte, so Ollama reports another digest for the same weights.
+    script = (
+        "set -e; s=/tmp/store; m=$OLLAMA_MODELS; "
+        "mkdir -p $s/blobs $s/manifests $s/manifests-v2/ollama.com/library/embeddinggemma; "
+        "for f in $m/blobs/*; do ln -s $f $s/blobs/; done; "
+        f"rm $s/blobs/sha256-{DIGEST}; "
+        f"{{ cat $m/blobs/sha256-{DIGEST}; printf ' '; }} > /tmp/manifest; "
+        "h=$(sha256sum /tmp/manifest | cut -c1-64); mv /tmp/manifest $s/blobs/sha256-$h; "
+        "ln -s ../../../../blobs/sha256-$h $s/manifests-v2/ollama.com/library/embeddinggemma/latest; "
+        "OLLAMA_MODELS=$s exec python3 /usr/local/lib/rfc-qa/container_entrypoint.py"
+    )
+    container = start("--entrypoint", "sh", command=("-c", script))
+    assert container.wait_exit(START_SECONDS) != 0
+    logs = container.logs()
+    assert "the image's weights don't match its index" in logs
+    assert "Uvicorn running" not in logs
+
+
+# --- Files --------------------------------------------------------------------------------------------
+
+
+def test_the_image_holds_the_page_the_index_and_one_model_and_no_gpu_library():
+    found = json.loads(
+        python_in_image(
+            "import json, os\n"
+            "GPU = ('cuda', 'cublas', 'cudnn', 'vulkan', 'rocm', 'hipblas', 'libhip')\n"
+            "gpu = []\n"
+            "for top in ('/usr', '/opt', '/lib', '/srv'):\n"
+            "    for root, dirs, files in os.walk(top):\n"
+            "        gpu += [os.path.join(root, n) for n in dirs + files\n"
+            "                if any(k in n.lower() for k in GPU) and (n in dirs or '.so' in n)]\n"
+            "models = os.environ['OLLAMA_MODELS']\n"
+            "print(json.dumps({\n"
+            "    'page': os.path.isfile('/srv/rfc-qa/web/index.html'),\n"
+            "    'licenses': os.path.isfile('/srv/rfc-qa/web/licenses.txt'),\n"
+            "    'index': os.path.isfile('/srv/rfc-qa/data/index.db'),\n"
+            "    'blobs': sorted(os.listdir(models + '/blobs')),\n"
+            "    'manifests': [os.path.join(r, f)\n"
+            "                  for r, _, fs in os.walk(models + '/manifests-v2') for f in fs],\n"
+            "    'gpu': gpu,\n"
+            "}))\n"
+        )
+    )
+    assert found["page"]
+    assert found["licenses"]
+    assert found["index"]
+    assert found["blobs"] == sorted(
+        f"sha256-{h}"
+        for h in (
+            "0800cbac9c2064dde519420e75e512a83cb360de3ad5df176185dc69652fc515",
+            "1adbfec9dcf025cbf301c072f3847527468dcfa399da7491ee4a1c9e9f1b33e9",
+            "45dc10444b87e50e9c97d26ca2449f4c810ba1fc48d3d25e98d8917e0c39dad5",
+            "3901c6a1d7c2a4b1a1d4acb6423a3ad6eef227810e6f4acb267a90da75fc40cc",
+            DIGEST,
+        )
+    )
+    assert [Path(m).name for m in found["manifests"]] == ["latest"]
+    assert found["gpu"] == []
+
+
+def test_the_licence_folder_holds_the_terms_and_licences():
+    listing = json.loads(
+        python_in_image(
+            "import json, os\n"
+            "root = '/usr/share/licenses/rfc-qa'\n"
+            "files = {os.path.relpath(os.path.join(r, f), root): open(os.path.join(r, f)).read()\n"
+            "         for r, _, fs in os.walk(root) for f in fs}\n"
+            "print(json.dumps(files))\n"
+        )
+    )
+    assert {
+        "gemma/TERMS_OF_USE.md",
+        "gemma/PROHIBITED_USE_POLICY.md",
+        "gemma/NOTICE",
+        "ollama/LICENSE",
+        "sqlite-vec/LICENSE-MIT",
+        "sqlite-vec/LICENSE-APACHE",
+    } <= set(listing)
+    assert listing["gemma/NOTICE"].startswith(
+        "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms\n"
+    )
+    for name in ("gemma/TERMS_OF_USE.md", "gemma/PROHIBITED_USE_POLICY.md"):
+        assert listing[name].startswith("> Copied word for word from <https://gemma.ai/resources/"), name
+    assert "https://gemma.ai/resources/terms/" in listing["gemma/NOTICE"]
+
+
+def test_the_licences_that_came_with_the_parts_are_all_there():
+    missing = json.loads(
+        python_in_image(
+            "import json, os, sys\n"
+            "from importlib import metadata\n"
+            "missing = []\n"
+            "for dist in metadata.distributions():\n"
+            "    for path in dist.files or []:\n"
+            "        if any(k in path.name.lower() for k in ('licen', 'copying', 'notice', 'authors')):\n"
+            "            if not os.path.isfile(path.locate()):\n"
+            "                missing.append(str(path.locate()))\n"
+            "ollama = set(os.listdir('/usr/local/lib/ollama'))\n"
+            "missing += sorted(set(sys.argv[1].split(',')) - ollama)\n"
+            "print(json.dumps(missing))\n",
+            ",".join(sorted(OLLAMA_LICENCES)),
+        )
+    )
+    assert missing == []
+
+
+def test_the_base_images_copyright_files_are_kept():
+    base = re.search(r"^FROM (python:\S+) AS base$", (Path(REPO_ROOT) / "Dockerfile").read_text(), re.M)
+    assert base, "the Dockerfile's base stage isn't FROM the Python image"
+    listing = "import glob; print('\\n'.join(sorted(glob.glob('/usr/share/doc/*/copyright'))))"
+    expected = docker("run", "--rm", "--network", "none", base[1], "python3", "-c", listing).stdout.split()
+    assert expected
+    assert set(expected) <= set(python_in_image(listing).split())

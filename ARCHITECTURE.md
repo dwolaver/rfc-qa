@@ -54,7 +54,18 @@ one file, the index `index.db` in the data directory:
   text with linked sources. When a found answer carries a `without_rfcs_url` for its own ID, a
   button posts to it and shows the answer without the RFCs below, labelled as unchecked, as plain
   text. Its types are generated from `web/openapi.json`, a committed copy of the server's schema
-  with answers without the RFCs switched on, that `scripts/export_openapi.py` writes.
+  with answers without the RFCs switched on, that `scripts/export_openapi.py` writes. Its build
+  also writes `licenses.txt`, the licences of the packages bundled into it, which the server serves
+  with the page.
+- **The container image (Docker).** The `Dockerfile` builds one private `linux/amd64` image of the
+  page, the package at the lock's versions, an index, and Ollama for the CPU with `embeddinggemma`'s
+  weights, each download pinned by digest or SHA-256. The index comes from a named build context and
+  `scripts/check_image_index.py` checks it while the image is built: its SHA-256 must be in
+  `docker/index.sha256` or another list given, and its recorded digest must be the weights'. The
+  entry point, `scripts/container_entrypoint.py`, starts Ollama on `127.0.0.1` with as many threads
+  as the container's CPU limit, waits for the model, checks the digest and embeds once, then starts
+  `rfc-serve` on port 8000. It drains the server on a stop, and ends the container if either process
+  dies.
 
 The default configuration ships inside the package, in `src/rfc_qa/config/`, and is read with
 `importlib.resources`. A flag or environment variable can select another configuration directory.
@@ -159,6 +170,9 @@ flowchart LR
     api -.->|"scripts/export_openapi.py"| schema
     webapp -->|"npm run build"| dist
     cfg --> mem
+    sup["scripts/container_entrypoint.py, in the image"] -->|"starts, model_digest, embed"| ollama
+    sup -->|"starts rfc-serve, after the model is loaded"| api
+    chk["scripts/check_image_index.py, at build"] -->|"index_embedding, sha256"| db
     mem -->|"answer_plain, provider ollama"| gen
     mem -->|"answer_plain, provider anthropic"| anth
 
@@ -1115,6 +1129,79 @@ standard error at `INFO`, in the format `%(message)s`, and stops it passing reco
 The request log is therefore written whatever `-v` says, and only once with it. uvicorn's own
 startup and error messages are on its own loggers, and its access log is turned off.
 
+### Building and running the image
+
+```mermaid
+flowchart TD
+    ADD["ADD --checksum: Ollama's archive, the four weight files"] --> OL["stage ollama: bin/ollama and the top of lib/ollama"]
+    ADD --> W["stage weights: the store, with the committed manifest checked by sha256sum"]
+    WH["stage wheel: setuptools 84.2.1, pip wheel --no-deps"] --> B["stage base: pip install -r requirements.txt, the wheel --no-deps, pip check"]
+    OL --> B
+    W --> B
+    B --> FX["CI: docker/fixture-index.sh in base, --network none: rfc-ingest of 4 fixtures"]
+    IDX["--build-context index=DIR"] --> CK["stage checked-index: check_image_index.py check"]
+    LST["stage index-list: docker/index.sha256, or --build-context index-list=DIR"] --> CK
+    B --> CK
+    PG["stage page: npm ci, npm run build"] --> IMG["image: page, index, supervisor, licences, user 10001"]
+    CK --> IMG
+    IMG --> RUN["docker run: Supervisor.run"]
+    RUN --> R1["index_embedding of /srv/rfc-qa/data/index.db"]
+    R1 --> R2["start_ollama: cpu_limit, thread_count, ollama_environment, OllamaLog"]
+    R2 --> R3["load_model: model_digest until ready, compare, embed once"]
+    R3 --> R4["start_server: rfc-serve --host 0.0.0.0 --web-dir --data-dir --memory-answers 0"]
+    R4 --> R5["serve: reap, until a signal or a child ends"]
+    R5 -- "SIGTERM or SIGINT" --> R6["stop the server, up to 35 s, then Ollama; exit 0 unless killed"]
+    R5 -- "a child ended by itself" --> R7["stop the other, print Ollama's tail if it was Ollama; exit 1"]
+```
+
+The `Dockerfile` has these stages:
+
+1. `ollama` fetches Ollama v0.40.12's archive with `ADD --checksum` and extracts, with Python's
+   `tarfile`, only `bin/ollama` and the files at the top of `lib/ollama`: the CPU libraries and the
+   licence files, without the CUDA and Vulkan folders.
+2. `weights` fetches the model, licence, parameters and configuration files from Ollama's registry
+   by SHA-256, adds `docker/embeddinggemma-manifest.json` as the manifest's blob and checks its
+   SHA-256, the digest the index records, then lays out the store: the blobs read-only, an empty
+   `manifests/`, and `manifests-v2/ollama.com/library/embeddinggemma/latest` linked to the manifest.
+3. `wheel` builds the package's wheel with setuptools at an exact version.
+4. `base` installs the lock, the wheel without dependencies and `pip check`, then copies in Ollama
+   at `/usr/local` and the store at `OLLAMA_MODELS`, `/usr/local/share/ollama/models`. CI runs
+   `docker/fixture-index.sh` in it with no network: it starts Ollama, saves the four fixtures as
+   downloaded RFCs, runs `rfc-ingest` with a corpus of those four, and writes `index.db` with an
+   `index.sha256` listing it.
+5. `page` runs `npm ci` and `npm run build` in `node:26-slim`.
+6. `index` is empty unless `--build-context index=DIR` replaces it, and `index-list` holds
+   `docker/index.sha256` unless `--build-context index-list=DIR` does.
+7. `checked-index` runs `check_image_index.py` on the index and list, mounted, with the manifest's
+   SHA-256, and makes the index readable to all.
+8. The last stage is `base` with the page at `/srv/rfc-qa/web`, the index at
+   `/srv/rfc-qa/data/index.db`, the supervisor at `/usr/local/lib/rfc-qa/`, `docker/licenses/` at
+   `/usr/share/licenses/rfc-qa/`, and the user `rfc`, UID 10001, which runs it. Its entry point is
+   `python3 /usr/local/lib/rfc-qa/container_entrypoint.py`.
+
+When the container runs, `supervise` builds a `Supervisor`, whose `run` installs handlers for
+SIGTERM and SIGINT and makes the process a subreaper when it isn't PID 1, then:
+
+1. Reads the index's `IndexEmbedding` with `index_embedding`, and exits 1 if it can't.
+2. `start_ollama` reads the CPU limit with `cpu_limit`, the fewer of `os.sched_getaffinity`'s CPUs
+   and `cgroup_quota` rounded up, and `thread_count` keeps it only when it's below
+   `os.cpu_count()`. It starts `ollama serve` with `ollama_environment`: `PATH`, `HOME`, `LANG`,
+   `LC_ALL`, `TZ` and `OLLAMA_MODELS` from the container, then `OLLAMA_HOST=127.0.0.1:11434`,
+   `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_NO_CLOUD=1`, `OLLAMA_NOPRUNE=1` and, with a limit,
+   `LLAMA_ARG_THREADS`. Its standard output is discarded, and an `OllamaLog` reads its standard
+   error, passing on the lines `keeps_line` keeps and remembering the last 20.
+3. `load_model` calls `embedding.model_digest` until Ollama answers, within 60 seconds, fails unless
+   the digest is the index's, then embeds one question with the index's prefix and `max_tokens`
+   through `embedding.embed`.
+4. `start_server` starts `server_command()` with the container's environment and
+   `OLLAMA_BASE_URL=http://127.0.0.1:11434`.
+5. `serve` reaps every child each 0.1 seconds. On a signal it sends the server SIGTERM, waits up to
+   35 seconds, kills it if it's still running, then stops Ollama, and exits 0 when the server
+   ended by itself with 0 or -15. When a child ends by itself it stops the other and exits 1,
+   printing `OllamaLog.tail` when it was Ollama. A signal during steps 1 to 4 raises
+   `StopRequested`, which stops what has started and exits 0. A failure there exits 1 with Ollama's
+   last lines.
+
 ### Checking a pull request
 
 ```mermaid
@@ -1124,6 +1211,10 @@ flowchart LR
     PR --> S["ci.yml job secrets"]
     PR --> WQ["ci.yml job web-quality"]
     PR --> WT["ci.yml job web-test"]
+    PR --> IM["ci.yml job image"]
+    IM --> IM1["docker build --target base, then docker/fixture-index.sh in it with --network none"]
+    IM1 --> IM2["docker build with --build-context index and index-list, the fixture index and its list"]
+    IM2 --> IM3["RFC_QA_IMAGE=rfc-qa:fixture pytest tests/test_image.py -rs"]
     WQ --> WQ1["Node from web/.nvmrc, npm ci, lint, format:check, typecheck"]
     WQ1 --> WQ2["npm run check:api: gen:api, then git diff --exit-code src/api/schema.d.ts"]
     WT --> WT1["Node from web/.nvmrc, npm ci, npm test, npm run build"]
@@ -1138,7 +1229,7 @@ flowchart LR
     A2 -- no --> P["Pass"]
 ```
 
-- `.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with five jobs:
+- `.github/workflows/ci.yml` runs on pull requests to `main` and on pushes to `main`, with six jobs:
   - `test` runs once on Python 3.12 and once on 3.14, the oldest and newest supported, as the
     checks `test (3.12)` and `test (3.14)`, neither cancelling the other. Each installs
     `requirements-dev.txt`, which includes an editable install of the package and takes every
@@ -1168,6 +1259,16 @@ flowchart LR
     and fails if `web/src/api/schema.d.ts` changed. `web-test` runs `npm test` and `npm run build`. Neither needs
     a server or a model, and both run on every pull request, since a required check that didn't run
     would stay pending. The page's checks aren't in the pre-commit configuration.
+  - `image` installs `requirements-dev.txt`, builds the `base` stage, makes an index of the four
+    fixtures in it with `docker/fixture-index.sh` and no network, builds the image with that index
+    and its own list, and runs `tests/test_image.py` with `RFC_QA_IMAGE` set and `-rs`, so a
+    skipped test shows. The tests run the image on an internal Docker network beside
+    `tests/fake_anthropic.py`, an HTTP stand-in for the Messages API, and a client container, both on
+    the image's own Python, with no published port. They check answering with no internet, the model
+    kept loaded, the filtered log, the user, the key's reach, port 11434 refused from outside, the
+    thread count when pinned to one or two cores and under a quota, stopping during startup and
+    during a question, either process dying, another digest, and the image's files and licences.
+    The job uses no credentials, and keeps the image, the weights and the index on the runner.
 - `.github/workflows/archive-check.yml` runs the `archive-check` job on pull requests to `main`,
   including label changes. It fails when the pull request adds or modifies files under
   `openspec/changes/` outside `openspec/changes/archive/`, unless the pull request has the
@@ -1306,7 +1407,7 @@ page is released with the package.
 | Script, in `web/` | Runs |
 |---|---|
 | `npm run dev` | Vite on `127.0.0.1:5173`, proxying `/api` to `127.0.0.1:8000` |
-| `npm run build` | `vite build` into `web/dist` |
+| `npm run build` | `vite build` into `web/dist`, with `licenses.txt` from `build.license` |
 | `npm test` | `vitest run`, with jsdom and Testing Library, and `fetch` stubbed |
 | `npm run lint` | `eslint . --max-warnings 0`: `@eslint/js` recommended, typescript-eslint `recommendedTypeChecked`, `eslint-plugin-react-hooks`, and `no-restricted-syntax` banning `dangerouslySetInnerHTML` |
 | `npm run format`, `npm run format:check` | Prettier at a print width of 110; `web/.prettierignore` leaves out `openapi.json` and the lockfile |
@@ -1322,6 +1423,27 @@ the corpus's `rfcs`, each with `number`, `title`, `family`, `url` and `obsoleted
 `answer`, `citations` and `without_rfcs_url`, an answer without the RFCs' `id`, `query_id`, `answer`
 and `cut_off`, and an error body's `id`, `error.code` and `error.message`.
 `web/src/examples.ts` holds its four example questions, copied from `eval/golden.toml`.
+
+`vite.config.ts` sets `build.license` to write `licenses.txt` into the build: the name, version and
+licence text of each package bundled into the page, React, React DOM and scheduler today. `rfc-serve
+--web-dir` serves it at `/licenses.txt` as plain text.
+
+### The container image
+
+Built from `Dockerfile` with Docker and BuildKit, as `docs/docker.md` describes.
+
+| Input or output | What it is |
+|---|---|
+| `--build-context index=DIR` | A directory holding `index.db`, the index to build in. Required |
+| `--build-context index-list=DIR` | A directory holding `index.sha256`, replacing `docker/index.sha256` |
+| `docker/index.sha256` | The indexes an image may hold: one a line, a lowercase SHA-256, two spaces and a description, as `sha256sum` writes it; blank lines and `#` lines are ignored. It lists the index of 2026-12-16 |
+| `docker/embeddinggemma-manifest.json` | The weights' manifest, byte for byte, whose SHA-256 is the digest an index must record. `.gitattributes` keeps Git from changing it |
+| `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, and the licences of Ollama and `sqlite-vec`, with their sources in its `README.md` |
+| `docker/fixture-index.sh` | Run in `base`, mounted, to make a fixture index and its list. Not in the image |
+| `.dockerignore` | An allowlist of the files the build reads |
+| Port 8000 | `rfc-serve`, on every address in the container. Ollama listens on `127.0.0.1:11434` only |
+| `ANTHROPIC_API_KEY` | Given only when the container runs, and passed to the server, not to Ollama |
+| `OLLAMA_MODELS` | Set by the image to the store. The supervisor passes it to Ollama |
 
 ### Errors (`rfc_qa.errors`)
 
@@ -1380,6 +1502,7 @@ The `-m` scripts must be run from the repository root. The evaluation scripts al
 | `ANTHROPIC_API_KEY` | Anthropic's API key, read by `query()` and `answer_without_rfcs` when `llm.provider` is `anthropic`, and by `score_answers` for the configured model or an `anthropic` candidate. Passed only to the SDK client, and never written, printed or logged |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
 | `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
+| `RFC_QA_IMAGE` | The image `tests/test_image.py` tests. Unset, those tests are skipped |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
 
@@ -2231,6 +2354,38 @@ Nothing imports it.
 - `main(argv=None) -> int`, `SCHEMA_COPY` (`web/openapi.json`), `REPO_ROOT` and `COMMAND`, the command
   the messages name.
 
+### `scripts/container_entrypoint.py`
+
+The image's entry point, run as `python3 container_entrypoint.py`.
+
+- `Settings`: what it starts and how long it waits: `index_path`, `ollama_command`,
+  `server_command`, `ollama_url`, `startup_timeout` (60), `stop_timeout` (35),
+  `ollama_stop_timeout` (10) and `cgroup_root`. Tests give stand-in commands and shorter waits.
+- `supervise(settings, environ=None) -> int`: runs the container until it's stopped or a process
+  dies, and returns its exit status. `main()` calls it with the defaults.
+- `Supervisor`: the steps of [Building and running the image](#building-and-running-the-image), as
+  `run`, `start_ollama`, `load_model`, `start_server`, `serve`, `stop`, `reap` and `on_signal`.
+- `server_command(web_dir, data_dir) -> list[str]`: `rfc-serve` on `0.0.0.0:8000` with the page,
+  the data directory and `--memory-answers 0`.
+- `cgroup_quota(root) -> float | None`, `cpu_limit(affinity, quota) -> int` and
+  `thread_count(limit, machine_cpus) -> int | None`: the CPU limit and the threads Ollama gets.
+- `ollama_environment(environ, host, threads) -> dict[str, str]`: Ollama's environment.
+- `keeps_line(line) -> bool` and `OllamaLog(stream, output)`, with `tail(wait) -> list[str]`: the log
+  filter and the last 20 lines.
+- `StopRequested`, `StartupError`: raised while starting, by a signal and by a failure.
+- `become_subreaper()`, `say(message)`.
+
+### `scripts/check_image_index.py`
+
+Run while the image is built, as `check_image_index.py INDEX LIST DIGEST`; exits 1 with a message
+for each failed check.
+
+- `read_index_list(text) -> dict[str, str]`: the SHA-256s a list allows, each with its
+  description. Raises `ValueError` for a malformed line or a hash listed twice.
+- `check(index, index_list, digest) -> list[str]`: the reasons an index may not be built in: it's
+  missing, unlisted, the list is unreadable, or it records another digest.
+- `sha256_of(path) -> str`, `main(argv) -> int`.
+
 ### `web/src`
 
 - `api/client.ts`: `ask(question) -> Promise<AskResult>`, which never rejects; `AskResult`, one of
@@ -2295,7 +2450,7 @@ Nothing imports it.
 | Each answerable question lists one to three key facts in the golden set, each tied to an expected section and a quote checked against the index, and a judge grades each fact in its own call | Facts tied to sections are reviewable like labels and drawn from the answering text. Short answers can't fairly be held to more. One call per fact keeps a small judge from blurring verdicts | Answers stay short, and claims outside the key facts are left ungraded | Review needed: a question can now list up to five key facts, and a `partial` question's gap is graded as one more fact | - | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | A judge is used by default only after passing calibration against hand grades of a committed run, with the bar fixed in code at 85% agreement and 80% contradiction recall; until then `DEFAULT_JUDGE` is `None` | A fixed bar can't be passed by moving it, and judging saved runs lets every judge grade the very same answers | The hand grades are accurate, the calibration run holds enough contradicted facts to measure recall, and calibration is repeated when the judge model or its digest changes | Review needed: the bar is now measured on the v0.4.0 rescore's 259 hand-graded facts, 24 of them contradicted, and a judge must pass it in two runs. A hosted judge, which has no digest, is calibrated again when the provider reports a new model version | v0.4.0 | [score-answer-correctness design](openspec/changes/archive/2026-12-02-score-answer-correctness/design.md) |
 | Status-aware ranking is on by default: after any method, a stable partition of the first 20 results moves passages from obsolete RFCs below current ones, unless the question names the RFC, with status read from each RFC's `Obsoletes:` header at ingestion | All 9 trap questions sent the model obsolete passages. One setting, with no factor to tune, cut stale exposure from 9/9 to 2/9 and raised hit@5 from 22/33 to 25/33 under a rule fixed before measuring | Questions about an older version name its RFC rather than only its version, such as "TLS 1.2", and the corpus's `Obsoletes:` headers stay the source of truth for status | New | - | [add-status-aware-ranking design](openspec/changes/archive/2026-12-05-add-status-aware-ranking/design.md) |
-| Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings. The owner confirmed at the v0.5.0 check that there will be no GPU node in the cloud, so the 17.0 ms a question measured on an RTX 4090 doesn't hold where it will be served | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
+| Queries rank chunks by vector similarity with `embeddinggemma`, each chunk embedded with its heading in the title field of the model's document prompt (`title: <heading> \| text: <text>`) and each question after `task: search result \| query: `, and the vectors are kept in the index file with `sqlite-vec`, searched by an exact scan | On 80 answerable questions, with status-aware ranking, it found 8 questions in the first 5 that `nomic-embed-text` missed and lost 1, which passes the exact sign test fixed beforehand (p = 0.020): hit@5 60/80 against 53/80. The owner accepted its trap rate of 2/16 against 1/16. `sqlite-vec` keeps one file, built by the same atomic replace, for one small package, and an exact scan breaks ties by chunk ID, so a deeper retrieval extends a shallower one | The 80 questions that chose it represent real questions, the corpus stays small enough for an exact scan to be fast, `embeddinggemma` stays installed with the same digest, and its 622 MB and 17.0 ms a question (on an RTX 4090) fit the cloud node. It's under the Gemma Terms of Use, and users pull its weights through Ollama, so nothing here redistributes them | Review needed: the index now uses `embeddinggemma` with the heading in the title field, chosen by the test in compare-more-embeddings. The owner confirmed at the v0.5.0 check that there will be no GPU node in the cloud, so the 17.0 ms a question measured on an RTX 4090 doesn't hold where it will be served. Also, the image ships the weights and the service is treated as hosted under the Gemma Terms of Use, so the assumption that nothing here redistributes them no longer holds | v0.4.0 | [compare-embedding-models design](openspec/changes/archive/2026-12-04-compare-embedding-models/design.md), [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [compare-more-embeddings design](openspec/changes/archive/2026-12-09-compare-more-embeddings/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | The index records how its chunks were embedded (model, digest, dimensions, prefixes and heading setting), and a query embeds its question from those values, through the Ollama in `query.toml`, failing when Ollama's digest differs; so `rfc-ingest` requires Ollama | A model named in two files could disagree, and a mismatch would give wrong rankings rather than an error. The digest check is a local call of a few milliseconds | One Ollama serves both the answer and embedding models, and its `/api/tags` keeps reporting digests | Review needed: the index now also records the heading setting, which a query doesn't read because a question's text doesn't depend on it. Ollama now serves only the embedding model by default, from its own `[ollama]` section, and the answer model too only when `llm.provider` is `ollama` | v0.4.0 | [add-vector-search design](openspec/changes/archive/2026-12-04-add-vector-search/design.md), [switch-embedding-model design](openspec/changes/archive/2026-12-09-switch-embedding-model/design.md) |
 | `query()`, `rfc-search` and the scoring scripts retrieve only through `retriever.retrieve`, which names the method it ranks by | The scores then describe what a query does, and a change to the ranking changes both together. A test can replace `retriever.retrieve` once and see all three follow it | Only a script that compares methods side by side, `compare_embeddings`, ranks on its own | Current | v0.4.0 | [share-retrieval-entry-point design](openspec/changes/archive/2026-12-04-share-retrieval-entry-point/design.md) |
 | Hybrid search is a named method, fusing the first 20 of vector and keyword search with k = 10 and vector weight 2, but not the default | The best of a grid fixed in advance reached hit@5 23/33, short of the 25/33 the rule required to switch, so vector search stayed the default | The golden set's 33 answerable questions can't separate the two, so the comparison is worth repeating once the set grows | Review needed: the golden set grows to 80 answerable questions | v0.4.0 | [add-hybrid-search design](openspec/changes/archive/2026-12-05-add-hybrid-search/design.md) |
@@ -2314,6 +2469,8 @@ Nothing imports it.
 | The web page is served by `rfc-serve --web-dir` from a directory, not built into the wheel, behind a mount at `/` that never matches `/api`, with a content security policy of `'self'`; its API types are generated from a committed copy of the server's schema | The Python package stays free of Node, and step 7's image builds the page with Node and points the flag at it. One origin needs no CORS. Excluding `/api` keeps each route's 405 and the API's 404 body. The schema copy lets a Python test and the `web-quality` check catch drift between the page and the API | Starlette keeps matching routes in order with partial matches for a wrong method, `StaticFiles` keeps refusing paths that leave its directory, and a Vite build keeps needing no inline script | New | - | [add-web-page design](openspec/changes/archive/2026-12-15-add-web-page/design.md) |
 | Answers without the RFCs are offered through `without_rfcs_url` in every answer, the route's path for a found answer while they're on and `null` otherwise, and the page trusts the path only when it is the shown answer's own route | The page needs no knowledge of how the server was started, and the answer body has one shape in both modes, so one schema copy, exported with the route on, types the page. The server builds the path from the route's own template. Checking the path keeps the page from posting anywhere else | The page and the API keep sharing an origin with no path prefix, and the route keeps taking no body | New | - | [add-answers-without-rfcs-to-page design](openspec/changes/archive/2026-12-15-add-answers-without-rfcs-to-page/design.md) |
 | The runtime dependencies, including those from the `api` extra and every indirect one, are locked to exact versions in `requirements.txt`, generated by `uv pip compile --universal`, while the package declares ranges | The image and the tests run the same versions, and an upgrade is a diff. Installing needs only pip, and installing the library doesn't force the lock on another environment | uv keeps producing a universal file that pip installs, releases refresh the lock often enough for security fixes, and file hashes aren't needed | New | - | [pin-runtime-dependencies design](openspec/changes/archive/2026-12-16-pin-runtime-dependencies/design.md) |
+| One `linux/amd64` image holds the page, the API, the index and Ollama for the CPU, run by a Python supervisor that loads the model before serving, drains the server on a stop, and ends the container when either process dies | One image is what step 8 deploys, tested as it runs. A supervisor in `scripts/` is covered by the project's lint, strict types and tests, which a shell script with `tini` isn't, and supervisord or s6-overlay would add a dependency and still need the loading step written. Ollama ignores a container's CPU limit, so its threads are set to it: pinned to 2 cores, its default 16 threads gave no answer in 45 s, against 47 ms | Ollama keeps passing `LLAMA_ARG_THREADS` to its runner and runs without its GPU libraries, a cloud shows its CPU limit through affinity or the cgroup, and an answer finishes within the 35 s the server gets after a stop | New | - | [add-docker-image design](openspec/changes/add-docker-image/design.md) |
+| The weights are pinned by SHA-256, with the manifest committed, and the image accepts only an index listed in `docker/index.sha256`, or a list given, that records the weights' digest | A tag can move, and the registry won't serve a manifest by digest. A matching digest alone doesn't prove an index, since a fixture index has the same one, so the index is also pinned by its own hash, listed only after it scores the golden set | The registry keeps serving each file by its hash, the listed index stays the one that scored hit@5 61/80, and the Gemma Terms of Use allow the image as a hosted service | New | - | [add-docker-image design](openspec/changes/add-docker-image/design.md) |
 
 ---
 

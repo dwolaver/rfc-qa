@@ -1,0 +1,136 @@
+# Docker
+
+[Back to README](../README.md)
+
+The `Dockerfile` builds one `linux/amd64` image that answers questions on a CPU, with only the answer
+model outside it. It's private: it isn't published anywhere the public can pull it, and it mustn't be
+pushed to a public registry.
+
+**Still open:** how an image may ship and credit the RFCs' text is the owner's decision, which isn't
+made yet. Until it is, no image is built with the real index, and none is pushed to any registry,
+private ones included. Every command below uses an index of the test fixtures, which is all CI builds.
+
+## What's inside
+
+- **The page**, built from `web/` at the lock's versions, with its `licenses.txt`.
+- **The package** with its `api` extra, at the versions in `requirements.txt`.
+- **The index**, given when the image is built and checked then (see [below](#building-it)).
+- **Ollama** v0.40.12 for the CPU, from its release archive without the CUDA and Vulkan libraries,
+  and **EmbeddingGemma's weights**, at the digest the index records.
+- **A supervisor**, `scripts/container_entrypoint.py`. It starts Ollama on `127.0.0.1`, checks that
+  Ollama reports the index's digest, embeds once, and only then starts `rfc-serve` on port 8000. On a
+  stop it lets the server finish the questions in flight, for up to 35 seconds, then stops Ollama.
+  If either process dies, it stops the other and the container exits with a nonzero status.
+- **The licences and terms** of what it ships, in `/usr/share/licenses/rfc-qa/`: the Gemma Terms of
+  Use, its Prohibited Use Policy and its Notice, and the licences of Ollama and `sqlite-vec`.
+  [`docker/licenses/README.md`](../docker/licenses/README.md) says where each came from. The licence
+  files of the base image, Ollama's libraries and the Python packages stay where they're installed.
+
+The project treats a service built on the image as a hosted service under the Gemma Terms of Use,
+which count one as distribution. Making the image private doesn't settle those terms.
+
+Both processes run as an unprivileged user, and only port 8000 accepts connections from outside the
+container. Answers without the RFCs are off. The container downloads nothing: it needs the network
+only to reach Anthropic, and Ollama's cloud features are off.
+
+## Building it
+
+Building needs Docker with BuildKit, and downloads about 2.2 GB the first time, for Ollama's archive
+and the weights. Every download is pinned: the base images by digest, and Ollama's archive and the
+weights by SHA-256, so a changed file fails the build.
+
+The index isn't in the build context. It comes from a named context, `index`, a directory holding
+`index.db`. The build fails unless the index's SHA-256 is in a list, and the embedding digest it
+records is the weights'. The list is `docker/index.sha256` unless another named context,
+`index-list`, gives a directory holding another `index.sha256`. An index of your own needs a list of
+its own, because the committed one lists only the index the project scored.
+
+To build with an index of the test fixtures, build the `base` stage, make the index in it with no
+network, then build the image with that index and its list:
+
+```
+docker build --target base --tag rfc-qa:base .
+mkdir -p /tmp/fixture-index
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD/tests/ingestion/fixtures:/fixtures:ro" \
+  -v "$PWD/docker/fixture-index.sh:/fixture-index.sh:ro" \
+  -v /tmp/fixture-index:/out \
+  rfc-qa:base sh /fixture-index.sh
+docker build \
+  --build-context index=/tmp/fixture-index \
+  --build-context index-list=/tmp/fixture-index \
+  --tag rfc-qa:fixture .
+```
+
+`docker/fixture-index.sh` writes `index.db` and an `index.sha256` listing it. For another index, put
+its `index.db` in a directory, and an `index.sha256` beside it with a line written by
+`sha256sum index.db`, then build with both contexts pointing there. Its embedding digest must still
+be the image's weights'.
+
+## Running it
+
+```
+export ANTHROPIC_API_KEY=...
+docker run --rm -e ANTHROPIC_API_KEY -p 127.0.0.1:8000:8000 --stop-timeout 40 rfc-qa:fixture
+```
+
+Then open `http://127.0.0.1:8000`. Each question is a model call, which is paid. Some things to
+note about the options:
+
+- **`-e ANTHROPIC_API_KEY`** passes the key from your shell when the container runs. It's never a
+  build argument and never stored in the image, and Ollama doesn't get it. Without it the page loads
+  but every question fails.
+- **`-p 127.0.0.1:8000:8000`** publishes the port on this machine only. Without `127.0.0.1`, Docker
+  publishes it on every address of the machine.
+- **`--stop-timeout 40`** gives a question in flight time to finish when the container is stopped.
+  Docker's default is 10 seconds, and an answer can take 30.
+
+The supervisor gives Ollama as many threads as the container's CPU limit, by `--cpus` or
+`--cpuset-cpus`, when that's below the machine's CPUs. Its log says how many. Two CPUs answer
+comfortably: an embedding took about 50 ms. Ollama with the model loaded uses about 700 MB of memory.
+
+## Health checks
+
+The image declares no `HEALTHCHECK`, since each platform sets its own. Use the API's:
+
+- `GET /healthz` returns 200 once the server is up, which is only after the model is loaded.
+- `GET /readyz` returns 200 when a question can be answered, and 503 when it can't, for example
+  without a key.
+
+[The HTTP API](api.md) describes both. The container's log is the server's request log, unchanged,
+and from Ollama only warnings, errors and its thread count. If Ollama fails, the log also shows its
+last 20 lines of error output.
+
+## Testing the image
+
+`tests/test_image.py` runs the image on an internal Docker network, beside a fake Anthropic and a
+client container, so it needs no key and no internet, and makes no paid call. It's skipped unless
+`RFC_QA_IMAGE` names the image. Build it with the fixture index as above, then:
+
+```
+RFC_QA_IMAGE=rfc-qa:fixture pytest tests/test_image.py
+```
+
+CI's `image` job runs the same commands on every pull request. It builds and tests the image, then
+throws it away: it never publishes it.
+
+## Moving a pin
+
+Each pin is in the `Dockerfile`. After moving Ollama or the weights, score the golden set again, as
+in [Evaluation](evaluation.md), before trusting the image.
+
+- **A base image:** replace the digest after `python:3.14-slim@` or `node:26-slim@`, from
+  `docker buildx imagetools inspect python:3.14-slim`.
+- **Ollama:** change the version in the archive's URL and its SHA-256, from the release's
+  `sha256sum.txt`. Check that `lib/ollama` still has only GPU folders under it, compare the licence
+  files with `OLLAMA_LICENCES` in `tests/test_image.py`, and copy the release's `LICENSE` to
+  `docker/licenses/ollama/`.
+- **The weights:** a new manifest has a new digest, so the index must be rebuilt with them. Copy the
+  manifest byte for byte to `docker/embeddinggemma-manifest.json`, take the four files' SHA-256s from
+  it, and replace the digest wherever the `Dockerfile` and `tests/test_image.py` give it. Then score
+  the new index and list it in `docker/index.sha256`.
+- **The Python or npm packages:** update `requirements.txt` or `web/package-lock.json` as
+  [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The wheel's setuptools version is pinned in the
+  `wheel` stage.
+- **The Gemma terms:** when the pages change, copy them again as
+  [`docker/licenses/README.md`](../docker/licenses/README.md) describes.

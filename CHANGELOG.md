@@ -10,6 +10,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A `Dockerfile` that builds one private image answering questions on a CPU: the page, the API, an
+  index, and Ollama with the embedding model, every download pinned. The build accepts only an index
+  listed in `docker/index.sha256`, or in a list you give, embedded with the image's weights. The
+  container loads the model before serving, finishes the questions in flight when stopped, and ends
+  if either process dies. It carries the Gemma Terms of Use and the licences of what it ships. It
+  isn't published anywhere, and isn't built with the real index until the owner decides how the
+  RFCs' text may be shipped. See [Docker](docs/docker.md).
+- A CI check, `image`, that builds the image with an index of the test fixtures and tests it running
+  with no internet beside a fake Anthropic. It needs no key and never publishes the image. To run
+  its tests locally, set `RFC_QA_IMAGE`, as [Contributing](CONTRIBUTING.md#running-the-tests)
+  describes.
+- The page's build writes `licenses.txt`, the licences of the packages bundled into it, which
+  `rfc-serve --web-dir` serves at `/licenses.txt`. See [The web page](docs/web.md#serving-the-built-page).
+
 ### Changed
 
 - The [roadmap](docs/roadmap.md) replaces step 10, optional Kubernetes, with an MCP server that
@@ -21,6 +37,12 @@ All notable changes to this project are recorded here. The format follows
   ranges of versions.
 - The [roadmap](docs/roadmap.md#step-7-docker) describes step 7's image, one private image with the
   index, Ollama and the embedding model inside, and the step's four changes.
+- The [roadmap](docs/roadmap.md#step-7-docker) marks the image complete, says that keeping it
+  private doesn't settle the embedding model's terms, and adds the decisions it leaves: how the
+  RFCs' text may be shipped and credited, the site's terms of use, Anthropic's supported countries,
+  and each provider's stop grace period. The v0.7.0 release waits on the first.
+- The README's License section says that the quotes in `eval/` are excerpts of RFCs, which the MIT
+  License doesn't cover.
 
 ## [0.6.0] - 2026-12-15
 

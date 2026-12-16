@@ -1,0 +1,4 @@
+# The indexes an image may be built with: each one's SHA-256, two spaces, and what it is.
+# An index is listed only after it scores the golden set as expected, and its digest must also match
+# the image's weights. scripts/check_image_index.py reads this file when the image is built.
+c4477ab9560c39ae5b225cfb8869e4440478f89419dbf201545d8978ce92b687  index.db of 2026-12-16, 32161792 bytes: hit@5 61/80, hit@1 31/80, MRR 0.53

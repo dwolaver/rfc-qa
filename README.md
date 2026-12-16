@@ -85,6 +85,7 @@ Sources:
 To answer questions over HTTP instead, install the `api` extra with `pip install '.[api]'` and run
 `rfc-serve`, which listens on `http://127.0.0.1:8000`. [The HTTP API](docs/api.md) describes it. To
 ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve --web-dir web/dist`.
+[Docker](docs/docker.md) describes a private image holding all of it, Ollama included.
 
 ## Roadmap
 
@@ -123,6 +124,7 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
 | [Usage](docs/usage.md) | Installing, building the index, searching, asking a question, `-v`, and exit statuses |
 | [The HTTP API](docs/api.md) | Running `rfc-serve`, asking a question over HTTP, answers without the RFCs when switched on, the errors, the deadline and the cap, health checks and the request log |
 | [The web page](docs/web.md) | What the page shows, building and serving it, working on it, and its checks |
+| [Docker](docs/docker.md) | The private image: what's inside, building it with an index, running it, health checks, testing it, and moving its pins |
 | [Configuration](docs/configuration.md) | The configuration files, the query settings, and choosing the configuration and data directories |
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
 | [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the decisions left for later |
@@ -137,4 +139,5 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
 
 The code is released under the [MIT License](LICENSE). The test fixtures in
 `tests/ingestion/fixtures/` contain excerpts of RFCs, which remain under the IETF Trust's terms in
-[BCP 78](https://www.rfc-editor.org/info/bcp78). RFCs downloaded by ingestion aren't committed.
+[BCP 78](https://www.rfc-editor.org/info/bcp78). The quotes in `eval/` are excerpts of RFCs too,
+and aren't covered by the MIT License. RFCs downloaded by ingestion aren't committed.

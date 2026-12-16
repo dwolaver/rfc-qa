@@ -1,0 +1,29 @@
+# An allowlist: the build context holds only what the Dockerfile copies, so a virtual environment,
+# node_modules, .env or a local index can never reach an image.
+*
+
+!pyproject.toml
+!README.md
+!LICENSE
+!requirements.txt
+!src/
+!scripts/container_entrypoint.py
+!scripts/check_image_index.py
+!docker/embeddinggemma-manifest.json
+!docker/index.sha256
+!docker/licenses/
+!web/.npmrc
+!web/.nvmrc
+!web/index.html
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src/
+
+# Never, even inside an allowed folder.
+**/__pycache__
+**/*.egg-info
+**/node_modules
+**/.env
+**/*.db

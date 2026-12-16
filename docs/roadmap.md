@@ -260,7 +260,8 @@ It was scoped on 2026-12-16:
 
 - **One private image:** the page built with Node, the package at locked versions, the index, and
   Ollama, for the CPU only, with `embeddinggemma`'s weights. It's private because it holds the
-  RFCs' text and the model's weights, which have redistribution terms of their own. The Dockerfile
+  RFCs' text. Privacy doesn't settle the weights' terms, the Gemma Terms of Use, which the project
+  follows as a hosted service. The Dockerfile
   and the site are public. Letting others pull the image isn't a goal.
 - **The index is built before the image,** where there's a GPU, and copied in. The build fails
   unless the weights' digest is the one the index records. Queries embed on the CPU, and nothing is
@@ -275,12 +276,13 @@ Its changes are in this order, because each depends on the ones before it:
 
 1. **Pin the runtime dependencies** (complete): every package the server needs, at an exact
    version in `requirements.txt`, so that the image runs what the tests ran.
-2. **The image,** starting with proof that Ollama works without its GPU libraries. CI builds it
-   with an index of the test fixtures, runs it with no internet beside a fake Anthropic, and never
-   publishes, uploads or caches it.
+2. **The image** (complete), starting with proof that Ollama works without its GPU libraries. CI
+   builds it with an index of the test fixtures, runs it with no internet beside a fake Anthropic,
+   and never publishes, uploads or caches it.
 3. **One browser test** against that image: a visitor asks a question and sees a linked source.
 4. **A release,** v0.7.0, with the golden set's retrieval scored inside the image built with the
-   real index, where hit@5 is expected to match the v0.5.0 baseline's 61/80.
+   real index, where hit@5 is expected to match the v0.5.0 baseline's 61/80. It waits on the
+   decision below about the RFCs' text.
 
 ## Steps 8 to 10: deploying, then an MCP server
 
@@ -322,6 +324,9 @@ Each of these is decided by the step it names, so that none is forgotten:
   question the passages don't answer, but nothing checks that each sentence of an answer is
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
+- **Before an image holds the real index or goes to a registry: the RFCs' text,** and how it's
+  shipped and credited under its terms. The notices of the modules compiled into Ollama are
+  reviewed before a push too.
 - **By step 8: the two providers.**
 - **By step 8: which provider is public,** and how CD proves the other: deploying, testing and
   tearing it down, or keeping it scaled to zero.
@@ -343,6 +348,10 @@ Each of these is decided by the step it names, so that none is forgotten:
 - **By step 8: the Anthropic SDK's wait between tries.** The SDK waits as long as a reply's
   `Retry-After` header asks, so the bound `rfc-serve` states on a question's slot holds only while
   Anthropic asks for short waits. Capping the wait would make the bound the server's own.
+- **By step 8: the site's terms of use,** which make Gemma's use restrictions binding on
+  visitors and link its terms and policy, with abuse handling to match.
+- **By step 8: Anthropic's supported-countries policy,** and what it asks of a public link.
+- **By step 8: each provider's stop grace period,** since an answer can take 30 seconds.
 - **By step 10: how the MCP server reaches the service,** through the HTTP API, which keeps the
   index, the models and the key on the server, or by calling `query()` itself, which needs no
   server but needs all three where it runs.

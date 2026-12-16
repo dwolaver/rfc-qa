@@ -48,6 +48,11 @@ model's key, as in [The HTTP API](api.md#installing-and-running-it), which also 
 [what `--web-dir` serves](api.md#serving-the-page). Every question asked is a model call, which is
 paid with Anthropic as the provider.
 
+The build also writes `licenses.txt`, with the name, version and licence of each package bundled
+into the page: today React, React DOM and scheduler. `rfc-serve` serves it with the page, at
+`/licenses.txt`. Vite writes it from the packages' own licence files, so it stays current as they
+change.
+
 ## Working on the page
 
 Run `rfc-serve` in one terminal and Vite's development server in another:
@@ -72,7 +77,7 @@ model call, which is paid with Anthropic as the provider, up to that many in one
 | Command, in `web/` | What it does |
 | --- | --- |
 | `npm run dev` | Serves the page for development, on `http://127.0.0.1:5173` |
-| `npm run build` | Builds the page into `web/dist` |
+| `npm run build` | Builds the page, with its `licenses.txt`, into `web/dist` |
 | `npm test` | Runs the tests, with Vitest |
 | `npm run lint` | Lints the code with ESLint; a warning fails it too |
 | `npm run format` | Formats the files with Prettier; `npm run format:check` only checks them |
