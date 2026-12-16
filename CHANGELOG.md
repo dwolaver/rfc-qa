@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
 ### Added
 
 - Judged files record the tokens each judge call used, and judging prints their totals, so a paid
@@ -48,10 +50,10 @@ All notable changes to this project are recorded here. The format follows
   `POST /api/query/{id}/without-rfcs`, which answers a found answer's question by that answer's ID
   for 15 minutes, with at most N model calls in one run of the server. Each call may be paid. See
   [The HTTP API](docs/api.md#answers-without-the-rfcs).
-- A web page, "RFC Answer Service", to ask the indexed RFCs a question in a browser, in `web/`. It shows the answer as text
-  with its sources as links, marks a source whose RFC is obsolete, shows a declined answer as an
-  answer and an error's message with its request ID, and offers four example questions. See
-  [The web page](docs/web.md).
+- A web page, "RFC Answer Service", to ask the indexed RFCs a question in a browser, in `web/`. It
+  shows the answer as text with its sources as links, marks a source whose RFC is obsolete, shows a
+  declined answer as an answer and an error's message with its request ID, and offers four example
+  questions. See [The web page](docs/web.md).
 - On the web page, a found answer can be compared with the same model's answer without the RFCs, by
   a button under its sources, when the server runs with `--memory-answers`. That answer is labelled
   as unchecked and from memory alone, with no sources, and is shown as plain text, with any Markdown
@@ -384,7 +386,8 @@ All notable changes to this project are recorded here. The format follows
 - CI that runs the tests on every pull request, and a check that a pull request's OpenSpec change
   is archived before it merges.
 
-[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/dwolaver/rfc-qa/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/dwolaver/rfc-qa/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/dwolaver/rfc-qa/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dwolaver/rfc-qa/compare/v0.2.0...v0.3.0

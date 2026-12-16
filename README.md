@@ -97,11 +97,11 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
   |
  [3] Embeddings / hybrid search, then status-aware retrieval (complete)
   |
- [4] Larger golden set, cloud LLM choice, abstention and grounding
+ [4] Larger golden set, cloud LLM choice, abstention and grounding (complete)
   |
  [5] HTTP API, with minimal observability (complete)  --+
   |                                                     |
- [6] Web UI                                             |
+ [6] Web UI (complete)                                  |
   |                                                     |
  [7] Docker                                             |
   |                                                     |  Deep evaluation, from the
