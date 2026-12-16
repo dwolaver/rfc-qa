@@ -41,7 +41,8 @@ one file, the index `index.db` in the data directory:
   fixed message, and writes one JSON line a request to its request log. Only when started with
   `--memory-answers` above 0, it also remembers found answers' questions for a short time and, on
   `POST /api/query/{id}/without-rfcs`, answers one from the model's memory alone through
-  `answer_without_rfcs`, which doesn't call `query()` or read the index. Started with `--web-dir`,
+  `answer_without_rfcs`, which doesn't call `query()` or read the index. `GET /api/corpus` lists the
+  RFCs in the index, read on each request, with no model call. Started with `--web-dir`,
   it also serves a built web page from that directory at `/`, after every route, with
   `rfc_qa.api.page`.
 - **The web page (browser).** `web/` holds a single-page application in React with TypeScript,
@@ -96,7 +97,7 @@ most list key facts that a correct answer states:
   judge call used. It also writes grading sheets for hand grades, carrying grades over from an
   earlier sheet or limited to the facts a judged file graded contradicted, compares a judge's
   verdicts with them, and reports a run's correctness from hand grades alone. The calibration run, its hand grades and four judged
-  files are committed in `eval/calibration/`, and the v0.3.0 and v0.4.0 baselines in
+  files are committed in `eval/calibration/`, and the v0.3.0, v0.4.0 and v0.5.0 baselines in
   `eval/baselines/`.
 - `scripts/hosted_judge.py` sends `judge_answers.py`'s judge requests to Mistral, Qwen or DeepSeek,
   each at its own OpenAI-compatible address, with retries and the key from the environment.
@@ -150,6 +151,7 @@ flowchart LR
     api -->|"query, in a worker thread"| query
     api -->|"answer or error JSON, X-Request-ID"| client
     api <-->|"found answers' questions, when switched on"| recent["api/recent.py, in memory"]
+    api -->|"GET /api/corpus: list_rfcs, obsolete_rfcs"| kidx
     api -->|"answer_without_rfcs, when switched on"| mem["memory_answer.py"]
     dist[("web/dist: the built page")] -->|"PageFiles, with --web-dir"| api
     api -->|"GET /: index.html and assets"| client
@@ -157,7 +159,8 @@ flowchart LR
     api -.->|"scripts/export_openapi.py"| schema
     webapp -->|"npm run build"| dist
     cfg --> mem
-    mem -->|"answer_plain"| gen
+    mem -->|"answer_plain, provider ollama"| gen
+    mem -->|"answer_plain, provider anthropic"| anth
 
     golden[("eval/golden.toml")]
     golden --> sr["scripts/score_retrieval.py"]
@@ -544,13 +547,13 @@ sequenceDiagram
 3. In the browser, `App` in `web/src/App.tsx` holds the question and an `idle`, `waiting` or `done`
    status. `QuestionForm` sends a question only when `canAsk` allows it, and only while nothing is
    waiting. `ask` in `web/src/api/client.ts` never rejects: it resolves to an `answer` when the
-   status is 200 and the body passes `isAnswer`, an `apiError` for an error status with the API's
-   error body, and `unreachable` otherwise. The result goes into a polite live region, as `Answer`
-   with its `Sources`, or `ErrorNotice`. Answers are React text nodes, never HTML.
+   status is a success and the body passes `isAnswer`, an `apiError` for an error status with the
+   API's error body, and `unreachable` otherwise. The result goes into a polite live region, as
+   `Answer` with its `Sources`, or `ErrorNotice`. Answers are React text nodes, never HTML.
 4. On mount, `App` calls `fetchCorpus`, which never rejects and resolves to the list when the status
-   is 200 and the body passes `isCorpus`, and to `null` otherwise. With a non-empty list, `Corpus`
-   in `web/src/components/Corpus.tsx` renders `corpusSummary`, such as "Answers come from 59 RFCs on
-   HTTP, TCP and TLS.", and a closed `<details>` with one heading and list per family, in
+   is a success and the body passes `isCorpus`, and to `null` otherwise. With a non-empty list,
+   `Corpus` in `web/src/components/Corpus.tsx` renders `corpusSummary`, such as "Answers come from 59
+   RFCs on HTTP, TCP and TLS.", and a closed `<details>` with one heading and list per family, in
    alphabetical order. While loading and on `null`, nothing is rendered and asking works as before.
 5. For a found answer, `withoutRfcsPath` returns its `without_rfcs_url` only when that is
    `/api/query/<id>/without-rfcs` for the answer's own ID, and `Result` then renders `WithoutRfcs`
@@ -1095,6 +1098,9 @@ Each module logs to `logging.getLogger(__name__)`:
 - `DEBUG`: the chosen configuration and data directories, the query configuration and index paths,
   an RFC already stored, the bytes stored, each RFC's section and chunk counts, each embedding call,
   each search, the context budget, the model request and the model's token counts and durations.
+- `rfc_qa.memory_answer` logs the model it asks at `DEBUG`, and at `INFO` how long an answer without
+  the RFCs took and whether it was cut off. `rfc_qa.api.app` logs each `/readyz` check that fails,
+  and checks that run past the deadline, at `WARNING`.
 
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
 `rfc_qa.score_answers`, `rfc_qa.judge_answers`, `rfc_qa.hosted_judge`, `rfc_qa.answer_models`,
@@ -1237,7 +1243,7 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | `GET /api/corpus` | No body. 200 with a `CorpusBody` of the RFCs in the index, read on each request, or an error body: `INDEX_UNAVAILABLE` when the index can't be read, `TIMED_OUT` past the question deadline, `INTERNAL_ERROR` for a bug. Takes no question slot and calls no model |
 | `GET /healthz` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
 | `GET /readyz` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
-| `GET /openapi.json` | The OpenAPI schema, from FastAPI |
+| `GET /openapi.json`, `GET /docs`, `GET /redoc` | The OpenAPI schema, and FastAPI's two pages that show it |
 | `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
@@ -1271,8 +1277,8 @@ and `timings`, a `TimingsBody`. `MemoryErrorBody` has `ErrorBody`'s shape and co
 
 Every `/api` response carries its `id` in the `X-Request-ID` header too. `/readyz`'s checks are
 `index` (`ok` or `unavailable`), `embedding_model` (`ok`, `unavailable`, `changed` or `unchecked`),
-`answer_model` (`ok`, `unavailable`, `no_key`, `invalid_config` or `unchecked`) and `capacity` (`ok`
-or `busy`); the first three are `timed_out` when unfinished at the deadline. Paths outside `/api`
+`answer_model` (`ok`, `unavailable`, `no_key` or `invalid_config`) and `capacity` (`ok` or `busy`);
+the first three are `timed_out` when unfinished at the deadline. Paths outside `/api`
 keep FastAPI's own error responses, and the page's files carry no request ID and no log line.
 
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
@@ -1287,10 +1293,11 @@ figures or a late line.
 
 ### The web page (`web/`)
 
-A Node project, not part of the Python package. Node 26 is pinned in `web/.nvmrc` and `engines`,
-and every package to an exact version in `web/package.json` (`save-exact` and `engine-strict` in
-`web/.npmrc`), with the tree in `web/package-lock.json`. React and react-dom are its only runtime
-dependencies. `package.json` is private and has no `version`: the page is released with the package.
+A Node project, not part of the Python package. Node 26 is pinned in `web/.nvmrc`, and `engines`
+requires at least 26 (`>=26`). Every package is pinned to an exact version in `web/package.json`
+(`save-exact` and `engine-strict` in `web/.npmrc`), with the tree in `web/package-lock.json`. React
+and react-dom are its only runtime dependencies. `package.json` is private and has no `version`: the
+page is released with the package.
 
 | Script, in `web/` | Runs |
 |---|---|
@@ -2294,9 +2301,10 @@ Nothing imports it.
 | The package answers through Anthropic's SDK with `claude-haiku-5-5` by default, chosen by `llm.provider`, with an `[ollama]` section for the embedding service and a table per provider under `[llm]`. Anthropic's prompt budget is a 1.0 characters-per-token bound against a 100,000-token limit. The SDK's two retries handle a busy API, and a declined answer fails as an invalid response | The compared model answers on the path it was measured on, the same request, and Ollama stays available to answer locally. The bound holds without a tokenizer to measure, and the limit keeps every prompt within the lower price tier. One error code for any answer that can't be used keeps callers' handling unchanged | The key stays in `ANTHROPIC_API_KEY` only, the SDK keeps its retry behavior, and the corpus stays mostly ASCII, so a token never covers less than one character | New | - | [switch-answer-model design](openspec/changes/archive/2026-12-13-switch-answer-model/design.md) |
 | A question the passages answer only in part is answered in part, with the part they don't answer said in the answer's prose. The prompt asks for it, and neither the answer schema nor `QueryResponse` has a field for it | Haiku 5.5 declined such questions whenever the missing part was their main point. With the new prompt, 14 of 16 `partial` questions state their gap, against 10, chosen by a bar fixed beforehand over three runs per setting, with out-of-corpus declines and key facts as guards. Prose changes nothing for callers, and the judge already scores it | Callers don't need the unanswered part apart from the answer, and the prompt, measured only on `claude-haiku-5-5`, works the same way for the Ollama model. The partial rule doesn't ask for citations, and Haiku cites partial answers anyway, so none is rejected | New | - | [answer-partial-questions design](openspec/changes/archive/2026-12-14-answer-partial-questions/design.md) |
 | `rfc-serve`'s API calls `query()` unchanged, and sends a failure as a status, the error code's name and one fixed message per code, with `query()`'s detailed message only in the request log under the request's ID | One code path answers the commands, the library and the API, so the scores describe what a visitor gets. A detailed message can name paths, configuration and a provider's reply | `QueryResponse` keeps carrying everything a page needs, and a fixed message per code is enough for a visitor to act on | Review needed: an optional route now calls the model without `query()` | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
-| The API is built on FastAPI and served by uvicorn, both in an optional `api` extra; `rfc-serve` is installed either way and imports them only when it runs | FastAPI validates requests and publishes the OpenAPI schema from the same Pydantic models, and Pydantic already comes with `anthropic`. The extra keeps a plain install, and the other commands, free of a web server | The web UI and Docker steps install the extra, and FastAPI's default pool of 40 worker threads stays larger than the 32 questions `rfc-serve` allows at once | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| The API is built on FastAPI and served by uvicorn, both in an optional `api` extra; `rfc-serve` is installed either way and imports them only when it runs | FastAPI validates requests and publishes the OpenAPI schema from the same Pydantic models, and Pydantic already comes with `anthropic`. The extra keeps a plain install, and the other commands, free of a web server | The web UI and Docker steps install the extra, and FastAPI's default pool of 40 worker threads stays larger than the 32 questions `rfc-serve` allows at once | Review needed: `GET /api/corpus` now reads the index in a worker thread without a slot, so corpus reads, which have no cap, share the threads beyond the 32 slots with the readiness checks | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| A baseline is three answer runs reported by their medians, with retrieval scored once and checked against each run's ranks, and only the judge's `contradicted` verdicts checked by hand; it is compared with the previous baseline on the questions and facts both golden sets share, worked out by `scripts/compare_baselines.py` from committed files | Haiku's run-to-run variation, about 10% of facts stated, needs more than one run, and three is the least that gives a median. The audit found the judge's bias in `contradicted` verdicts, and calibration measured the rest; a full sheet would be about 245 entries a run against 4 to 7 contradicted facts. Every figure can be checked by running one command | Retrieval stays deterministic for a given index and embedding model, the judge's `stated` and `missing` verdicts on Haiku's answers stay as reliable as calibration on `llama3.2`'s answers measured, and three runs aren't too noisy to compare | New | - | [record-baseline-v0-5-0 design](openspec/changes/archive/2026-12-14-record-baseline-v0-5-0/design.md) |
 | A citation's link follows a rule from its RFC and section numbers and isn't stored, and its `obsolete` mark is the index's corpus-only status, read before the model is called | No rebuild, download or check at query time, and a fix to the rule needs no new index. 3,077 of the 3,264 sections open at the section, and the rest at the top of the document. The mark agrees with what status-aware ranking uses, and a failed read costs no paid call | The RFC Editor keeps `rfc<n>.html` and its `section-` and `appendix-` anchors, and the corpus holds the replacement of each obsolete RFC in it | New | - | [add-citation-links design](openspec/changes/archive/2026-12-15-add-citation-links/design.md) |
 | An answer without the RFCs has its own path, `answer_without_rfcs` and an API route that is off unless `rfc-serve --memory-answers N` turns it on, with found answers' questions and the count of at most N calls kept in the server process's memory | `query()` and what it sends stay as measured, removing the feature is deleting code, and the limit is exact without storage. One number is both the switch and the limit, and can't change while the server runs | One server process, a server that isn't public, and answers that are for information only. To be decided by step 6: ship or disable it | New | - | [add-answer-without-rfcs design](openspec/changes/archive/2026-12-15-add-answer-without-rfcs/design.md) |
 | The web page is served by `rfc-serve --web-dir` from a directory, not built into the wheel, behind a mount at `/` that never matches `/api`, with a content security policy of `'self'`; its API types are generated from a committed copy of the server's schema | The Python package stays free of Node, and step 7's image builds the page with Node and points the flag at it. One origin needs no CORS. Excluding `/api` keeps each route's 405 and the API's 404 body. The schema copy lets a Python test and the `web-quality` check catch drift between the page and the API | Starlette keeps matching routes in order with partial matches for a wrong method, `StaticFiles` keeps refusing paths that leave its directory, and a Vite build keeps needing no inline script | New | - | [add-web-page design](openspec/changes/archive/2026-12-15-add-web-page/design.md) |
@@ -2304,4 +2312,4 @@ Nothing imports it.
 
 ---
 
-Checked against the code for release v0.5.0.
+Checked against the code for release v0.6.0.

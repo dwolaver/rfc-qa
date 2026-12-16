@@ -4,11 +4,12 @@
 
 Basic CI, the walking skeleton, the golden set, the move to vector search and step 4 are complete,
 so a question gets a cited answer from vector search with status-aware ranking and Claude Haiku 5.5,
-and [the v0.5.0 baseline](baselines.md#v050) records how well it does. The steps below improve and
-measure it, give it a web page, and deploy it to two cloud providers, ending with a public link in
-this project's README. Step 5 is complete too: the HTTP API, citations a page can use, and an
-answer without the RFCs, which ships switched off, for information. Step 6 has begun: a web page
-asks a question and shows the answer with its linked sources, served by `rfc-serve --web-dir`.
+and [the v0.5.0 baseline](baselines.md#v050) records how well it does. Steps 5 and 6 are complete
+too, released as v0.6.0: the HTTP API, citations a page can use, an answer without the RFCs, which
+ships switched off, for information, and a web page, "RFC Answer Service", served by
+`rfc-serve --web-dir`, that says which RFCs it answers from and shows each answer with its linked
+sources. The steps below improve and measure it, and deploy it to two cloud providers, ending with
+a public link in this project's README.
 
 ```
  [0] Basic CI (complete)
@@ -23,7 +24,7 @@ asks a question and shows the answer with its linked sources, served by `rfc-ser
   |
  [5] HTTP API, with minimal observability (complete)  --+
   |                                                     |
- [6] Web UI                                             |
+ [6] Web UI (complete)                                  |
   |                                                     |
  [7] Docker                                             |
   |                                                     |  Deep evaluation, from the
@@ -248,7 +249,9 @@ each depends on the ones before it:
    replacements. It reads the list from a new route, `GET /api/corpus`, which reads the index the
    server uses on each request and calls no model. The page is now called "RFC Answer Service"; the
    project, the package and the commands keep the name rfc-qa.
-4. **A release**, v0.6.0.
+4. **A release**, v0.6.0 (complete). It records no baseline of its own: steps 5 and 6 changed
+   neither retrieval, chunking nor the answer model or its prompt, so
+   [the v0.5.0 baseline](baselines.md#v050) still stands.
 
 ## Steps 7 to 10: deploying
 
