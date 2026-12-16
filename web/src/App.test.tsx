@@ -18,7 +18,7 @@ async function askTyped(question = "What does a 404 status code mean?") {
 
 test("the page has its heading", () => {
   render(<App />);
-  expect(screen.getByRole("heading", { level: 1, name: "CI probe: a failing test" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: "rfc-qa" })).toBeInTheDocument();
 });
 
 test("the page says that answers can be wrong before anything is asked", () => {
