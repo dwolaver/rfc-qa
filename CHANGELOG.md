@@ -10,6 +10,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The [roadmap](docs/roadmap.md) replaces step 10, optional Kubernetes, with an MCP server that
+  uses the RFC QA service, and lists the decisions that server needs.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

@@ -109,7 +109,7 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
   |                                                     |
  [9] Observability                                      |
   |                                                     |
-[10] Kubernetes (optional)                            --+
+[10] MCP server                                       --+
 ```
 
 [The roadmap](docs/roadmap.md) explains the order and lists the decisions left for later.

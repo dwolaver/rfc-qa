@@ -8,8 +8,8 @@ and [the v0.5.0 baseline](baselines.md#v050) records how well it does. Steps 5 a
 too, released as v0.6.0: the HTTP API, citations a page can use, an answer without the RFCs, which
 ships switched off, for information, and a web page, "RFC Answer Service", served by
 `rfc-serve --web-dir`, that says which RFCs it answers from and shows each answer with its linked
-sources. The steps below improve and measure it, and deploy it to two cloud providers, ending with
-a public link in this project's README.
+sources. The steps below improve and measure it, deploy it to two cloud providers with a public
+link in this project's README, and end with an MCP server that uses it.
 
 ```
  [0] Basic CI (complete)
@@ -32,7 +32,7 @@ a public link in this project's README.
   |                                                     |
  [9] Observability                                      |
   |                                                     |
-[10] Kubernetes (optional)                            --+
+[10] MCP server                                       --+
 ```
 
 The golden set comes early so that each retrieval change can be measured against it. Deep
@@ -253,16 +253,17 @@ each depends on the ones before it:
    neither retrieval, chunking nor the answer model or its prompt, so
    [the v0.5.0 baseline](baselines.md#v050) still stands.
 
-## Steps 7 to 10: deploying
+## Steps 7 to 10: deploying, then an MCP server
 
-These steps deploy the page and the API, then watch them:
+These steps deploy the page and the API, watch them, then open the service to MCP clients:
 
 - **Step 7, Docker**, one image: Node builds the page, and the Python image serves it with the API.
 - **Step 8, Cloud + CD**, to two big-name providers. One serves the public link, which goes in this
   project's README. CD also deploys to the other, to prove the system runs there, without keeping it
   public.
 - **Step 9, Observability**, the rest of it, beyond step 5's minimal slice.
-- **Step 10, Kubernetes**, optional.
+- **Step 10, MCP server**, a Model Context Protocol server that uses the RFC QA service, so that
+  AI assistants and other MCP clients can get cited answers from the RFCs.
 
 ## Decisions for later
 
@@ -310,4 +311,10 @@ Each of these is decided by the step it names, so that none is forgotten:
 - **By step 8: the Anthropic SDK's wait between tries.** The SDK waits as long as a reply's
   `Retry-After` header asks, so the bound `rfc-serve` states on a question's slot holds only while
   Anthropic asks for short waits. Capping the wait would make the bound the server's own.
-- **By step 10: which provider runs Kubernetes,** now that there are two.
+- **By step 10: how the MCP server reaches the service,** through the HTTP API, which keeps the
+  index, the models and the key on the server, or by calling `query()` itself, which needs no
+  server but needs all three where it runs.
+- **By step 10: where the MCP server runs,** on the user's machine or hosted. A hosted one can make
+  the system call the model, as the public link can, so step 8's guardrails would apply to it too.
+- **By step 10: the MCP server's tools:** asking a question only, or also listing the corpus or
+  searching the passages without calling the answer model.
