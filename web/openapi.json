@@ -291,7 +291,7 @@
   "paths": {
     "/api/query": {
       "post": {
-        "description": "Answer a question from the indexed RFCs.",
+        "description": "Answer a question from the indexed RFCs (CI probe).",
         "operationId": "ask_api_query_post",
         "requestBody": {
           "content": {
