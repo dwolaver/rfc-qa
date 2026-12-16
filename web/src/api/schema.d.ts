@@ -24,6 +24,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/query/{query_id}/without-rfcs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ask Without Rfcs
+     * @description Answer an earlier found answer's question from the model's memory alone, for information.
+     *
+     *     Takes no body: the question is the one the server remembers under the answer's ID. Each
+     *     new call may be paid, and counts toward the server's limit.
+     */
+    post: operations["ask_without_rfcs_api_query__query_id__without_rfcs_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/healthz": {
     parameters: {
       query?: never;
@@ -71,7 +94,9 @@ export interface components {
   schemas: {
     /**
      * AnswerBody
-     * @description An answer, or a question the indexed RFCs don't answer (``found`` false).
+     * @description An answer, or a question the indexed RFCs don't answer (``found`` false). ``without_rfcs_url``
+     *     is the path to post to for this question's answer without the RFCs, or ``null`` when there is
+     *     none: the server has them switched off, or the answer wasn't found.
      */
     AnswerBody: {
       /** Answer */
@@ -83,6 +108,8 @@ export interface components {
       /** Id */
       id: string;
       timings: components["schemas"]["TimingsBody"];
+      /** Without Rfcs Url */
+      without_rfcs_url: string | null;
     };
     /**
      * CitationBody
@@ -138,6 +165,54 @@ export interface components {
     HTTPValidationError: {
       /** Detail */
       detail?: components["schemas"]["ValidationError"][];
+    };
+    /**
+     * MemoryAnswerBody
+     * @description An answer without the RFCs, for information: it has no sources, isn't checked and may be
+     *     wrong. Show it as text, never as HTML. ``query_id`` is the earlier answer's ID, and ``cut_off``
+     *     is whether the text was cut off at the answer limit.
+     */
+    MemoryAnswerBody: {
+      /** Answer */
+      answer: string;
+      /** Cut Off */
+      cut_off: boolean;
+      /** Id */
+      id: string;
+      /** Query Id */
+      query_id: string;
+      timings: components["schemas"]["TimingsBody"];
+    };
+    /**
+     * MemoryErrorBody
+     * @description A failure of a request for an answer without the RFCs.
+     */
+    MemoryErrorBody: {
+      error: components["schemas"]["MemoryErrorDetail"];
+      /** Id */
+      id: string;
+    };
+    /** MemoryErrorDetail */
+    MemoryErrorDetail: {
+      /**
+       * Code
+       * @enum {string}
+       */
+      code:
+        | "INVALID_QUERY"
+        | "INDEX_UNAVAILABLE"
+        | "MODEL_UNAVAILABLE"
+        | "MODEL_INVALID_RESPONSE"
+        | "CONFIG_INVALID"
+        | "TIMED_OUT"
+        | "BUSY"
+        | "NOT_FOUND"
+        | "METHOD_NOT_ALLOWED"
+        | "INTERNAL_ERROR"
+        | "ANSWER_NOT_AVAILABLE"
+        | "MEMORY_LIMIT_REACHED";
+      /** Message */
+      message: string;
     };
     /**
      * Question
@@ -271,6 +346,91 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  ask_without_rfcs_api_query__query_id__without_rfcs_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        query_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryAnswerBody"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Bad Gateway */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Gateway Timeout */
+      504: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
         };
       };
     };

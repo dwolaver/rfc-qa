@@ -52,6 +52,13 @@ All notable changes to this project are recorded here. The format follows
   with its sources as links, marks a source whose RFC is obsolete, shows a declined answer as an
   answer and an error's message with its request ID, and offers four example questions. See
   [The web page](docs/web.md).
+- On the web page, a found answer can be compared with the same model's answer without the RFCs, by
+  a button under its sources, when the server runs with `--memory-answers`. That answer is labelled
+  as unchecked and from memory alone, with no sources, and is shown as plain text, with any Markdown
+  left as written. See [The web page](docs/web.md#what-the-page-shows).
+- Each API answer carries `without_rfcs_url`: the path to post to for its answer without the RFCs,
+  or `null` when the server has them switched off or the answer wasn't found. A client uses it
+  instead of building the path. See [The HTTP API](docs/api.md#answers-without-the-rfcs).
 - `rfc-serve --web-dir DIR` serves a built page from `DIR` at `/`, beside the API on the same
   address. The API's routes always come first, and the page's files are sent with a content security
   policy that keeps the page to its own origin. Without the flag nothing changes. See

@@ -1,5 +1,6 @@
 """The committed copy of the API's schema, which the web page's types are generated from, matches the
-schema the server publishes."""
+schema the server publishes with answers without the RFCs on, and the default schema is that copy
+without their route."""
 
 import json
 
@@ -19,8 +20,20 @@ def test_the_copy_is_the_published_schema():
 
     from rfc_qa.api import create_app
 
-    published = TestClient(create_app()).get("/openapi.json").json()
+    published = TestClient(create_app(memory_answers=1)).get("/openapi.json").json()
     assert json.loads(export_openapi.render_schema()) == published
+
+
+def test_the_default_schema_is_the_copy_without_the_route():
+    from fastapi.testclient import TestClient
+
+    from rfc_qa.api import create_app
+
+    copy = json.loads(export_openapi.SCHEMA_COPY.read_text(encoding="utf-8"))
+    del copy["paths"]["/api/query/{query_id}/without-rfcs"]
+    for name in ("MemoryAnswerBody", "MemoryErrorBody", "MemoryErrorDetail"):
+        del copy["components"]["schemas"][name]
+    assert TestClient(create_app()).get("/openapi.json").json() == copy
 
 
 def test_check_passes_on_a_current_copy(capsys):

@@ -5,7 +5,19 @@ import { describe, expect, test } from "vitest";
 import { App, WAITING_MESSAGE } from "./App";
 import { UNREACHABLE_MESSAGE } from "./components/ErrorNotice";
 import { EXAMPLES } from "./examples";
-import { answer, DECLINED, errorBody, holdFetch, ID, json, stubFetch } from "./test/responses";
+import { ASK_WITHOUT_RFCS, WITHOUT_RFCS_HEADING, WITHOUT_RFCS_WAITING } from "./components/WithoutRfcs";
+import {
+  answer,
+  comparable,
+  DECLINED,
+  errorBody,
+  holdFetch,
+  ID,
+  json,
+  MEMORY_PATH,
+  memoryAnswer,
+  stubFetch,
+} from "./test/responses";
 
 const box = () => screen.getByRole("textbox", { name: "Your question" });
 const askButton = () => screen.getByRole("button", { name: "Ask" });
@@ -135,5 +147,119 @@ describe("errors", () => {
     await askTyped();
     await waitFor(() => expect(within(result()).getByText(UNREACHABLE_MESSAGE)).toBeInTheDocument());
     expect(result()).not.toHaveTextContent("Bad Gateway");
+  });
+});
+
+describe("the answer without the RFCs", () => {
+  const compareButton = () => within(result()).queryByRole("button", { name: ASK_WITHOUT_RFCS });
+  const memoryArticle = () => within(result()).queryByRole("article", { name: WITHOUT_RFCS_HEADING });
+
+  test("a found answer with the path gets the button after its sources", async () => {
+    stubFetch(json(comparable()));
+    render(<App />);
+    await askTyped();
+    const sources = await within(result()).findByRole("link", { name: /RFC 9110/ });
+    const button = compareButton()!;
+    expect(sources.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test.each([
+    ["a null path", answer()],
+    ["a declined answer", { ...DECLINED, without_rfcs_url: MEMORY_PATH }],
+    ["a path elsewhere", comparable({ without_rfcs_url: "https://example.com/x" })],
+    ["a path for another ID", comparable({ without_rfcs_url: "/api/query/other/without-rfcs" })],
+  ])("%s gets no button", async (_name, body) => {
+    const stub = stubFetch(json(body));
+    render(<App />);
+    await askTyped();
+    await within(result()).findByRole("heading", { name: /Answer|No answer/ });
+    expect(compareButton()).toBeNull();
+    expect(stub).toHaveBeenCalledOnce();
+  });
+
+  test("pressing it posts to the path with no body, and shows the answer once", async () => {
+    const stub = stubFetch(json(comparable()), json(memoryAnswer({ answer: "From memory." })));
+    render(<App />);
+    await askTyped();
+    await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
+    expect(await within(result()).findByText("From memory.")).toBeInTheDocument();
+    const [url, init] = stub.mock.calls[1]!;
+    expect(url).toBe(MEMORY_PATH);
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeUndefined();
+    expect(memoryArticle()).toBeInTheDocument();
+    expect(compareButton()).toBeNull();
+    expect(within(result()).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
+    expect(within(result()).getByRole("link", { name: /RFC 9110/ })).toBeInTheDocument();
+  });
+
+  test("while waiting, the page says so and disables asking, keeping the answer", async () => {
+    stubFetch(json(comparable()));
+    render(<App />);
+    await askTyped();
+    const button = await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS });
+    const held = holdFetch();
+    await userEvent.click(button);
+    expect(within(result()).getByText(WITHOUT_RFCS_WAITING)).toBeInTheDocument();
+    expect(compareButton()).toBeDisabled();
+    expect(askButton()).toBeDisabled();
+    for (const example of EXAMPLES) {
+      expect(screen.getByRole("button", { name: example.question })).toBeDisabled();
+    }
+    expect(within(result()).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
+    await userEvent.type(box(), "{Enter}");
+    expect(held.stub).toHaveBeenCalledOnce();
+
+    held.release(json(memoryAnswer()));
+    expect(await within(result()).findByRole("article", { name: WITHOUT_RFCS_HEADING })).toBeInTheDocument();
+    expect(within(result()).queryByText(WITHOUT_RFCS_WAITING)).toBeNull();
+    expect(askButton()).toBeEnabled();
+  });
+
+  test("a new question clears it", async () => {
+    stubFetch(json(comparable()), json(memoryAnswer()));
+    render(<App />);
+    await askTyped();
+    await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
+    await within(result()).findByRole("article", { name: WITHOUT_RFCS_HEADING });
+    const held = holdFetch();
+    await userEvent.click(askButton());
+    expect(memoryArticle()).toBeNull();
+    held.release(
+      json(comparable({ id: "1".repeat(32), without_rfcs_url: `/api/query/${"1".repeat(32)}/without-rfcs` })),
+    );
+    expect(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS })).toBeEnabled();
+    expect(memoryArticle()).toBeNull();
+  });
+
+  test("MEMORY_LIMIT_REACHED shows its message and ID below the sources, and keeps the button", async () => {
+    const message = "The server has used up its answers without the RFCs.";
+    stubFetch(json(comparable()), json(errorBody("MEMORY_LIMIT_REACHED", message), 503));
+    render(<App />);
+    await askTyped();
+    await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
+    expect(await within(result()).findByText(message)).toBeInTheDocument();
+    expect(within(result()).getByText(ID)).toBeInTheDocument();
+    expect(within(result()).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
+    expect(compareButton()).toBeEnabled();
+  });
+
+  test("an answer for another question shows the fixed message and none of it", async () => {
+    stubFetch(json(comparable()), json(memoryAnswer({ query_id: "0".repeat(32), answer: "Not this one." })));
+    render(<App />);
+    await askTyped();
+    await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
+    expect(await within(result()).findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
+    expect(within(result()).queryByText("Not this one.")).toBeNull();
+    expect(compareButton()).toBeEnabled();
+  });
+
+  test("an unreachable server shows the fixed message with no ID", async () => {
+    stubFetch(json(comparable()), new TypeError("Failed to fetch"));
+    render(<App />);
+    await askTyped();
+    await userEvent.click(await within(result()).findByRole("button", { name: ASK_WITHOUT_RFCS }));
+    expect(await within(result()).findByText(UNREACHABLE_MESSAGE)).toBeInTheDocument();
+    expect(within(result()).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
   });
 });

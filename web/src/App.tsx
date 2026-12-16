@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { ask, type AskResult } from "./api/client";
+import { ask, askWithoutRfcs, type AskResult, withoutRfcsPath } from "./api/client";
 import { Answer } from "./components/Answer";
 import { ErrorNotice } from "./components/ErrorNotice";
 import { QuestionForm } from "./components/QuestionForm";
+import { type Comparison, WithoutRfcs } from "./components/WithoutRfcs";
 
 type Status = { state: "idle" } | { state: "waiting" } | { state: "done"; result: AskResult };
 
@@ -12,16 +13,35 @@ export const WAITING_MESSAGE = "Looking through the RFCs…";
 export function App() {
   const [question, setQuestion] = useState("");
   const [status, setStatus] = useState<Status>({ state: "idle" });
+  const [comparison, setComparison] = useState<Comparison>({ state: "none" });
+  // The ID of the answer on show, so a late answer without the RFCs for another one is dropped.
+  const shownId = useRef<string | null>(null);
   const waiting = status.state === "waiting";
+  const comparing = comparison.state === "waiting";
+  const busy = waiting || comparing;
 
   async function askQuestion(text: string) {
-    // One question at a time; the form is disabled too, so this only guards a double submit.
-    if (waiting) {
+    // One request at a time; the form is disabled too, so this only guards a double submit.
+    if (busy) {
       return;
     }
+    shownId.current = null;
+    setComparison({ state: "none" });
     setStatus({ state: "waiting" });
     const result = await ask(text);
+    shownId.current = result.kind === "answer" ? result.answer.id : null;
     setStatus({ state: "done", result });
+  }
+
+  async function compare(path: string, queryId: string) {
+    if (busy) {
+      return;
+    }
+    setComparison({ state: "waiting" });
+    const result = await askWithoutRfcs(path, queryId);
+    if (shownId.current === queryId) {
+      setComparison({ state: "done", result });
+    }
   }
 
   return (
@@ -35,7 +55,7 @@ export function App() {
       <main>
         <QuestionForm
           question={question}
-          waiting={waiting}
+          waiting={busy}
           onChange={setQuestion}
           onAsk={(text) => void askQuestion(text)}
         />
@@ -43,19 +63,43 @@ export function App() {
           Answers are written by a language model from the indexed RFCs. They can be wrong, so check them
           against their sources.
         </p>
-        <section className="result" aria-live="polite" aria-busy={waiting} aria-label="Result">
+        <section className="result" aria-live="polite" aria-busy={busy} aria-label="Result">
           {status.state === "waiting" && <p className="waiting">{WAITING_MESSAGE}</p>}
-          {status.state === "done" && <Result result={status.result} />}
+          {status.state === "done" && (
+            <Result
+              result={status.result}
+              comparison={comparison}
+              busy={busy}
+              onCompare={(path, queryId) => void compare(path, queryId)}
+            />
+          )}
         </section>
       </main>
     </>
   );
 }
 
-function Result({ result }: { result: AskResult }) {
+type ResultProps = {
+  result: AskResult;
+  comparison: Comparison;
+  busy: boolean;
+  onCompare: (path: string, queryId: string) => void;
+};
+
+function Result({ result, comparison, busy, onCompare }: ResultProps) {
   switch (result.kind) {
-    case "answer":
-      return <Answer answer={result.answer} />;
+    case "answer": {
+      const answer = result.answer;
+      const path = withoutRfcsPath(answer);
+      return (
+        <>
+          <Answer answer={answer} />
+          {path !== null && (
+            <WithoutRfcs comparison={comparison} busy={busy} onAsk={() => onCompare(path, answer.id)} />
+          )}
+        </>
+      );
+    }
     case "apiError":
     case "unreachable":
       return <ErrorNotice failure={result} />;

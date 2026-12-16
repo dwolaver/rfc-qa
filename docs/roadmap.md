@@ -235,12 +235,13 @@ each depends on the ones before it:
      when either falls behind, so the page can't drift from the API unnoticed.
    - **Its versions:** the page has none of its own. It's released with the package, and
      CHANGELOG.md covers both.
-2. **The answer without the RFCs on the page.** A found answer gets a button that shows the same
-   model's answer from memory alone, labelled as unchecked and shown as plain text. The API says
-   when one is available, through a new field in each answer, `without_rfcs_url`: the path to ask,
-   or `null` when the server runs without `--memory-answers` or the answer wasn't found. It doesn't
-   reflect the limit, since an answer already made is returned again at no cost. The route stays
-   off by default, and its real spending cap is one of step 8's guardrails.
+2. **The answer without the RFCs on the page** (complete). A found answer gets a button that shows
+   the same model's answer from memory alone, labelled as unchecked and shown as plain text, with any
+   Markdown left as written. [The web page](web.md) describes it. The API says when one is
+   available, through a new field in each answer, `without_rfcs_url`: the path to ask, or `null`
+   when the server runs without `--memory-answers` or the answer wasn't found. It doesn't reflect
+   the limit, since an answer already made is returned again at no cost. The route stays off by
+   default, and its real spending cap is one of step 8's guardrails.
 3. **A release**, v0.6.0.
 
 ## Steps 7 to 10: deploying
@@ -263,6 +264,10 @@ Each of these is decided by the step it names, so that none is forgotten:
   passages it used, while `generate_answer` rejects a found answer with no valid citation. Haiku
   cites them anyway, so change 9 shipped the wording it tested. The fix is to ask for citations in
   every found answer, for example as a rule of its own, measured with the next prompt change.
+- **Later: Markdown in answers.** Answers without the RFCs usually come as Markdown, and the page
+  shows its symbols as written, such as `##`, `**` and `-`. Rendering it would apply to both answers
+  at once, so the unchecked answer never looks more finished than the checked one, and would keep
+  HTML switched off, as the answers come from a language model.
 - **Later: overlap between chunks.** Chunks split with no overlap, so a passage that crosses a split
   is cut in two. Overlap would repeat text at each split, adding near-duplicate passages, and needs
   its own comparison on the golden set.

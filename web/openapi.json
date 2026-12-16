@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "AnswerBody": {
-        "description": "An answer, or a question the indexed RFCs don't answer (``found`` false).",
+        "description": "An answer, or a question the indexed RFCs don't answer (``found`` false). ``without_rfcs_url``\nis the path to post to for this question's answer without the RFCs, or ``null`` when there is\nnone: the server has them switched off, or the answer wasn't found.",
         "properties": {
           "answer": {
             "title": "Answer",
@@ -25,6 +25,17 @@
           },
           "timings": {
             "$ref": "#/components/schemas/TimingsBody"
+          },
+          "without_rfcs_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Without Rfcs Url"
           }
         },
         "required": [
@@ -32,7 +43,8 @@
           "found",
           "answer",
           "citations",
-          "timings"
+          "timings",
+          "without_rfcs_url"
         ],
         "title": "AnswerBody",
         "type": "object"
@@ -140,6 +152,89 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "MemoryAnswerBody": {
+        "description": "An answer without the RFCs, for information: it has no sources, isn't checked and may be\nwrong. Show it as text, never as HTML. ``query_id`` is the earlier answer's ID, and ``cut_off``\nis whether the text was cut off at the answer limit.",
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "cut_off": {
+            "title": "Cut Off",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "query_id": {
+            "title": "Query Id",
+            "type": "string"
+          },
+          "timings": {
+            "$ref": "#/components/schemas/TimingsBody"
+          }
+        },
+        "required": [
+          "id",
+          "query_id",
+          "answer",
+          "cut_off",
+          "timings"
+        ],
+        "title": "MemoryAnswerBody",
+        "type": "object"
+      },
+      "MemoryErrorBody": {
+        "description": "A failure of a request for an answer without the RFCs.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/MemoryErrorDetail"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "error"
+        ],
+        "title": "MemoryErrorBody",
+        "type": "object"
+      },
+      "MemoryErrorDetail": {
+        "properties": {
+          "code": {
+            "enum": [
+              "INVALID_QUERY",
+              "INDEX_UNAVAILABLE",
+              "MODEL_UNAVAILABLE",
+              "MODEL_INVALID_RESPONSE",
+              "CONFIG_INVALID",
+              "TIMED_OUT",
+              "BUSY",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "INTERNAL_ERROR",
+              "ANSWER_NOT_AVAILABLE",
+              "MEMORY_LIMIT_REACHED"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "MemoryErrorDetail",
         "type": "object"
       },
       "Question": {
@@ -376,6 +471,106 @@
           }
         },
         "summary": "Ask"
+      }
+    },
+    "/api/query/{query_id}/without-rfcs": {
+      "post": {
+        "description": "Answer an earlier found answer's question from the model's memory alone, for information.\n\nTakes no body: the question is the one the server remembers under the answer's ID. Each\nnew call may be paid, and counts toward the server's limit.",
+        "operationId": "ask_without_rfcs_api_query__query_id__without_rfcs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryAnswerBody"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "Ask Without Rfcs"
       }
     },
     "/healthz": {

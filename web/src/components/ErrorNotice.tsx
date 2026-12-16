@@ -1,14 +1,20 @@
-import type { AskResult } from "../api/client";
+import type { ApiError, Unreachable } from "../api/client";
 
 export const UNREACHABLE_MESSAGE =
   "The page couldn't get an answer from the server. Check your connection and try again.";
 
-type Failure = Exclude<AskResult, { kind: "answer" }>;
+export const QUESTION_FAILED = "The question couldn't be answered";
 
-export function ErrorNotice({ failure }: { failure: Failure }) {
+type Props = {
+  failure: ApiError | Unreachable;
+  /** What failed, as the notice's heading. */
+  heading?: string;
+};
+
+export function ErrorNotice({ failure, heading = QUESTION_FAILED }: Props) {
   return (
     <div className="error-notice">
-      <h2>The question couldn&apos;t be answered</h2>
+      <h2>{heading}</h2>
       {failure.kind === "apiError" ? (
         <>
           {/* The API's message is fixed for its code, and never holds a detail of the failure. */}
