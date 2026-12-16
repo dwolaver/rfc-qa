@@ -685,7 +685,7 @@ def create_app(
 
     @app.post("/api/query", response_model=AnswerBody, responses=errors)
     async def ask(body: Question, request: Request) -> JSONResponse:
-        """Answer a question from the indexed RFCs (CI probe)."""
+        """Answer a question from the indexed RFCs."""
         request_id = new_request_id()
         question = body.question
         reason = invalid_reason(question)
