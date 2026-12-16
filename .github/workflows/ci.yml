@@ -71,9 +71,9 @@ jobs:
       - name: Type-check
         run: npm run typecheck
       - name: Check the API types against the schema copy
+        # The same script npm run check runs locally.
         run: |
-          npm run gen:api
-          git diff --exit-code -- src/api/schema.d.ts || {
+          npm run check:api || {
             echo "::error file=web/src/api/schema.d.ts::The API types are out of date: run npm run gen:api in web/"
             exit 1
           }

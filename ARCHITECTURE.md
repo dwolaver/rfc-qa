@@ -1086,7 +1086,7 @@ flowchart LR
     PR --> WQ["ci.yml job web-quality"]
     PR --> WT["ci.yml job web-test"]
     WQ --> WQ1["Node from web/.nvmrc, npm ci, lint, format:check, typecheck"]
-    WQ1 --> WQ2["npm run gen:api, git diff --exit-code src/api/schema.d.ts"]
+    WQ1 --> WQ2["npm run check:api: gen:api, then git diff --exit-code src/api/schema.d.ts"]
     WT --> WT1["Node from web/.nvmrc, npm ci, npm test, npm run build"]
     PR --> A["archive-check.yml job archive-check"]
     T --> T1["Python 3.12 and 3.14, pip install -r requirements-dev.txt, RFC_QA_INSTALL_TESTS=1 pytest"]
@@ -1120,8 +1120,8 @@ flowchart LR
   - `web-quality` and `web-test` run in `web/`, with `actions/setup-node` reading `web/.nvmrc` and
     npm's cache keyed on `web/package-lock.json`, and each starts with `npm ci`, which fails when
     `package.json` and the lockfile disagree. `web-quality` runs `npm run lint` (warnings fail),
-    `npm run format:check` and `npm run typecheck`, then `npm run gen:api` and fails if
-    `web/src/api/schema.d.ts` changed. `web-test` runs `npm test` and `npm run build`. Neither needs
+    `npm run format:check` and `npm run typecheck`, then `npm run check:api`, which runs `gen:api`
+    and fails if `web/src/api/schema.d.ts` changed. `web-test` runs `npm test` and `npm run build`. Neither needs
     a server or a model, and both run on every pull request, since a required check that didn't run
     would stay pending. The page's checks aren't in the pre-commit configuration.
 - `.github/workflows/archive-check.yml` runs the `archive-check` job on pull requests to `main`,
@@ -1263,7 +1263,8 @@ dependencies. `package.json` is private and has no `version`: the page is releas
 | `npm run format`, `npm run format:check` | Prettier at a print width of 110; `web/.prettierignore` leaves out `openapi.json` and the lockfile |
 | `npm run typecheck` | `tsc -p tsconfig.json`, `strict` with `noUncheckedIndexedAccess` |
 | `npm run gen:api` | `openapi-typescript` from `web/openapi.json` to `web/src/api/schema.d.ts`, then Prettier |
-| `npm run check` | Lint, format check, type check, tests and build |
+| `npm run check:api` | `gen:api`, then `git diff --exit-code` on `web/src/api/schema.d.ts` |
+| `npm run check` | Lint, format check, type check, `check:api`, tests and build: everything the two CI jobs run |
 
 The page talks only to `POST /api/query` on its own origin, and reads an answer's `id`, `found`,
 `answer` and `citations`, and an error body's `id`, `error.code` and `error.message`.

@@ -62,7 +62,8 @@ so it may be paid. The page's tests never call a model or the server.
 | `npm run format` | Formats the files with Prettier; `npm run format:check` only checks them |
 | `npm run typecheck` | Type-checks the code with TypeScript |
 | `npm run gen:api` | Generates the API's types, `src/api/schema.d.ts`, from `openapi.json` |
-| `npm run check` | Runs all of the checks, the tests and the build, as CI does |
+| `npm run check:api` | Generates the API's types again, and fails if they differ from the committed file |
+| `npm run check` | Runs all of the checks, including `check:api`, the tests and the build, as CI does |
 
 Node and every npm package are pinned: Node in `.nvmrc`, and the packages to exact versions in
 `package.json`, with the whole tree in `package-lock.json`. `npm ci` installs exactly that tree.

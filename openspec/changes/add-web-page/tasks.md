@@ -208,6 +208,13 @@
   - `openspec validate add-web-page --strict`.
 
   Check that no changed file names a home directory. Verify that all pass.
+- [x] 6.7 From review on pull request #64: make `npm run check` run what CI runs. Add
+  `npm run check:api`, which runs `gen:api` and fails when `src/api/schema.d.ts` changes, and run it
+  from both `npm run check` and the `web-quality` job, so the two can't drift apart. Update
+  `docs/web.md`, `ARCHITECTURE.md` and the design.
+
+  As done: `npm run check` passed on the branch, and failed at `check:api` with `web/openapi.json`
+  edited and the types not generated again.
 
 ## Workflow follow-up
 

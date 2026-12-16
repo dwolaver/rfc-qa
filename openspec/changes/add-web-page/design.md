@@ -85,7 +85,8 @@ sorted keys, two-space indents and a final newline, so that it is the same on ev
 - **Python's side:** a test compares the committed file with what the script would write, and
   fails with the command to run.
 - **The page's side:** `openapi-typescript` generates `web/src/api/schema.d.ts` from the copy, with
-  `npm run gen:api`. The `web-quality` job runs it, then `git diff --exit-code` on the types file.
+  `npm run gen:api`. `npm run check:api` runs it, then `git diff --exit-code` on the types file, and
+  both `npm run check` and the `web-quality` job run `check:api`, so the local check and CI agree.
 
 The page's API module imports only these generated types, never hand-written copies of the bodies.
 
@@ -174,7 +175,7 @@ show its kind.
   `vi.stubGlobal` and nothing else: there are only three response shapes, so MSW would be a
   dependency for little gain.
 - **npm scripts:** `dev`, `build`, `lint`, `format`, `format:check`, `typecheck`, `test`, `gen:api`,
-  and `check`, which runs everything `web-quality` and `web-test` run.
+  `check:api`, and `check`, which runs everything `web-quality` and `web-test` run.
 
 The page's checks aren't added to the pre-commit configuration. The `quality` job runs
 `pre-commit run --all-files` with Python only, and a hook that needs `node_modules` would make it, and
@@ -186,8 +187,7 @@ and CONTRIBUTING.md says so.
 Both jobs run on Ubuntu with `actions/setup-node`, using `web/.nvmrc` and npm's cache keyed on the
 lockfile, with the workflow's read-only permissions. Both run `npm ci` in `web/`:
 
-- **`web-quality`** then runs lint, the format check, the type check and `gen:api` with the diff
-  check.
+- **`web-quality`** then runs lint, the format check, the type check and `check:api`.
 - **`web-test`** then runs Vitest and `vite build`.
 
 They mirror the Python `quality` and `test` checks, so a failure says which kind of problem it is.

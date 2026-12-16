@@ -16,7 +16,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts && prettier --write src/api/schema.d.ts",
-    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run build"
+    "check:api": "npm run gen:api && git diff --exit-code -- src/api/schema.d.ts",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run check:api && npm run test && npm run build"
   },
   "dependencies": {
     "react": "19.3.1",
