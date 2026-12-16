@@ -216,6 +216,16 @@
   As done: `npm run check` passed on the branch, and failed at `check:api` with `web/openapi.json`
   edited and the types not generated again.
 
+- [x] 6.8 From review on pull request #64: refuse a page directory whose `index.html` resolves
+  outside it. `check_page_dir` followed the link with `Path.is_file()`, so `rfc-serve` started and
+  then served `/` as a 404, since `PageFiles` doesn't follow links out of the directory. Require the
+  resolved index to be inside the resolved directory, as `StaticFiles` does. Test an index linked
+  outside (refused by `create_app` and by `rfc-serve` with status 2), one linked inside and a linked
+  directory (both served). Update the http-api delta, `docs/api.md` and `ARCHITECTURE.md`.
+
+  As done: reproduced first, with the directory accepted and `/` a 404. With the check removed, both
+  refusal tests fail.
+
 ## Workflow follow-up
 
 - Work on the branch `add-web-page`. Open a pull request. The `test`, `quality`, `secrets`,

@@ -69,7 +69,8 @@ rfc-serve --web-dir web/dist
   `Cache-Control: no-cache`, so a browser picks up a new build. The API's responses don't change.
 
 The server checks the directory when it starts. If it doesn't exist or holds no `index.html`, as
-before the page is built, `rfc-serve` prints its usage message and exits with status 2. Without the
+before the page is built, or its `index.html` is a symbolic link that leads outside it, which would
+never be served, `rfc-serve` prints its usage message and exits with status 2. Without the
 flag, no page is served and `/` is a 404.
 
 The page isn't part of the Python package, so `pip install` never needs Node. [The web page](web.md)

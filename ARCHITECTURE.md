@@ -1807,7 +1807,8 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
 - `show_request_log() -> None`: sends the request log to standard error, as described under
   Workflows.
 - `check_page_dir(directory) -> Path`: the directory as a `Path`, or `ValueError` when it doesn't
-  exist, isn't a directory or has no `INDEX_FILE` (`"index.html"`). Here, with no FastAPI, so that
+  exist, isn't a directory, has no `INDEX_FILE` (`"index.html"`), or has one that resolves outside
+  it, which `PageFiles` wouldn't serve. Here, with no FastAPI, so that
   `--web-dir` is checked while the flags are parsed.
 
 ### `rfc_qa.query`

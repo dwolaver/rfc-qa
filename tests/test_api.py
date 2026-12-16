@@ -1959,6 +1959,42 @@ def test_a_page_directory_without_an_index_is_refused(site, tmp_path):
         create_app(config_dir=site.config_dir, data_dir=site.data_dir, web_dir=tmp_path)
 
 
+def test_an_index_linked_outside_the_page_directory_is_refused(site, page_dir):
+    outside = page_dir.parent / "outside.html"
+    outside.write_text(PAGE_INDEX)
+    (page_dir / "index.html").unlink()
+    (page_dir / "index.html").symlink_to(outside)
+    with pytest.raises(ValueError, match=r"index\.html that leads outside the directory"):
+        create_app(config_dir=site.config_dir, data_dir=site.data_dir, web_dir=page_dir)
+
+
+def test_an_index_linked_inside_the_page_directory_is_served(make_client, page_dir):
+    (page_dir / "build-1.html").write_text(PAGE_INDEX)
+    (page_dir / "index.html").unlink()
+    (page_dir / "index.html").symlink_to(page_dir / "build-1.html")
+    response = make_client(web_dir=page_dir).get("/")
+    assert (response.status_code, response.text) == (200, PAGE_INDEX)
+
+
+def test_a_linked_page_directory_is_served(make_client, page_dir, tmp_path):
+    linked = tmp_path / "linked-page"
+    linked.symlink_to(page_dir, target_is_directory=True)
+    response = make_client(web_dir=linked).get("/")
+    assert (response.status_code, response.text) == (200, PAGE_INDEX)
+
+
+def test_serve_refuses_an_index_linked_outside(served, site, capsys, page_dir):
+    outside = page_dir.parent / "outside.html"
+    outside.write_text(PAGE_INDEX)
+    (page_dir / "index.html").unlink()
+    (page_dir / "index.html").symlink_to(outside)
+    with pytest.raises(SystemExit) as exit_info:
+        serve(site, "--web-dir", str(page_dir))
+    assert exit_info.value.code == 2
+    assert "leads outside the directory" in capsys.readouterr().err
+    assert "run" not in served
+
+
 def test_serve_passes_the_page_directory(served, site, page_dir):
     assert serve(site, "--web-dir", str(page_dir)) == 0
     assert served["create_app"]["web_dir"] == page_dir

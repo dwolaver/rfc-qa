@@ -37,7 +37,8 @@ directory.
 ### Requirement: Refuse a page directory without a page
 
 `rfc-serve` SHALL check `--web-dir` when it starts, and SHALL exit with status 2 and a usage message
-naming the flag when the directory doesn't exist or holds no `index.html`.
+naming the flag when the directory doesn't exist, holds no `index.html`, or holds an `index.html`
+that doesn't resolve to a regular file inside it, which the server wouldn't serve.
 
 #### Scenario: Page not built
 
@@ -48,6 +49,16 @@ naming the flag when the directory doesn't exist or holds no `index.html`.
 
 - **WHEN** `--web-dir` names a directory that exists but holds no `index.html`
 - **THEN** it prints a usage message naming `--web-dir` and exits with status 2 without serving
+
+#### Scenario: Index linked outside the directory
+
+- **WHEN** the directory's `index.html` is a symbolic link to a file outside the directory
+- **THEN** it prints a usage message naming `--web-dir` and exits with status 2 without serving
+
+#### Scenario: Index linked inside the directory
+
+- **WHEN** the directory's `index.html` is a symbolic link to another file inside the directory
+- **THEN** it starts, and `/` serves that file
 
 ### Requirement: Serve nothing outside the page directory
 

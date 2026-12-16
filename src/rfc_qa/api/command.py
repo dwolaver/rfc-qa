@@ -26,14 +26,20 @@ INDEX_FILE = "index.html"
 
 def check_page_dir(directory: str | os.PathLike[str]) -> Path:
     """Return a built page's directory as a path, or raise ``ValueError`` if it can't hold one: it
-    doesn't exist, isn't a directory, or has no ``index.html``.
+    doesn't exist, isn't a directory, or has no ``index.html`` that the page's files would serve.
 
-    Here rather than with the page's mount, so that ``rfc-serve`` checks its flag without FastAPI."""
+    The index must resolve to a regular file inside the directory. The page's files don't follow a
+    symbolic link out of it, so an index linked to a file outside would be accepted here and then
+    never served. Here rather than with the page's mount, so that ``rfc-serve`` checks its flag
+    without FastAPI."""
     path = Path(directory)
     if not path.is_dir():
         raise ValueError(f"{str(path)!r} doesn't exist or isn't a directory")
-    if not (path / INDEX_FILE).is_file():
+    index = path / INDEX_FILE
+    if not index.is_file():
         raise ValueError(f"{str(path)!r} has no {INDEX_FILE}; build the page first")
+    if not index.resolve().is_relative_to(path.resolve()):
+        raise ValueError(f"{str(path)!r} has an {INDEX_FILE} that leads outside the directory")
     return path
 
 
