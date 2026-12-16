@@ -168,10 +168,20 @@
   showed a declined answer with no error styling, and a second tab got `BUSY` with its request ID.
   The only console line was Chromium logging that 503. Screenshots of each, and of dark mode, went
   to the owner.
-- [ ] 6.2 With the owner's approval at the time, ask each of the four example questions once on the
+- [x] 6.2 With the owner's approval at the time, ask each of the four example questions once on the
   real server, four paid calls of about $0.0003 each. Check that each shows its kind: found with
   current sources, an obsolete source marked, the gap stated, and declined. Replace an example that
   doesn't, with another golden question of its kind, and report the four answers to the owner.
+
+  As done, with the owner's approval: each example was clicked once in Chromium, on `rfc-serve
+  --web-dir web/dist` with Claude Haiku 5.5, four paid calls (10,259 prompt and 521 answer tokens in
+  all). Each showed its kind, so none was replaced:
+  - `tcp-data-in-syn`: found, citing RFC 7413 section 2, current. The answer also said the passages
+    don't cover the client's cookie mechanics;
+  - `http2-rfc7540-priority`: found, citing RFC 7540 section 5.3.1, marked obsolete;
+  - `cookies-cross-site-samesite`: found, citing RFC 6265 sections 8.1 and 8.2, and saying the
+    passages don't describe how SameSite prevents it;
+  - `dns-over-https`: declined.
 - [x] 6.3 In `docs/roadmap.md`:
   - split step 6 into its three changes and mark this one complete;
   - settle the decisions on the first page's scope, its toolchain and its versions;
