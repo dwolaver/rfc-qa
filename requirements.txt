@@ -2,21 +2,21 @@
 #    see CONTRIBUTING.md
 annotated-doc==0.0.7
 annotated-types==0.8.0
-anthropic==2.20.0
+anthropic==2.22.0
 anyio==4.16.0
 certifi==2026.11.20
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
 click==8.5.1
 docstring-parser==0.18.0
-fastapi==0.168.1
+fastapi==0.168.2
 h11==0.16.0
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
 httpx2==2.18.1
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
-idna==3.20
+idna==3.22
 jiter==0.19.0
-opentelemetry-api==1.46.1
-platformdirs==4.14.8
+opentelemetry-api==1.46.2
+platformdirs==4.15.1
 pydantic==2.14.4
 pydantic-core==2.50.5
 requests==2.34.2
@@ -26,5 +26,5 @@ starlette==1.10.0
 truststore==0.10.5 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
 typing-inspection==0.4.5
-urllib3==2.8.0
-uvicorn==0.57.0
+urllib3==2.8.1
+uvicorn==0.58.0
