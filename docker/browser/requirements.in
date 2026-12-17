@@ -1,0 +1,2 @@
+# The driver for the browser test. Its version matches the tag in this folder's Dockerfile.
+playwright==1.66.0

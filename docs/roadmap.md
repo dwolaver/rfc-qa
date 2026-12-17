@@ -231,7 +231,7 @@ each depends on the ones before it:
    - **Its toolchain:** Node 26, the active LTS line, pinned in `web/.nvmrc`; npm with exact
      versions and a lockfile; ESLint, Prettier, TypeScript and Vitest. Its checks are two CI jobs of
      their own, `web-quality` and `web-test`. Browser end-to-end tests are left for later, when
-     there's an image to run them against.
+     there's an image to run them against. Step 7's browser test is the first.
    - **Its API types** are generated from a committed copy of the server's schema, and checks fail
      when either falls behind, so the page can't drift from the API unnoticed.
    - **Its versions:** the page has none of its own. It's released with the package, and
@@ -279,7 +279,9 @@ Its changes are in this order, because each depends on the ones before it:
 2. **The image** (complete), starting with proof that Ollama works without its GPU libraries. CI
    builds it with an index of the test fixtures, runs it with no internet beside a fake Anthropic,
    and never publishes, uploads or caches it.
-3. **One browser test** against that image: a visitor asks a question and sees a linked source.
+3. **One browser test** (complete) against that image: a visitor asks a question and sees a linked
+   source. It runs in Chromium from a pinned Playwright image, on the image test's network with no
+   internet.
 4. **A release,** v0.7.0, with the golden set's retrieval scored inside the image built with the
    real index, where hit@5 is expected to match the v0.5.0 baseline's 61/80. It waits on the
    decision below about the RFCs' text.

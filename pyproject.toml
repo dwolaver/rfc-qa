@@ -65,6 +65,11 @@ enable_error_code = ["ignore-without-code"]
 module = "sqlite_vec"
 ignore_missing_imports = true
 
+# Installed only in the browser test's image, built from docker/browser/, not on the host.
+[[tool.mypy.overrides]]
+module = "playwright.*"
+ignore_missing_imports = true
+
 # Tests don't need annotations, but the bodies of their functions are still checked.
 [[tool.mypy.overrides]]
 module = "tests.*"

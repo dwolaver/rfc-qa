@@ -67,7 +67,9 @@ into a fresh virtual environment, and run the commands from an empty directory, 
 
 The image tests in `tests/test_image.py` are skipped unless `RFC_QA_IMAGE` names an image built from
 the Dockerfile. They need Docker, and an image built with the fixture index as CI's `image` job builds
-it: [Docker](docs/docker.md#testing-the-image) gives the commands.
+it: [Docker](docs/docker.md#testing-the-image) gives the commands. One of them loads the page in
+Chromium, from an image the test builds from `docker/browser/` on Microsoft's pinned Playwright
+image. It joins the same internal network, and its first build pulls about 1 GB.
 
 ## Lint, format, type and secret checks
 
@@ -142,9 +144,10 @@ Actions runs six checks, without network access to external document sources:
 - `web-test` runs the web page's tests and builds it for production.
 - `image` builds the container image with an index it makes from the test fixtures, using the
   image's own Ollama and weights, then runs `tests/test_image.py` against it on a Docker network
-  with no internet, beside a fake Anthropic. It needs no key and makes no paid call, so it runs in
+  with no internet, beside a fake Anthropic. One of those tests is a visitor in Chromium, from an
+  image built from `docker/browser/`. It needs no key and makes no paid call, so it runs in
   full on a pull request from a fork. It never publishes the image: nothing it builds leaves the
-  runner. It downloads about 2.2 GB each run. [Docker](docs/docker.md) describes the image.
+  runner. It downloads about 3.2 GB each run. [Docker](docs/docker.md) describes the image.
 - `secrets` scans every commit the pull request adds, or every commit pushed, with the same gitleaks
   version as the hook. A secret added in one commit and deleted in a later one still fails it.
 
