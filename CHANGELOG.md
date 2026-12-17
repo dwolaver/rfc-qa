@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
 ### Added
 
 - A `Dockerfile` that builds one private image answering questions on a CPU: the page, the API, an
@@ -54,6 +56,9 @@ All notable changes to this project are recorded here. The format follows
   RFCs' text may be shipped and credited, the site's terms of use, Anthropic's supported countries,
   and each provider's stop grace period. The v0.7.0 release waits on the first.
 - The [roadmap](docs/roadmap.md#step-7-docker) marks step 7's browser test complete.
+- The [roadmap](docs/roadmap.md#step-7-docker) marks step 7 complete. An image built with the real
+  index, scored inside the container with no network, matched
+  [the v0.5.0 baseline](docs/baselines.md#v050): hit@5 61/80.
 - The README's License section says that the quotes in `eval/` are excerpts of RFCs, which the MIT
   License doesn't cover.
 
@@ -441,7 +446,8 @@ All notable changes to this project are recorded here. The format follows
 - CI that runs the tests on every pull request, and a check that a pull request's OpenSpec change
   is archived before it merges.
 
-[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/dwolaver/rfc-qa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/dwolaver/rfc-qa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/dwolaver/rfc-qa/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/dwolaver/rfc-qa/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/dwolaver/rfc-qa/compare/v0.3.0...v0.4.0

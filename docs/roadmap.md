@@ -8,8 +8,11 @@ and [the v0.5.0 baseline](baselines.md#v050) records how well it does. Steps 5 a
 too, released as v0.6.0: the HTTP API, citations a page can use, an answer without the RFCs, which
 ships switched off, for information, and a web page, "RFC Answer Service", served by
 `rfc-serve --web-dir`, that says which RFCs it answers from and shows each answer with its linked
-sources. The steps below improve and measure it, deploy it to two cloud providers with a public
-link in this project's README, and end with an MCP server that uses it.
+sources. Step 7 is complete, released as v0.7.0: one private Docker image holding the page, the API,
+the index with the RFCs it was built from, and Ollama with the embedding model, which scores the
+golden set as the v0.5.0 baseline does. The steps below improve and measure it, deploy it to two
+cloud providers with a public link in this project's README, and end with an MCP server that uses
+it.
 
 ```
  [0] Basic CI (complete)
@@ -26,7 +29,7 @@ link in this project's README, and end with an MCP server that uses it.
   |                                                     |
  [6] Web UI (complete)                                  |
   |                                                     |
- [7] Docker                                             |
+ [7] Docker (complete)                                  |
   |                                                     |  Deep evaluation, from the
  [8] Cloud + CD                                         |  end of step 4 onward
   |                                                     |
@@ -285,9 +288,11 @@ Its changes are in this order, because each depends on the ones before it:
 4. **Credit the RFCs** (complete): the image ships each RFC its index holds, whole and unmodified
    with its copyright notice and authors, checked against committed hashes. The page credits the
    IETF, and the repository lists the notices of the RFCs its fixtures and golden set quote.
-5. **A release,** v0.7.0, with the golden set's retrieval scored inside an image built with the real
-   index on the owner's machine, where hit@5 is expected to match the v0.5.0 baseline's 61/80. That
-   image isn't pushed to any registry.
+5. **A release,** v0.7.0 (complete), with the golden set's retrieval scored inside an image built
+   with the real index on the owner's machine, with no network. It matched
+   [the v0.5.0 baseline](baselines.md#v050): hit@1 31/80, hit@5 61/80, MRR 0.53, stale exposure
+   0/16 and trap rate 1/16. Two questions moved by one rank outside the first five, as the CPU
+   embeds a question slightly differently from the GPU. That image isn't pushed to any registry.
 
 ## Steps 8 to 10: deploying, then an MCP server
 
