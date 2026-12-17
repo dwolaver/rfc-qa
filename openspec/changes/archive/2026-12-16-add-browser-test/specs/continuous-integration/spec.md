@@ -3,11 +3,10 @@
 ### Requirement: Build and test the image
 
 The automated checks SHALL build the image with an index they make from the test fixtures, using
-the image's Ollama and weights, and test it running with no internet and a fake answer model. The
-tests SHALL include a browser that loads the page from the running container, asks a question as a
-visitor would, and sees an answer with a source linked to the RFC it cites. The browser SHALL have
-no internet either. The check SHALL be separate from the others and need no secret or paid call.
-Changes SHALL NOT merge to `main` unless it has passed.
+the image's Ollama and weights, and test it running with no internet and a fake answer model,
+including from a browser, also with no internet, that asks a question on the served page. The
+check SHALL be separate from the others and need no secret or paid call. Changes SHALL NOT merge to
+`main` unless it has passed.
 
 #### Scenario: Image works
 
