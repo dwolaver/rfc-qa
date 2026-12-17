@@ -113,13 +113,23 @@ client container, so it needs no key and no internet, and makes no paid call. It
 RFC_QA_IMAGE=rfc-qa:fixture pytest tests/test_image.py
 ```
 
+One of the tests is a visitor in a real browser. It opens the page the container serves in
+headless Chromium, asks a question, and checks that the answer appears with a source linked to the
+RFC Editor's page. It also checks that the browser console shows no error and that the page asks
+nothing of any other origin. The browser runs in an image of its own, built by the test from
+[`docker/browser/`](../docker/browser/): Microsoft's Playwright image, pinned by digest, with the
+`playwright` package added from a lock file checked by hash. It joins the same internal network, so
+it has no internet either. The first build pulls about 1 GB, and it's tagged
+`rfc-qa-browser:test` and never pushed.
+
 CI's `image` job runs the same commands on every pull request. It builds and tests the image, then
 throws it away: it never publishes it.
 
 ## Moving a pin
 
-Each pin is in the `Dockerfile`. After moving Ollama or the weights, score the golden set again, as
-in [Evaluation](evaluation.md), before trusting the image.
+The image's pins are in the `Dockerfile`, and the browser test's are in `docker/browser/`. After
+moving Ollama or the weights, score the golden set again, as in [Evaluation](evaluation.md), before
+trusting the image.
 
 - **A base image:** replace the digest after `python:3.14-slim@` or `node:26-slim@`, from
   `docker buildx imagetools inspect python:3.14-slim`.
@@ -134,5 +144,18 @@ in [Evaluation](evaluation.md), before trusting the image.
 - **The Python or npm packages:** update `requirements.txt` or `web/package-lock.json` as
   [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The wheel's setuptools version is pinned in the
   `wheel` stage.
+- **The browser test's image:** move its three parts together, since the `playwright` package only
+  finds the browser build its own version expects. Replace the tag and digest in
+  `docker/browser/Dockerfile`, from
+  `docker buildx imagetools inspect mcr.microsoft.com/playwright/python:v<version>-noble`. Set the
+  same version in `docker/browser/requirements.in`. Then regenerate the lock file with the command
+  in its header:
+
+  ```
+  uv pip compile docker/browser/requirements.in --generate-hashes --universal --python-version 3.12 \
+    --no-annotate -o docker/browser/requirements.txt
+  ```
+
+  Use the Python version the new image has.
 - **The Gemma terms:** when the pages change, copy them again as
   [`docker/licenses/README.md`](../docker/licenses/README.md) describes.

@@ -25,6 +25,12 @@ All notable changes to this project are recorded here. The format follows
   describes.
 - The page's build writes `licenses.txt`, the licences of the packages bundled into it, which
   `rfc-serve --web-dir` serves at `/licenses.txt`. See [The web page](docs/web.md#serving-the-built-page).
+- A browser test among the image's tests: headless Chromium opens the page the image serves, asks a
+  question, and checks that the answer appears with a source linked to the RFC Editor's page, with
+  no console error and no request to another origin. The browser runs in an image the test builds
+  from `docker/browser/`, on the same network with no internet, and the answer comes from the fake
+  Anthropic, so it makes no paid call. Its first build pulls about 1 GB. See
+  [Docker](docs/docker.md#testing-the-image).
 
 ### Changed
 
@@ -41,6 +47,7 @@ All notable changes to this project are recorded here. The format follows
   private doesn't settle the embedding model's terms, and adds the decisions it leaves: how the
   RFCs' text may be shipped and credited, the site's terms of use, Anthropic's supported countries,
   and each provider's stop grace period. The v0.7.0 release waits on the first.
+- The [roadmap](docs/roadmap.md#step-7-docker) marks step 7's browser test complete.
 - The README's License section says that the quotes in `eval/` are excerpts of RFCs, which the MIT
   License doesn't cover.
 

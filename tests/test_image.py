@@ -24,6 +24,12 @@ IMAGE = os.environ.get("RFC_QA_IMAGE", "")
 pytestmark = pytest.mark.skipif(not IMAGE, reason="set RFC_QA_IMAGE to an image built from the Dockerfile")
 
 FAKE_ANTHROPIC = Path(REPO_ROOT) / "tests" / "fake_anthropic.py"
+# The browser test's image: built here from docker/browser/, whose Dockerfile pins it, and never pushed.
+BROWSER_DIR = Path(REPO_ROOT) / "docker" / "browser"
+BROWSER_IMAGE = "rfc-qa-browser:test"
+BROWSER_VISIT = Path(REPO_ROOT) / "tests" / "browser_visit.py"
+# A cold build pulls about 1 GB, then installs the driver from PyPI.
+BROWSER_BUILD_SECONDS = 900
 DIGEST = "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1"
 QUESTION = "How does TCP open a connection with a three-way handshake?"
 # How long a container may take to load the model and serve, on a slow CI runner.
@@ -31,6 +37,8 @@ START_SECONDS = 120
 # What the supervisor allows the server after a stop, and the documented stop timeout.
 STOP_SECONDS = 40
 THREADS = re.compile(r"threadpool init, n_threads = (\d+)")
+# A source's link: the RFC Editor's page for the RFC, and the section or appendix when it has one.
+RFC_LINK = re.compile(r"https://www\.rfc-editor\.org/rfc/rfc(\d+)\.html(#(section|appendix)-[0-9A-Z.]+)?")
 # The licence files Ollama's v0.40.12 archive puts beside its libraries.
 OLLAMA_LICENCES = {
     "CPP_HTTPLIB_LICENSE",
@@ -223,6 +231,21 @@ with urllib.request.urlopen(request, timeout=90) as response:
 """
 
 
+@pytest.fixture(scope="module")
+def browser_image() -> str:
+    """The browser test's image, built with the network; only the containers it runs lack one."""
+    docker(
+        "build",
+        "--platform",
+        "linux/amd64",
+        "--tag",
+        BROWSER_IMAGE,
+        str(BROWSER_DIR),
+        timeout=BROWSER_BUILD_SECONDS,
+    )
+    return BROWSER_IMAGE
+
+
 def ask(network: str, container: Container, question: str = QUESTION) -> dict[str, object]:
     result = client(network, ASK, container.name, question)
     reply: dict[str, object] = json.loads(result.stdout)
@@ -242,6 +265,41 @@ def test_a_question_gets_a_cited_answer_with_no_internet(network, running):
     assert body["citations"][0]["rfc_number"] in {793, 1122, 2616, 9110}
     # Answers without the RFCs are off.
     assert body["without_rfcs_url"] is None
+
+
+def test_a_visitor_asks_and_sees_a_linked_source(network, running, browser_image):
+    # A real browser on the same network, with no internet: the page as built and served by the image.
+    result = docker(
+        "run",
+        "--rm",
+        "--platform",
+        "linux/amd64",
+        "--network",
+        network,
+        "-v",
+        f"{BROWSER_VISIT}:/browser_visit.py:ro",
+        browser_image,
+        "python3",
+        "/browser_visit.py",
+        f"http://{running.name}:8000/",
+        QUESTION,
+        check=False,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = json.loads(result.stdout)
+    assert report["heading"] == "Answer", report
+    assert report["paragraphs"] == ["A fixture answer from the fake Anthropic."], report
+    assert report["sources"], report
+    for source in report["sources"]:
+        link = RFC_LINK.fullmatch(source["href"] or "")
+        assert link, source
+        assert source["text"].startswith(f"RFC {link.group(1)}, "), source
+        assert source["target"] == "_blank", source
+        assert "noopener" in (source["rel"] or "").split(), source
+    # A Content-Security-Policy violation is a console error.
+    assert report["errors"] == [], report
+    assert report["foreign_requests"] == [], report
 
 
 def test_the_network_has_no_internet(network, running):
