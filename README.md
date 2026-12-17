@@ -104,7 +104,7 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
   |                                                     |
  [6] Web UI (complete)                                  |
   |                                                     |
- [7] Docker                                             |
+ [7] Docker (complete)                                  |
   |                                                     |  Deep evaluation, from the
  [8] Cloud + CD                                         |  end of step 4 onward
   |                                                     |

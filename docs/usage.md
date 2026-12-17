@@ -19,7 +19,7 @@ pip install .
 
 ```
 pip wheel --no-deps -w dist .
-pip install dist/rfc_qa-0.6.0-py3-none-any.whl
+pip install dist/rfc_qa-0.7.0-py3-none-any.whl
 ```
 
 The commands then work from any directory, and the clone can be removed: the default configuration
