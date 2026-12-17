@@ -7,8 +7,10 @@
 #     -v "$PWD/tests/ingestion/fixtures:/fixtures:ro" -v "$PWD/docker/fixture-index.sh:/fixture-index.sh:ro" \
 #     -v "$OUT:/out" rfc-qa:base sh /fixture-index.sh
 #
-# It writes $OUT/index.db and $OUT/index.sha256. Build with --build-context index=$OUT and
-# --build-context index-list=$OUT.
+# It writes $OUT/index.db and $OUT/index.sha256, and the fixtures it was built from as $OUT/rfcs/rfcN.txt
+# with their list, $OUT/rfcs.sha256. Build with --build-context index=$OUT, --build-context rfcs=$OUT/rfcs
+# and --build-context index-list=$OUT. The fixtures are excerpts, not whole RFCs, so this list is for
+# test images only.
 set -eu
 
 work=$(mktemp -d)
@@ -53,6 +55,14 @@ fi
 OLLAMA_BASE_URL=http://127.0.0.1:11434 rfc-ingest --corpus "$work/corpus.toml" --data-dir "$work/data"
 
 cp "$work/data/index.db" /out/index.db
+rm -rf /out/rfcs
+mkdir /out/rfcs
+cp "$work"/data/rfcs/rfc*.txt /out/rfcs/
 cd /out
 sha256sum index.db > index.sha256
 cat index.sha256
+(
+    echo "# The test fixtures, excerpts of RFCs saved as rfcN.txt: for test images only."
+    cd rfcs && sha256sum rfc*.txt
+) > rfcs.sha256
+cat rfcs.sha256

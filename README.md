@@ -138,6 +138,8 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
 ## License
 
 The code is released under the [MIT License](LICENSE). The test fixtures in
-`tests/ingestion/fixtures/` contain excerpts of RFCs, which remain under the IETF Trust's terms in
-[BCP 78](https://www.rfc-editor.org/info/bcp78). The quotes in `eval/` are excerpts of RFCs too,
-and aren't covered by the MIT License. RFCs downloaded by ingestion aren't committed.
+`tests/ingestion/fixtures/` and the quotes in `eval/golden.toml` are excerpts of RFCs, which aren't
+covered by the MIT License. They're credited to the IETF and to the RFCs they come from, which are
+listed with the copyright notices they carry in
+[the fixtures' notices](tests/ingestion/fixtures/NOTICES.md) and
+[the golden set's notices](eval/RFC-NOTICES.md). RFCs downloaded by ingestion aren't committed.

@@ -62,7 +62,9 @@ one file, the index `index.db` in the data directory:
   weights, each download pinned by digest or SHA-256. The index comes from a named build context and
   `scripts/check_image_index.py` checks it while the image is built: its SHA-256 must be in
   `docker/index.sha256` or another list given, and its recorded digest must be the weights'. The
-  entry point, `scripts/container_entrypoint.py`, starts Ollama on `127.0.0.1` with as many threads
+  RFCs the index was built from come from another named context and ship whole in
+  `/usr/share/doc/rfc-qa/rfcs/`; the same script checks that each is listed in `docker/rfcs.sha256`
+  and that they're exactly the index's RFCs. The entry point, `scripts/container_entrypoint.py`, starts Ollama on `127.0.0.1` with as many threads
   as the container's CPU limit, waits for the model, checks the digest and embeds once, then starts
   `rfc-serve` on port 8000. It drains the server on a stop, and ends the container if either process
   dies.
@@ -172,7 +174,7 @@ flowchart LR
     cfg --> mem
     sup["scripts/container_entrypoint.py, in the image"] -->|"starts, model_digest, embed"| ollama
     sup -->|"starts rfc-serve, after the model is loaded"| api
-    chk["scripts/check_image_index.py, at build"] -->|"index_embedding, sha256"| db
+    chk["scripts/check_image_index.py, at build"] -->|"index_embedding, list_rfcs, sha256"| db
     mem -->|"answer_plain, provider ollama"| gen
     mem -->|"answer_plain, provider anthropic"| anth
 
@@ -1139,10 +1141,11 @@ flowchart TD
     OL --> B
     W --> B
     B --> FX["CI: docker/fixture-index.sh in base, --network none: rfc-ingest of 4 fixtures"]
-    IDX["--build-context index=DIR"] --> CK["stage checked-index: check_image_index.py check"]
-    LST["stage index-list: docker/index.sha256, or --build-context index-list=DIR"] --> CK
+    IDX["--build-context index=DIR"] --> CK["stage checked-index: check_image_index.py check, check_rfcs"]
+    RF["--build-context rfcs=DIR"] --> CK
+    LST["stage index-list: docker/index.sha256 and rfcs.sha256, or --build-context index-list=DIR"] --> CK
     B --> CK
-    PG["stage page: npm ci, npm run build"] --> IMG["image: page, index, supervisor, licences, user 10001"]
+    PG["stage page: npm ci, npm run build"] --> IMG["image: page, index, RFCs, supervisor, licences, user 10001"]
     CK --> IMG
     IMG --> RUN["docker run: Supervisor.run"]
     RUN --> R1["index_embedding of /srv/rfc-qa/data/index.db"]
@@ -1170,14 +1173,17 @@ output runs anywhere:
    at `/usr/local` and the store at `OLLAMA_MODELS`, `/usr/local/share/ollama/models`. CI runs
    `docker/fixture-index.sh` in it with no network: it starts Ollama, saves the four fixtures as
    downloaded RFCs, runs `rfc-ingest` with a corpus of those four, and writes `index.db` with an
-   `index.sha256` listing it.
+   `index.sha256` listing it, and the four fixtures as `rfcs/rfcN.txt` with an `rfcs.sha256`
+   listing them.
 5. `page` runs `npm ci` and `npm run build` in `node:26-slim`.
-6. `index` is empty unless `--build-context index=DIR` replaces it, and `index-list` holds
-   `docker/index.sha256` unless `--build-context index-list=DIR` does.
-7. `checked-index` runs `check_image_index.py` on the index and list, mounted, with the manifest's
-   SHA-256, and makes the index readable to all.
+6. `index` is empty unless `--build-context index=DIR` replaces it, `rfcs` is empty unless
+   `--build-context rfcs=DIR` does, and `index-list` holds `docker/index.sha256` and
+   `docker/rfcs.sha256` unless `--build-context index-list=DIR` does.
+7. `checked-index` runs `check_image_index.py` on the index, the RFC files and both lists, mounted,
+   with the manifest's SHA-256, and makes the index and the RFC files readable to all.
 8. The last stage is `base` with the page at `/srv/rfc-qa/web`, the index at
-   `/srv/rfc-qa/data/index.db`, the supervisor at `/usr/local/lib/rfc-qa/`, `docker/licenses/` at
+   `/srv/rfc-qa/data/index.db`, the RFC files with `docker/rfcs/README.md` at
+   `/usr/share/doc/rfc-qa/rfcs/`, the supervisor at `/usr/local/lib/rfc-qa/`, `docker/licenses/` at
    `/usr/share/licenses/rfc-qa/`, and the user `rfc`, UID 10001, which runs it. Its entry point is
    `python3 /usr/local/lib/rfc-qa/container_entrypoint.py`.
 
@@ -1270,8 +1276,8 @@ flowchart LR
     a server or a model, and both run on every pull request, since a required check that didn't run
     would stay pending. The page's checks aren't in the pre-commit configuration.
   - `image` installs `requirements-dev.txt`, builds the `base` stage, makes an index of the four
-    fixtures in it with `docker/fixture-index.sh` and no network, builds the image with that index
-    and its own list, and runs `tests/test_image.py` with `RFC_QA_IMAGE` set and `-rs`, so a
+    fixtures in it with `docker/fixture-index.sh` and no network, builds the image with that index,
+    the fixtures as its RFCs and their own lists, and runs `tests/test_image.py` with `RFC_QA_IMAGE` set and `-rs`, so a
     skipped test shows. The tests run the image on an internal Docker network beside
     `tests/fake_anthropic.py`, an HTTP stand-in for the Messages API, and a client container, both on
     the image's own Python, with no published port. They check answering with no internet, the model
@@ -1450,11 +1456,14 @@ Built from `Dockerfile` with Docker and BuildKit, as `docs/docker.md` describes.
 | Input or output | What it is |
 |---|---|
 | `--build-context index=DIR` | A directory holding `index.db`, the index to build in. Required |
-| `--build-context index-list=DIR` | A directory holding `index.sha256`, replacing `docker/index.sha256` |
+| `--build-context rfcs=DIR` | A directory holding `rfcN.txt` for each RFC in the index, shipped whole in `/usr/share/doc/rfc-qa/rfcs/`. Required |
+| `--build-context index-list=DIR` | A directory holding `index.sha256` and `rfcs.sha256`, replacing `docker/index.sha256` and `docker/rfcs.sha256` |
 | `docker/index.sha256` | The indexes an image may hold: one a line, a lowercase SHA-256, two spaces and a description, as `sha256sum` writes it; blank lines and `#` lines are ignored. It lists the index of 2026-12-16 |
+| `docker/rfcs.sha256` | The RFC files an image may ship: one a line, a lowercase SHA-256, two spaces and the file's name, `rfcN.txt`, as `sha256sum` writes it. It lists the 59 RFCs of the index of 2026-12-16 |
+| `docker/rfcs/README.md` | Shipped beside the RFC files: what they are, credited to the IETF, each under the notice it carries |
 | `docker/embeddinggemma-manifest.json` | The weights' manifest, byte for byte, whose SHA-256 is the digest an index must record. `.gitattributes` keeps Git from changing it |
 | `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, and the licences of Ollama and `sqlite-vec`, with their sources in its `README.md` |
-| `docker/fixture-index.sh` | Run in `base`, mounted, to make a fixture index and its list. Not in the image |
+| `docker/fixture-index.sh` | Run in `base`, mounted, to make a fixture index, its fixtures as RFC files, and their lists. Not in the image |
 | `.dockerignore` | An allowlist of the files the build reads |
 | Port 8000 | `rfc-serve`, on every address in the container. Ollama listens on `127.0.0.1:11434` only |
 | `ANTHROPIC_API_KEY` | Given only when the container runs, and passed to the server, not to Ollama |
@@ -2392,13 +2401,18 @@ The image's entry point, run as `python3 container_entrypoint.py`.
 
 ### `scripts/check_image_index.py`
 
-Run while the image is built, as `check_image_index.py INDEX LIST DIGEST`; exits 1 with a message
-for each failed check.
+Run while the image is built, as `check_image_index.py INDEX LIST DIGEST RFCS RFC_LIST`; exits 1 with
+a message for each failed check.
 
 - `read_index_list(text) -> dict[str, str]`: the SHA-256s a list allows, each with its
   description. Raises `ValueError` for a malformed line or a hash listed twice.
 - `check(index, index_list, digest) -> list[str]`: the reasons an index may not be built in: it's
   missing, unlisted, the list is unreadable, or it records another digest.
+- `read_rfc_list(text) -> dict[str, str]`: each listed `rfcN.txt` with its SHA-256. Raises
+  `ValueError` for a malformed line or a name listed twice.
+- `check_rfcs(index, rfcs, rfc_list) -> list[str]`: the reasons the RFC files may not ship: there
+  are none, one isn't named `rfcN.txt`, one's hash isn't listed under its name, the list is
+  unreadable, or the files aren't exactly the RFCs the index holds, by `list_rfcs`.
 - `sha256_of(path) -> str`, `main(argv) -> int`.
 
 ### `web/src`
@@ -2487,6 +2501,7 @@ for each failed check.
 | One `linux/amd64` image holds the page, the API, the index and Ollama for the CPU, run by a Python supervisor that loads the model before serving, drains the server on a stop, and ends the container when either process dies | One image is what step 8 deploys, tested as it runs. A supervisor in `scripts/` is covered by the project's lint, strict types and tests, which a shell script with `tini` isn't, and supervisord or s6-overlay would add a dependency and still need the loading step written. Ollama ignores a container's CPU limit, so its threads are set to it: pinned to 2 cores, its default 16 threads gave no answer in 45 s, against 47 ms | Ollama keeps passing `LLAMA_ARG_THREADS` to its runner and runs without its GPU libraries, a cloud shows its CPU limit through affinity or the cgroup, and an answer finishes within the 35 s the server gets after a stop | New | - | [add-docker-image design](openspec/changes/archive/2026-12-16-add-docker-image/design.md) |
 | The weights are pinned by SHA-256, with the manifest committed, and the image accepts only an index listed in `docker/index.sha256`, or a list given, that records the weights' digest | A tag can move, and the registry won't serve a manifest by digest. A matching digest alone doesn't prove an index, since a fixture index has the same one, so the index is also pinned by its own hash, listed only after it scores the golden set | The registry keeps serving each file by its hash, the listed index stays the one that scored hit@5 61/80, and the Gemma Terms of Use allow the image as a hosted service | New | - | [add-docker-image design](openspec/changes/archive/2026-12-16-add-docker-image/design.md) |
 | The browser test runs Chromium in an image built from `docker/browser/` on Microsoft's Playwright image, pinned by digest, with the `playwright` driver locked by hash, on the image tests' internal network | The Playwright image has the browser and its libraries but not the driver, and a container with no internet can't install it when it runs, so a build adds it once. Docker then keeps the browser off the internet, as it does every other container in these tests, and nothing comes from Playwright's own servers or goes on the host. `pytest-playwright` on the host would add an unpinned browser download and need a container with the internet to reach | The Playwright image keeps leaving out the driver and keeps a browser build matching its tag, and one browser test is enough | New | - | [add-browser-test design](openspec/changes/archive/2026-12-16-add-browser-test/design.md) |
+| The image ships each RFC its index holds, whole and unmodified as the RFC Editor publishes it, from a named build context, checked against SHA-256s in `docker/rfcs.sha256` and against the index's RFCs | The index holds every line of each RFC without its copyright notice and authors. A whole, unmodified RFC carries both, and is the copy the IETF's terms allow with no further condition. Storing the notices in the index instead would change it and its hash, and need notices parsed from first pages that vary by era. Only hashes are committed, so no RFC text enters the public repository | The RFC Editor's plain text stays the form ingestion downloads, and the corpus changes only with a new listed index | New | - | [credit-rfc-text design](openspec/changes/credit-rfc-text/design.md) |
 
 ---
 

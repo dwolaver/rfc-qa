@@ -11,6 +11,8 @@
 !scripts/check_image_index.py
 !docker/embeddinggemma-manifest.json
 !docker/index.sha256
+!docker/rfcs.sha256
+!docker/rfcs/
 !docker/licenses/
 !web/.npmrc
 !web/.nvmrc

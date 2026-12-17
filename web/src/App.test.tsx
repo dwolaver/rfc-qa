@@ -51,6 +51,16 @@ test("the page says that answers can be wrong before anything is asked", () => {
   expect(screen.getByText(/They can be wrong, so check them against their sources/)).toBeVisible();
 });
 
+test("the page credits the IETF as the RFCs' source beside that notice, before anything is asked", () => {
+  render(<App />);
+  const notice = screen.getByText(/They can be wrong/);
+  expect(notice).toHaveTextContent(/The passages behind them come from RFCs published by the IETF\./);
+  expect(notice).toHaveTextContent(
+    /Each RFC is under its own copyright notice, which the linked RFC carries\./,
+  );
+  expect(notice).toBeVisible();
+});
+
 describe("asking", () => {
   test("a found answer is shown with its sources", async () => {
     stubFetch(json(answer()));
