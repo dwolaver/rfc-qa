@@ -1154,7 +1154,9 @@ flowchart TD
     R5 -- "a child ended by itself" --> R7["stop the other, print Ollama's tail if it was Ollama; exit 1"]
 ```
 
-The `Dockerfile` has these stages:
+The `Dockerfile` has these stages. The image is `linux/amd64` only, as Ollama's archive is: `base`
+fails unless `TARGETOS/TARGETARCH` is `linux/amd64`, and `page` runs on `$BUILDPLATFORM`, since its
+output runs anywhere:
 
 1. `ollama` fetches Ollama v0.40.12's archive with `ADD --checksum` and extracts, with Python's
    `tarfile`, only `bin/ollama` and the files at the top of `lib/ollama`: the CPU libraries and the

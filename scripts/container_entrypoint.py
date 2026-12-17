@@ -372,14 +372,17 @@ class Supervisor:
 
     def run(self) -> int:
         become_subreaper()
-        signal.signal(signal.SIGTERM, self.on_signal)
-        signal.signal(signal.SIGINT, self.on_signal)
+        # Everything from the handlers on is in this block, so that a stop at any point of the startup,
+        # reading the index included, ends in a clean exit.
         try:
-            index = index_embedding(self.settings.index_path)
-        except RfcQaError as exc:
-            say(f"can't read the index: {exc}")
-            return 1
-        try:
+            signal.signal(signal.SIGTERM, self.on_signal)
+            signal.signal(signal.SIGINT, self.on_signal)
+            try:
+                index = index_embedding(self.settings.index_path)
+            except RfcQaError as exc:
+                self.starting = False
+                say(f"can't read the index: {exc}")
+                return 1
             self.start_ollama()
             self.load_model(index.model, index.digest, index.query_prefix, index.max_tokens)
             self.start_server()

@@ -549,6 +549,8 @@ def test_the_base_images_copyright_files_are_kept():
     base = re.search(r"^FROM (python:\S+) AS base$", (Path(REPO_ROOT) / "Dockerfile").read_text(), re.M)
     assert base, "the Dockerfile's base stage isn't FROM the Python image"
     listing = "import glob; print('\\n'.join(sorted(glob.glob('/usr/share/doc/*/copyright'))))"
-    expected = docker("run", "--rm", "--network", "none", base[1], "python3", "-c", listing).stdout.split()
+    expected = docker(
+        "run", "--rm", "--network", "none", "--platform", "linux/amd64", base[1], "python3", "-c", listing
+    ).stdout.split()
     assert expected
     assert set(expected) <= set(python_in_image(listing).split())

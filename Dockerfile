@@ -4,6 +4,10 @@
 # Every download is pinned: the base images by digest, Ollama's archive and the weights by SHA-256.
 # The Python and npm packages are installed at their locks' exact versions.
 #
+# Build it with --platform linux/amd64 on any machine: Ollama's archive is for linux/amd64, and the
+# base stage fails for any other platform, rather than label x86-64 binaries as another one. The page
+# is built on the machine's own platform, since its output runs anywhere.
+#
 #   base    the package, Ollama and the weights. CI makes a fixture index in it.
 #   (last)  base plus the page, the checked index, the supervisor and the licences.
 #
@@ -86,6 +90,12 @@ RUN pip wheel --no-cache-dir --no-deps --no-build-isolation -w /dist .
 
 FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS base
 
+ARG TARGETOS
+ARG TARGETARCH
+RUN if [ "$TARGETOS/$TARGETARCH" != linux/amd64 ]; then \
+        echo "This image is linux/amd64 only: build it with --platform linux/amd64." >&2; exit 1; \
+    fi
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -103,7 +113,7 @@ COPY --from=weights /store/ /usr/local/share/ollama/models/
 
 # --- The page, built at the lock's versions ---------------------------------------------------------
 
-FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS page
+FROM --platform=$BUILDPLATFORM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS page
 
 WORKDIR /web
 COPY web/package.json web/package-lock.json web/.npmrc web/.nvmrc ./

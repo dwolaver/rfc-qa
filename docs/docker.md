@@ -36,7 +36,9 @@ only to reach Anthropic, and Ollama's cloud features are off.
 ## Building it
 
 Building needs Docker with BuildKit, and downloads about 2.2 GB the first time, for Ollama's archive
-and the weights. Every download is pinned: the base images by digest, and Ollama's archive and the
+and the weights. The image is `linux/amd64` only, so every build command gives
+`--platform linux/amd64`, and a build for another platform fails. On an Arm machine the build and
+the container run under emulation, which is slow but works. Every download is pinned: the base images by digest, and Ollama's archive and the
 weights by SHA-256, so a changed file fails the build.
 
 The index isn't in the build context. It comes from a named context, `index`, a directory holding
@@ -49,14 +51,14 @@ To build with an index of the test fixtures, build the `base` stage, make the in
 network, then build the image with that index and its list:
 
 ```
-docker build --target base --tag rfc-qa:base .
+docker build --platform linux/amd64 --target base --tag rfc-qa:base .
 mkdir -p /tmp/fixture-index
 docker run --rm --network none --user "$(id -u):$(id -g)" \
   -v "$PWD/tests/ingestion/fixtures:/fixtures:ro" \
   -v "$PWD/docker/fixture-index.sh:/fixture-index.sh:ro" \
   -v /tmp/fixture-index:/out \
   rfc-qa:base sh /fixture-index.sh
-docker build \
+docker build --platform linux/amd64 \
   --build-context index=/tmp/fixture-index \
   --build-context index-list=/tmp/fixture-index \
   --tag rfc-qa:fixture .

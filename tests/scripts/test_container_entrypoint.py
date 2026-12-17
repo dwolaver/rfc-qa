@@ -417,3 +417,32 @@ def test_orphans_are_reaped(run):
     assert zombie_children(supervisor.process.pid) == []
     supervisor.signal()
     assert supervisor.finish() == 0
+
+
+@pytest.fixture
+def own_signal_handlers(monkeypatch):
+    """Let a test run the supervisor in this process: no subreaper, and the handlers put back after."""
+    monkeypatch.setattr(entrypoint, "become_subreaper", lambda: None)
+    saved = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for signum, handler in saved.items():
+        signal.signal(signum, handler)
+
+
+def test_stop_while_reading_the_index_exits_0_without_starting_anything(
+    monkeypatch, tmp_path, own_signal_handlers
+):
+    def stopped_while_reading(path):
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(1)  # the handler runs here, as a stop during a slow read would
+        raise AssertionError("the stop didn't interrupt the read")
+
+    monkeypatch.setattr(entrypoint, "index_embedding", stopped_while_reading)
+    marker = tmp_path / "started"
+    settings = entrypoint.Settings(
+        index_path=str(tmp_path / "index.db"),
+        ollama_command=["touch", str(marker)],
+        server_command=["touch", str(marker)],
+    )
+    assert entrypoint.supervise(settings, environ={}) == 0
+    assert not marker.exists()
