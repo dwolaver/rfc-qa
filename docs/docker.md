@@ -6,15 +6,20 @@ The `Dockerfile` builds one `linux/amd64` image that answers questions on a CPU,
 model outside it. It's private: it isn't published anywhere the public can pull it, and it mustn't be
 pushed to a public registry.
 
-**Still open:** how an image may ship and credit the RFCs' text is the owner's decision, which isn't
-made yet. Until it is, no image is built with the real index, and none is pushed to any registry,
-private ones included. Every command below uses an index of the test fixtures, which is all CI builds.
+An image with the project's real index is built only on the owner's machine, to score it. None is
+pushed to any registry, private ones included, until the decision about the RFCs' terms that step 8
+must make, in the [roadmap](roadmap.md#decisions-for-later). The commands below use an index of the
+test fixtures, which is all CI builds.
 
 ## What's inside
 
 - **The page**, built from `web/` at the lock's versions, with its `licenses.txt`.
 - **The package** with its `api` extra, at the versions in `requirements.txt`.
 - **The index**, given when the image is built and checked then (see [below](#building-it)).
+- **The RFCs the index was built from**, in `/usr/share/doc/rfc-qa/rfcs/`, each one whole and
+  unmodified as the RFC Editor publishes it, with its copyright notice and authors. A README beside
+  them, from [`docker/rfcs/README.md`](../docker/rfcs/README.md), credits them to the IETF and says
+  each stays under the notice it carries.
 - **Ollama** v0.40.12 for the CPU, from its release archive without the CUDA and Vulkan libraries,
   and **EmbeddingGemma's weights**, at the digest the index records.
 - **A supervisor**, `scripts/container_entrypoint.py`. It starts Ollama on `127.0.0.1`, checks that
@@ -47,8 +52,14 @@ records is the weights'. The list is `docker/index.sha256` unless another named 
 `index-list`, gives a directory holding another `index.sha256`. An index of your own needs a list of
 its own, because the committed one lists only the index the project scored.
 
+The RFCs the index was built from come from a third named context, `rfcs`, a directory holding
+`rfcN.txt` for each, as ingestion saves them in the data directory's `rfcs/`. The build fails unless
+each file's SHA-256 is listed under its name and the files are exactly the RFCs the index holds. The
+list is `docker/rfcs.sha256`, which holds hashes and no RFC text, unless the `index-list` directory
+holds an `rfcs.sha256`.
+
 To build with an index of the test fixtures, build the `base` stage, make the index in it with no
-network, then build the image with that index and its list:
+network, then build the image with that index, its fixtures and their lists:
 
 ```
 docker build --platform linux/amd64 --target base --tag rfc-qa:base .
@@ -60,14 +71,32 @@ docker run --rm --network none --user "$(id -u):$(id -g)" \
   rfc-qa:base sh /fixture-index.sh
 docker build --platform linux/amd64 \
   --build-context index=/tmp/fixture-index \
+  --build-context rfcs=/tmp/fixture-index/rfcs \
   --build-context index-list=/tmp/fixture-index \
   --tag rfc-qa:fixture .
 ```
 
-`docker/fixture-index.sh` writes `index.db` and an `index.sha256` listing it. For another index, put
-its `index.db` in a directory, and an `index.sha256` beside it with a line written by
-`sha256sum index.db`, then build with both contexts pointing there. Its embedding digest must still
-be the image's weights'.
+`docker/fixture-index.sh` writes `index.db` and an `index.sha256` listing it, and the fixtures as
+`rfcs/rfcN.txt` with an `rfcs.sha256` listing them. The fixtures are excerpts, not whole RFCs, so that
+list is for test images only.
+
+To build with the project's real index, on the owner's machine only, copy `index.db` from the data
+directory to a directory of its own, since a context is sent to the build whole, and give the data
+directory's `rfcs/`. The committed lists apply:
+
+```
+mkdir -p /tmp/real-index
+cp ~/.local/share/rfc-qa/index.db /tmp/real-index/
+docker build --platform linux/amd64 \
+  --build-context index=/tmp/real-index \
+  --build-context rfcs="$HOME/.local/share/rfc-qa/rfcs" \
+  --tag rfc-qa:real .
+```
+
+For another index, put its `index.db` in a directory with an `index.sha256` beside it, written by
+`sha256sum index.db`, and an `rfcs.sha256` written by `sha256sum rfc*.txt` in its RFCs' directory.
+Then build with `index` and `index-list` pointing at the first and `rfcs` at the second. Its embedding
+digest must still be the image's weights'.
 
 ## Running it
 
@@ -140,7 +169,7 @@ trusting the image.
 - **The weights:** a new manifest has a new digest, so the index must be rebuilt with them. Copy the
   manifest byte for byte to `docker/embeddinggemma-manifest.json`, take the four files' SHA-256s from
   it, and replace the digest wherever the `Dockerfile` and `tests/test_image.py` give it. Then score
-  the new index and list it in `docker/index.sha256`.
+  the new index and list it in `docker/index.sha256`, with its RFCs in `docker/rfcs.sha256`.
 - **The Python or npm packages:** update `requirements.txt` or `web/package-lock.json` as
   [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The wheel's setuptools version is pinned in the
   `wheel` stage.

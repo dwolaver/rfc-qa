@@ -258,11 +258,11 @@ each depends on the ones before it:
 Step 7 puts the page, the API and everything a question needs, apart from Anthropic, in one image.
 It was scoped on 2026-12-16:
 
-- **One private image:** the page built with Node, the package at locked versions, the index, and
-  Ollama, for the CPU only, with `embeddinggemma`'s weights. It's private because it holds the
-  RFCs' text. Privacy doesn't settle the weights' terms, the Gemma Terms of Use, which the project
-  follows as a hosted service. The Dockerfile
-  and the site are public. Letting others pull the image isn't a goal.
+- **One private image:** the page built with Node, the package at locked versions, the index with
+  the RFCs it was built from, and Ollama, for the CPU only, with `embeddinggemma`'s weights. It's
+  private because it holds the RFCs' text. Privacy doesn't settle the weights' terms, the Gemma
+  Terms of Use, which the project follows as a hosted service. The Dockerfile and the site are
+  public. Letting others pull the image isn't a goal.
 - **The index is built before the image,** where there's a GPU, and copied in. The build fails
   unless the weights' digest is the one the index records. Queries embed on the CPU, and nothing is
   downloaded when the container runs.
@@ -282,9 +282,12 @@ Its changes are in this order, because each depends on the ones before it:
 3. **One browser test** (complete) against that image: a visitor asks a question and sees a linked
    source. It runs in Chromium from a pinned Playwright image, on the image test's network with no
    internet.
-4. **A release,** v0.7.0, with the golden set's retrieval scored inside the image built with the
-   real index, where hit@5 is expected to match the v0.5.0 baseline's 61/80. It waits on the
-   decision below about the RFCs' text.
+4. **Credit the RFCs** (complete): the image ships each RFC its index holds, whole and unmodified
+   with its copyright notice and authors, checked against committed hashes. The page credits the
+   IETF, and the repository lists the notices of the RFCs its fixtures and golden set quote.
+5. **A release,** v0.7.0, with the golden set's retrieval scored inside an image built with the real
+   index on the owner's machine, where hit@5 is expected to match the v0.5.0 baseline's 61/80. That
+   image isn't pushed to any registry.
 
 ## Steps 8 to 10: deploying, then an MCP server
 
@@ -326,9 +329,9 @@ Each of these is decided by the step it names, so that none is forgotten:
   question the passages don't answer, but nothing checks that each sentence of an answer is
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
-- **Before an image holds the real index or goes to a registry: the RFCs' text,** and how it's
-  shipped and credited under its terms. The notices of the modules compiled into Ollama are
-  reviewed before a push too.
+- **By step 8: the RFCs' terms for a push or a public deploy,** before an image with the real index
+  goes to any registry or serves the public link. The notices of the modules compiled into Ollama
+  are reviewed before a push too.
 - **By step 8: the two providers.**
 - **By step 8: which provider is public,** and how CD proves the other: deploying, testing and
   tearing it down, or keeping it scaled to zero.

@@ -592,6 +592,41 @@ def test_the_licence_folder_holds_the_terms_and_licences():
     assert "https://gemma.ai/resources/terms/" in listing["gemma/NOTICE"]
 
 
+# The fixture image's RFC files: the test fixtures that docker/fixture-index.sh saves as rfcN.txt.
+FIXTURE_RFCS = {793: "early.txt", 1122: "hierarchical.txt", 2616: "paginated.txt", 9110: "unpaginated.txt"}
+
+
+def test_the_rfc_folder_holds_each_rfc_of_the_index_unchanged_and_read_only():
+    found = json.loads(
+        python_in_image(
+            "import json, os, sqlite3\n"
+            "root = '/usr/share/doc/rfc-qa/rfcs'\n"
+            "db = sqlite3.connect('file:/srv/rfc-qa/data/index.db?mode=ro', uri=True)\n"
+            "files = {}\n"
+            "for name in os.listdir(root):\n"
+            "    st = os.stat(os.path.join(root, name))\n"
+            "    files[name] = {'text': open(os.path.join(root, name), 'rb').read().decode('latin-1'),\n"
+            "                   'mode': oct(st.st_mode & 0o777), 'uid': st.st_uid}\n"
+            "print(json.dumps({\n"
+            "    'indexed': sorted(r[0] for r in db.execute('SELECT DISTINCT rfc_number FROM chunks')),\n"
+            "    'files': files,\n"
+            "    'writable': os.access(root, os.W_OK),\n"
+            "}))\n"
+        )
+    )
+    assert found["indexed"] == sorted(FIXTURE_RFCS)
+    assert set(found["files"]) == {"README.md"} | {f"rfc{n}.txt" for n in FIXTURE_RFCS}
+    fixtures = Path(REPO_ROOT) / "tests" / "ingestion" / "fixtures"
+    for number, fixture in FIXTURE_RFCS.items():
+        shipped = found["files"][f"rfc{number}.txt"]["text"].encode("latin-1")
+        assert shipped == (fixtures / fixture).read_bytes(), number
+    assert {(f["mode"], f["uid"]) for f in found["files"].values()} == {("0o444", 0)}
+    assert not found["writable"]
+    readme = found["files"]["README.md"]["text"]
+    assert "credited to the IETF" in readme
+    assert "Each RFC stays under the copyright notice it carries" in readme
+
+
 def test_the_licences_that_came_with_the_parts_are_all_there():
     missing = json.loads(
         python_in_image(

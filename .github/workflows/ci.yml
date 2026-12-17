@@ -121,10 +121,11 @@ jobs:
             -v "$PWD/docker/fixture-index.sh:/fixture-index.sh:ro" \
             -v "$RUNNER_TEMP/fixture-index:/out" \
             rfc-qa:base sh /fixture-index.sh
-      - name: Build the image with that index and its own list
+      - name: Build the image with that index, its fixtures and their own lists
         run: |
           docker build --platform linux/amd64 \
             --build-context index="$RUNNER_TEMP/fixture-index" \
+            --build-context rfcs="$RUNNER_TEMP/fixture-index/rfcs" \
             --build-context index-list="$RUNNER_TEMP/fixture-index" \
             --tag rfc-qa:fixture .
       - name: Test the image

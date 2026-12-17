@@ -17,8 +17,8 @@ All notable changes to this project are recorded here. The format follows
   listed in `docker/index.sha256`, or in a list you give, embedded with the image's weights. The
   container loads the model before serving, finishes the questions in flight when stopped, and ends
   if either process dies. It carries the Gemma Terms of Use and the licences of what it ships. It
-  isn't published anywhere, and isn't built with the real index until the owner decides how the
-  RFCs' text may be shipped. See [Docker](docs/docker.md).
+  isn't published anywhere, and an image with the real index is built only on the owner's machine.
+  See [Docker](docs/docker.md).
 - A CI check, `image`, that builds the image with an index of the test fixtures and tests it running
   with no internet beside a fake Anthropic. It needs no key and never publishes the image. To run
   its tests locally, set `RFC_QA_IMAGE`, as [Contributing](CONTRIBUTING.md#running-the-tests)
@@ -31,6 +31,12 @@ All notable changes to this project are recorded here. The format follows
   from `docker/browser/`, on the same network with no internet, and the answer comes from the fake
   Anthropic, so it makes no paid call. Its first build pulls about 1 GB. See
   [Docker](docs/docker.md#testing-the-image).
+- The image ships the RFCs its index was built from, each one whole and unmodified with its
+  copyright notice and authors, in `/usr/share/doc/rfc-qa/rfcs/`. The build needs them as
+  `--build-context rfcs=DIR`, and accepts only files listed in `docker/rfcs.sha256`, or in a list you
+  give, that are exactly the index's RFCs. See [Docker](docs/docker.md#building-it).
+- The page credits the IETF beside its notice that answers can be wrong: the passages come from
+  RFCs published by the IETF, each under its own copyright notice.
 
 ### Changed
 
@@ -50,6 +56,14 @@ All notable changes to this project are recorded here. The format follows
 - The [roadmap](docs/roadmap.md#step-7-docker) marks step 7's browser test complete.
 - The README's License section says that the quotes in `eval/` are excerpts of RFCs, which the MIT
   License doesn't cover.
+
+### Fixed
+
+- The README no longer says that every RFC excerpt in the repository is under the IETF Trust's
+  terms in BCP 78, which may not cover all of them. The excerpts in the test fixtures and the golden
+  set are credited to the IETF, with each RFC's copyright notice listed in
+  [the fixtures' notices](tests/ingestion/fixtures/NOTICES.md) and
+  [the golden set's notices](eval/RFC-NOTICES.md).
 
 ## [0.6.0] - 2026-12-15
 

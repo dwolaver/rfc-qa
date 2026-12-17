@@ -9,10 +9,12 @@
 # is built on the machine's own platform, since its output runs anywhere.
 #
 #   base    the package, Ollama and the weights. CI makes a fixture index in it.
-#   (last)  base plus the page, the checked index, the supervisor and the licences.
+#   (last)  base plus the page, the checked index and its RFCs, the supervisor and the licences.
 #
 # The index comes from a named build context, --build-context index=DIR holding index.db, and must be
-# listed in docker/index.sha256, or in the list another --build-context index-list=DIR gives.
+# listed in docker/index.sha256, or in the list another --build-context index-list=DIR gives. The RFCs
+# it was built from come from --build-context rfcs=DIR, holding rfcN.txt for each, and must be listed
+# in docker/rfcs.sha256, or in that other context's rfcs.sha256.
 
 # --- Ollama: its binary and CPU libraries, without the GPU folders ----------------------------------
 
@@ -122,31 +124,41 @@ COPY web/index.html web/tsconfig.json web/vite.config.ts ./
 COPY web/src ./src
 RUN npm run build && test -s dist/index.html && test -s dist/licenses.txt
 
-# --- The index, from outside the build context, and the list it must be in --------------------------
+# --- The index and its RFCs, from outside the build context, and the lists they must be in ----------
 
 # Empty unless --build-context index=DIR replaces it, so that a build given no index fails its check.
 FROM scratch AS index
 
-# The committed list, unless --build-context index-list=DIR gives another holding index.sha256.
+# Empty unless --build-context rfcs=DIR replaces it, so that a build given no RFCs fails its check.
+FROM scratch AS rfcs
+
+# The committed lists, unless --build-context index-list=DIR gives others, holding index.sha256 and
+# rfcs.sha256.
 FROM scratch AS index-list
-COPY docker/index.sha256 /index.sha256
+COPY docker/index.sha256 docker/rfcs.sha256 /
 
 # The index must be listed and embedded with these weights: the digest is the manifest's SHA-256,
-# checked above. It's made readable to the image's user, who doesn't own it.
+# checked above. Its RFCs must be listed and be exactly the RFCs it holds, so that each RFC's notices
+# and authors ship with its text. All are made readable to the image's user, who doesn't own them.
 FROM base AS checked-index
 RUN --mount=type=bind,from=index,target=/index \
+    --mount=type=bind,from=rfcs,target=/rfcs \
     --mount=type=bind,from=index-list,target=/index-list \
     --mount=type=bind,source=scripts/check_image_index.py,target=/tmp/check_image_index.py \
     python3 /tmp/check_image_index.py /index/index.db /index-list/index.sha256 \
         85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1 \
-    && install -D -m 444 /index/index.db /checked/index.db
+        /rfcs /index-list/rfcs.sha256 \
+    && install -D -m 444 /index/index.db /checked/index.db \
+    && install -d -m 755 /checked/rfcs && install -m 444 /rfcs/rfc*.txt /checked/rfcs/
 
-# --- The image: base plus the page, the index, the supervisor and the licences ----------------------
+# --- The image: base plus the page, the index and its RFCs, the supervisor and the licences ---------
 
 FROM base
 
 COPY --from=page /web/dist/ /srv/rfc-qa/web/
 COPY --from=checked-index /checked/index.db /srv/rfc-qa/data/index.db
+COPY --from=checked-index /checked/rfcs/ /usr/share/doc/rfc-qa/rfcs/
+COPY --chmod=444 docker/rfcs/README.md /usr/share/doc/rfc-qa/rfcs/README.md
 COPY scripts/container_entrypoint.py /usr/local/lib/rfc-qa/container_entrypoint.py
 COPY docker/licenses/ /usr/share/licenses/rfc-qa/
 

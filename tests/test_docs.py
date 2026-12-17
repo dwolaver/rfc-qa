@@ -4,9 +4,13 @@ The documents are the Markdown files at the repository root and in ``docs/``. Ev
 anchor in them must resolve, every document other than the README must link back to it before its
 first section, and the README must link to every other document. Links to web addresses aren't
 checked, because that would need the network.
+
+It also checks that each RFC quoted in the repository, by a test fixture or the golden set, is listed in
+its folder's notices file, and that the README links to both notices files.
 """
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -144,3 +148,60 @@ def test_repeated_headings_are_numbered():
         "setup-1",
         "setup-2",
     }
+
+
+# --- RFC text in the repository -----------------------------------------------------------------------
+
+FIXTURES = REPO_ROOT / "tests" / "ingestion" / "fixtures"
+FIXTURE_NOTICES = FIXTURES / "NOTICES.md"
+GOLDEN_NOTICES = REPO_ROOT / "eval" / "RFC-NOTICES.md"
+RFC_HEADER = re.compile(r"^(?:RFC:|Request for Comments:)\s+(\d+)\b", re.M)
+RFC_NOTICE_HEADING = re.compile(r"^## RFC (\d+)$", re.M)
+
+
+def fixture_rfcs() -> set[int]:
+    """The RFC each fixture is an excerpt of, from the number on its first page."""
+    numbers = set()
+    for fixture in sorted(FIXTURES.glob("*.txt")):
+        match = RFC_HEADER.search(fixture.read_text(encoding="latin-1"))
+        assert match, f"{fixture.name} doesn't name its RFC on its first page"
+        numbers.add(int(match[1]))
+    return numbers
+
+
+def golden_rfcs() -> set[int]:
+    """Each RFC that a quote in the golden set comes from."""
+    numbers = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if "rfc" in node and "quote" in node:
+                numbers.add(int(node["rfc"]))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(tomllib.loads((REPO_ROOT / "eval" / "golden.toml").read_text(encoding="utf-8")))
+    return numbers
+
+
+def noticed_rfcs(notices: Path) -> set[int]:
+    return {int(n) for n in RFC_NOTICE_HEADING.findall(notices.read_text(encoding="utf-8"))}
+
+
+@pytest.mark.parametrize(
+    ("notices", "quoted"),
+    [(FIXTURE_NOTICES, fixture_rfcs), (GOLDEN_NOTICES, golden_rfcs)],
+    ids=["fixtures", "golden"],
+)
+def test_each_quoted_rfc_is_in_its_notices_file(notices, quoted):
+    missing = sorted(quoted() - noticed_rfcs(notices))
+    assert not missing, f"{notices.relative_to(REPO_ROOT)} doesn't list RFCs {missing}"
+
+
+@pytest.mark.parametrize("notices", [FIXTURE_NOTICES, GOLDEN_NOTICES], ids=["fixtures", "golden"])
+def test_notices_files_link_correctly_and_are_linked_from_the_readme(notices):
+    assert not _broken_links(notices), f"{notices.name} has links that don't resolve"
+    assert notices.resolve() in _resolved_targets(README, _prose_lines(README.read_text(encoding="utf-8")))
