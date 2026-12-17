@@ -1,0 +1,228 @@
+# container-image Specification
+
+## Purpose
+
+Packages the page, the API, the index and the embedding service as one private container image that
+answers questions on a CPU, with only the answer model outside it, and says under which terms its
+parts are shipped.
+
+## Requirements
+
+### Requirement: Build one image that answers questions
+
+The build SHALL produce one `linux/amd64` image holding the built page, the package with its `api`
+extra at the lock's versions, the index, and Ollama with the embedding model's weights. It SHALL
+hold no GPU libraries and no local answer model.
+
+#### Scenario: Question asked of the container
+
+- **WHEN** the container runs with a key and is asked a question its index covers
+- **THEN** it returns a cited answer, with the question embedded inside the container on the CPU
+
+#### Scenario: Contents
+
+- **WHEN** the image's files are listed
+- **THEN** they include the page, the index and the embedding model, and no CUDA or Vulkan library and no other model
+
+### Requirement: Pin what the build downloads
+
+The build SHALL pin each base image by digest, and SHALL check Ollama's archive and each of the
+weights' files against a SHA-256 in the repository. It SHALL NOT resolve a model by its tag.
+
+#### Scenario: Download changed
+
+- **WHEN** a downloaded file's SHA-256 differs from the pinned one
+- **THEN** the build fails
+
+#### Scenario: Model tag moved
+
+- **WHEN** the registry's `latest` tag moves to other weights
+- **THEN** the build still gets the pinned weights
+
+### Requirement: Accept only the expected index
+
+The build SHALL take the index from outside the build context and SHALL fail unless its SHA-256 is
+the one in the list given to the build, by default the committed list. It SHALL also fail unless
+the embedding digest the index records is that of the image's weights.
+
+#### Scenario: Another index
+
+- **WHEN** the build is given a stale, fixture or otherwise different index with the committed list
+- **THEN** the build fails
+
+#### Scenario: Index of other weights
+
+- **WHEN** the index matches its list but records a different embedding digest
+- **THEN** the build fails
+
+#### Scenario: No index
+
+- **WHEN** the build is given no index
+- **THEN** the build fails
+
+### Requirement: Run without downloading
+
+A running container SHALL download nothing, and SHALL need network access only to reach the answer
+model. Ollama's cloud features SHALL be off.
+
+#### Scenario: No internet
+
+- **WHEN** the container runs on a network with no internet that reaches only a stand-in for the answer model
+- **THEN** it starts, embeds the question and returns a cited answer
+
+### Requirement: Serve only when the model is loaded
+
+The container SHALL start Ollama, check that it reports the digest the index records, and embed
+once with the index's settings before it starts the server. It SHALL keep the model loaded. It
+SHALL exit with a nonzero status when any of these steps fails.
+
+#### Scenario: Ready to answer
+
+- **WHEN** `/healthz` first returns 200
+- **THEN** Ollama lists the embedding model as loaded, with no expiry
+
+#### Scenario: Digest differs
+
+- **WHEN** Ollama reports another digest at startup
+- **THEN** the container exits with a nonzero status without serving
+
+### Requirement: Match embedding threads to the CPU limit
+
+When the container's CPU limit, by pinned cores or by quota rounded up, is below the machine's
+CPUs, embedding SHALL use as many threads as that limit. With no such limit it SHALL use Ollama's
+default.
+
+#### Scenario: Pinned to one core
+
+- **WHEN** the container runs pinned to one core
+- **THEN** the embedding runner reports one thread
+
+#### Scenario: Pinned to two cores
+
+- **WHEN** the container runs pinned to two cores and is asked a question
+- **THEN** the runner reports two threads and the question is answered within the deadline
+
+#### Scenario: Quota
+
+- **WHEN** the container runs with a quota of 1.5 CPUs on a machine with more than two
+- **THEN** the embedding runner reports two threads
+
+#### Scenario: No limit
+
+- **WHEN** the container runs with no CPU limit
+- **THEN** Ollama isn't given a thread count
+
+### Requirement: Keep the log readable
+
+The container's log SHALL pass on the server's log unchanged and, from Ollama, only warnings,
+errors and the embedding runner's thread count. When Ollama fails to start or ends by itself, the
+log SHALL also show the last 20 lines of its error output.
+
+#### Scenario: Questions answered
+
+- **WHEN** the container answers questions without an error
+- **THEN** its log has the server's line for each and no line from Ollama for each
+
+#### Scenario: Ollama fails
+
+- **WHEN** Ollama ends without a stop having been requested
+- **THEN** the log shows the last lines of its error output
+
+### Requirement: Stop cleanly
+
+On SIGTERM or SIGINT the container SHALL let the server finish the questions in flight, then stop
+Ollama, and exit with status 0. A server still running 35 seconds after the signal SHALL be
+killed, and the status SHALL then be nonzero.
+
+#### Scenario: Stopped during a question
+
+- **WHEN** the container is stopped with a 40 second timeout while a question is in flight
+- **THEN** the question gets its answer and the container exits with status 0
+
+#### Scenario: Stopped during startup
+
+- **WHEN** the container is stopped before the server has started
+- **THEN** it stops Ollama and exits with status 0
+
+### Requirement: Exit when a process dies
+
+The container SHALL exit with a nonzero status, stopping the other process, when Ollama or the
+server ends without a stop having been requested.
+
+#### Scenario: Ollama dies
+
+- **WHEN** Ollama is killed in a running container
+- **THEN** the container exits with a nonzero status
+
+#### Scenario: Server dies
+
+- **WHEN** the server is killed in a running container
+- **THEN** the container exits with a nonzero status
+
+### Requirement: Keep the key to the run
+
+The answer model's key SHALL be given only when the container runs. It SHALL NOT be a build
+argument or be stored in the image, and SHALL NOT be passed to Ollama.
+
+#### Scenario: Image inspected
+
+- **WHEN** the image's history and configuration are inspected
+- **THEN** neither names a key variable or holds a key
+
+#### Scenario: Ollama's environment
+
+- **WHEN** the container runs with a key
+- **THEN** Ollama's environment doesn't hold it
+
+#### Scenario: No key given
+
+- **WHEN** the container runs without a key
+- **THEN** `/healthz` returns 200 and `/readyz` returns 503
+
+### Requirement: Expose only the server
+
+The container SHALL run as a user other than root and SHALL accept connections from outside it
+only on the server's port, 8000. Answers without the RFCs SHALL be off. The documented run command
+SHALL publish the port on `127.0.0.1` only.
+
+#### Scenario: Ollama from outside
+
+- **WHEN** another container on the same network connects to port 11434
+- **THEN** the connection is refused
+
+#### Scenario: User
+
+- **WHEN** the container's processes are inspected
+- **THEN** none runs as root
+
+#### Scenario: Answers without the RFCs
+
+- **WHEN** a question is answered by the container
+- **THEN** the answer's `without_rfcs_url` is null
+
+### Requirement: Carry the licences and terms of its parts
+
+The image SHALL hold the Gemma Terms of Use, its Prohibited Use Policy and its Notice, the
+licences of Ollama and `sqlite-vec`, and the licence files that came with the base image, Ollama's
+libraries and the Python packages.
+
+#### Scenario: Terms in the image
+
+- **WHEN** the image's licence directory is read
+- **THEN** it holds the three Gemma texts and both licences, each Gemma text saying where it came from
+
+#### Scenario: Licences that came with the parts
+
+- **WHEN** the image is compared with the parts it was built from
+- **THEN** none of their licence or copyright files for a shipped part is missing
+
+### Requirement: Keep the image private
+
+The image SHALL NOT be published where the public can pull it. The documentation SHALL say so, and
+SHALL say what must be decided before an image holding the real index is built or pushed to a
+registry.
+
+#### Scenario: Building from the guide
+
+- **WHEN** someone reads how to build the image
+- **THEN** they learn that it's private and which decision is still open

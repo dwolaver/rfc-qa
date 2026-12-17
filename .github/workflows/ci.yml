@@ -97,6 +97,42 @@ jobs:
       - name: Build the page
         run: npm run build
 
+  # The container image, built with an index of the test fixtures and tested as it runs, beside a fake
+  # Anthropic on a network with no internet. It needs no credentials, and everything it builds or
+  # downloads stays on the runner and goes when the run ends. Each run downloads about 2.2 GB, for
+  # Ollama's archive and the weights.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install the test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Build the base stage
+        run: docker build --platform linux/amd64 --target base --tag rfc-qa:base .
+      - name: Make an index of the test fixtures in it, with no network
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture-index"
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$PWD/tests/ingestion/fixtures:/fixtures:ro" \
+            -v "$PWD/docker/fixture-index.sh:/fixture-index.sh:ro" \
+            -v "$RUNNER_TEMP/fixture-index:/out" \
+            rfc-qa:base sh /fixture-index.sh
+      - name: Build the image with that index and its own list
+        run: |
+          docker build --platform linux/amd64 \
+            --build-context index="$RUNNER_TEMP/fixture-index" \
+            --build-context index-list="$RUNNER_TEMP/fixture-index" \
+            --tag rfc-qa:fixture .
+      - name: Test the image
+        env:
+          RFC_QA_IMAGE: rfc-qa:fixture
+        # -rs lists any test skipped, which would mean a part of the image went untested.
+        run: pytest tests/test_image.py -rs
+
   secrets:
     runs-on: ubuntu-latest
     steps:

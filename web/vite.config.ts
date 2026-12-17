@@ -5,6 +5,9 @@ import { defineConfig } from "vitest/config";
 // page's relative /api URLs reach the API as they do when rfc-serve serves the built page.
 export default defineConfig({
   plugins: [react()],
+  // The build writes the name, version and licence of each package bundled into the page to
+  // licenses.txt, which rfc-serve serves with it.
+  build: { license: { fileName: "licenses.txt" } },
   server: {
     host: "127.0.0.1",
     port: 5173,

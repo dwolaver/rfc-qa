@@ -1871,15 +1871,17 @@ def test_serve_leaves_comparisons_off(served, site, flags):
 
 PAGE_INDEX = "<!doctype html><title>rfc-qa</title><div id=root></div>"
 PAGE_SCRIPT = "console.log('page');"
+PAGE_LICENSES = "# Licenses\n\n## react - 19.3.1 (MIT)\n"
 
 
 @pytest.fixture
 def page_dir(tmp_path):
-    """A built page: index.html and a hashed asset, as Vite writes them."""
+    """A built page: index.html, a hashed asset and the licence file, as Vite writes them."""
     page = tmp_path / "page"
     (page / "assets").mkdir(parents=True)
     (page / "index.html").write_text(PAGE_INDEX)
     (page / "assets" / "index-abc123.js").write_text(PAGE_SCRIPT)
+    (page / "licenses.txt").write_text(PAGE_LICENSES)
     return page
 
 
@@ -1898,6 +1900,12 @@ def test_the_pages_assets_are_served(page_client):
     response = page_client.get("/assets/index-abc123.js")
     assert (response.status_code, response.text) == (200, PAGE_SCRIPT)
     assert "javascript" in response.headers["content-type"]
+
+
+def test_the_pages_licence_file_is_served_as_plain_text(page_client):
+    response = page_client.get("/licenses.txt")
+    assert (response.status_code, response.text) == (200, PAGE_LICENSES)
+    assert response.headers["content-type"].startswith("text/plain")
 
 
 def test_a_missing_page_file_gets_fastapis_404(page_client, request_log):
