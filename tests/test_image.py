@@ -30,6 +30,8 @@ BROWSER_IMAGE = "rfc-qa-browser:test"
 BROWSER_VISIT = Path(REPO_ROOT) / "tests" / "browser_visit.py"
 # A cold build pulls about 1 GB, then installs the driver from PyPI.
 BROWSER_BUILD_SECONDS = 900
+# The browser's whole visit: start, load the page, and the answer's 90 seconds.
+BROWSER_SECONDS = 180
 DIGEST = "85462619ee721b466c5927d109d4cb765861907d5417b9109caebc4e614679f1"
 QUESTION = "How does TCP open a connection with a three-way handshake?"
 # How long a container may take to load the model and serve, on a slow CI runner.
@@ -269,9 +271,13 @@ def test_a_question_gets_a_cited_answer_with_no_internet(network, running):
 
 def test_a_visitor_asks_and_sees_a_linked_source(network, running, browser_image):
     # A real browser on the same network, with no internet: the page as built and served by the image.
-    result = docker(
-        "run",
+    name = f"{network}-browser"
+    # Created first and started with the time limit, so the name exists when the cleanup runs.
+    docker(
+        "create",
         "--rm",
+        "--name",
+        name,
         "--platform",
         "linux/amd64",
         "--network",
@@ -283,9 +289,12 @@ def test_a_visitor_asks_and_sees_a_linked_source(network, running, browser_image
         "/browser_visit.py",
         f"http://{running.name}:8000/",
         QUESTION,
-        check=False,
-        timeout=180,
     )
+    try:
+        result = docker("start", "--attach", name, check=False, timeout=BROWSER_SECONDS)
+    finally:
+        # A timeout stops only the docker client; --rm removes the container only once it exits.
+        docker("rm", "--force", name, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report["heading"] == "Answer", report

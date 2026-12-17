@@ -1281,7 +1281,8 @@ flowchart LR
     One test is a visitor: it runs `tests/browser_visit.py` in the browser image on the same
     network. The script opens the page in headless Chromium, types the fixture question, presses
     Ask, and prints a JSON report of the answer, its source links, console errors and requests to
-    other origins. The test asserts on that report.
+    other origins. The test asserts on that report, and force-removes the browser's container
+    afterwards, even after a timeout.
     The job uses no credentials, and keeps the image, the weights and the index on the runner.
 - `.github/workflows/archive-check.yml` runs the `archive-check` job on pull requests to `main`,
   including label changes. It fails when the pull request adds or modifies files under

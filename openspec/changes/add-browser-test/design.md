@@ -101,9 +101,9 @@ way the main `Dockerfile`'s downloads do, and those are all checked by checksum.
 
 `test_a_visitor_asks_and_sees_a_linked_source` uses the existing `network` and `running`
 fixtures, and a new module-level fixture, `browser_image`. That fixture builds `docker/browser/` once
-per run, tagged `rfc-qa-browser:test`. The test runs the browser container with `docker run --rm`,
-passing the page's URL
-(`http://<container>:8000/`) and the question as arguments. The script prints one JSON report to
+per run, tagged `rfc-qa-browser:test`. The test creates the browser container, named after the
+network, with the page's URL (`http://<container>:8000/`) and the question as arguments, then
+starts it with `docker start --attach`. The script prints one JSON report to
 stdout, and the test makes its assertions on that report. The report holds:
 
 - the answer's heading and text;
@@ -149,8 +149,11 @@ on fixed sleeps.
 - Chromium is launched headless with `--disable-dev-shm-usage`, so Docker's 64 MB `/dev/shm`
   default can't crash it. That avoids widening the container's options with `--shm-size` or
   `--ipc=host`.
-- The whole run is bounded by the `docker run` call's timeout, as `client()`'s runs are. If the
-  browser container hangs, the test fails and the container is removed.
+- The visit is bounded by a 180-second limit on `docker start --attach`. A timeout stops only the
+  Docker client, and `--rm` removes a container only once it exits, so the test force-removes the
+  container by name whatever happens. The container is created before the limit starts, so the
+  name always exists when that cleanup runs: a 3-second limit, tried twice, left no container and
+  no network behind.
 
 ### 5. CI is unchanged unless a build step is needed
 
