@@ -403,14 +403,14 @@ def test_the_image_names_no_key():
 # --- The public surface -------------------------------------------------------------------------------
 
 
-def test_the_apis_pages_are_off_and_the_old_health_paths_gone(running):
+def test_the_apis_pages_are_off(running):
     code = """
 import urllib.request as u, urllib.error as e
-for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/healthz", "/readyz", "/openapi.json", "/ready"):
+for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/ready"):
     try: print(u.urlopen("http://127.0.0.1:8000" + path).status)
     except e.HTTPError as error: print(error.code)
 """
-    assert running.python(code).split() == ["404"] * 5 + ["200", "200"]
+    assert running.python(code).split() == ["404"] * 3 + ["200", "200"]
 
 
 @pytest.mark.parametrize("options", [(), ("-e", "ANTHROPIC_LOG=debug")], ids=["default", "sdk debug"])

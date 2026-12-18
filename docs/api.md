@@ -66,8 +66,6 @@ rfc-serve --web-dir web/dist
 - **The API comes first.** A file in the directory never replaces a route: every path under `/api`,
   and `/health`, `/ready`, `/openapi.json`, and `/docs` and `/redoc` while they're on, answer as
   they do without a page.
-- **Never a removed path.** `/healthz`, `/readyz` and any path under them are 404 whatever the
-  directory holds, and so are `/docs` and `/redoc` with `--no-docs`.
 - **Only the directory.** A path that leads out of it, by `..` or through a symbolic link, gets a 404.
 - **The page's headers.** Each file is sent with a `Content-Security-Policy` that lets the page load
   scripts, styles, fonts and data only from its own origin and stops other sites from framing it,
@@ -392,14 +390,11 @@ spend one of the server's calls. A visitor who quotes such an ID shares that too
   | `capacity` | `busy`: every place under the cap is held, when the checks end |
 
   The first three can also be `timed_out`, when the check didn't finish by the deadline.
-- **`/healthz` and `/readyz`**, these checks' paths up to v0.7.0, are gone and return 404, without a
-  redirect. A probe written for them has to change. Cloud Run may reserve paths that end in `z`.
 - **`GET /openapi.json`** is the API's OpenAPI schema, with the question, answer and error bodies, so
   a client's types can be generated from it.
 - **`GET /docs` and `GET /redoc`** are FastAPI's pages of the schema. They load scripts from jsDelivr,
   and `/redoc` fonts from Google. With `--no-docs`, or `create_app(api_docs=False)`, both and
-  `/docs/oauth2-redirect` are 404, also when a page's directory holds files of those names, and
-  `/openapi.json` is still served.
+  `/docs/oauth2-redirect` are 404, and `/openapi.json` is still served.
 
 ## The request log
 

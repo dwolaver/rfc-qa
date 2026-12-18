@@ -211,21 +211,18 @@ and recommends avoiding them all. Nothing deployed uses the old names, and alias
 names to test for the year, one possibly unreachable. Handlers are renamed with their paths, so the
 schema's operation IDs change and the page's types are generated again.
 
-### 9. The page never serves a removed path
+### 9. No guard for a removed path (reversed in review, owner's choice)
 
-Removing a route isn't enough, because the page's mount at `/` then serves a file of that name.
-`PageFiles.get_response` gets the normalized path and returns 404 when its first segment is
-`healthz` or `readyz`, or, while the API's pages are off, `docs` or `redoc`. Checking there rather
-than in the mount's match also catches `//docs`, `/./healthz` and `/x/../redoc`, which normalize to
-those files. A prototype returned 404 for each, for colliding files and directories, and still
-served the index.
+Removing the routes is enough: their paths are 404 unless the page's directory has a file of that
+name. Such a file is served like any other, as the directory is the operator's own. The built page
+has none.
 
-*Found in apply:* that prototype still served `docs` through `/../<page folder>/docs`, which leaves
-the directory and comes back. So the first segment is taken from the path's position relative to the
-directory, which catches that too.
+The plan's review first added a guard, which kept the old health paths, and the API's pages while
+they're off, from the page whatever its directory held. The code review removed it. It put retired
+names in the code and would have put them in the main specs, and it needed a check on normalized
+paths, all for a collision that nothing here causes. Nothing deployed uses the old names.
 
-*Alternative:* narrow the specs to "no route", and let the page's files answer. A stale probe could
-then get 200 from a file.
+*Alternative:* that guard. It would keep a stale probe from getting 200 from such a file.
 
 ## Handed to change 3
 

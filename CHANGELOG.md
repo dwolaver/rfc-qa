@@ -20,9 +20,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
-- **Breaking:** `/healthz` is now `/health` and `/readyz` is `/ready`, and the old paths return 404,
-  even if the page's directory has a file of that name. Change any probe or script that asks at the
-  old paths.
+- **Breaking:** `/healthz` is now `/health` and `/readyz` is `/ready`, without aliases. Change any
+  probe or script that asks at the old paths.
 - **Breaking:** the request log's `question` is `null`, and `question_chars` still has its length.
   Its `path` is `(unknown)` and its `method` `(other)` unless the API knows them, and a bug is
   logged as types and frames without messages, only in the request log. Read `question_chars`, or

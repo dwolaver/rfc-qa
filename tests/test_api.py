@@ -2273,87 +2273,12 @@ def test_the_page_doesnt_replace_readiness(shadowing_client):
     assert "checks" in response.json()
 
 
-@pytest.fixture(params=["no page", "built page", "files", "directories"])
-def colliding_page(request, page_dir):
-    """The page directory, or none, to test a removed path with: a built page as it is, or one that
-    also holds files, or directories with an index, of those names."""
-    if request.param == "no page":
-        return None
-    for name in ("docs", "redoc", "healthz", "readyz"):
-        if request.param == "files":
-            (page_dir / name).write_text("from the page directory")
-        elif request.param == "directories":
-            (page_dir / name / "oauth2-redirect").mkdir(parents=True)
-            (page_dir / name / "index.html").write_text("from the page directory")
-            (page_dir / name / "below.txt").write_text("from the page directory")
-            (page_dir / name / "oauth2-redirect" / "index.html").write_text("from the page directory")
-    return page_dir
-
-
-def get_raw(client: TestClient, path: str) -> Any:
-    """GET ``path`` as it's written: a URL's dot segments are otherwise resolved by the client."""
-    app = client.app
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "GET",
-        "scheme": "http",
-        "path": path,
-        "raw_path": path.encode(),
-        "root_path": "",
-        "query_string": b"",
-        "headers": [(b"host", b"testserver")],
-    }
-    sent: list[dict[str, Any]] = []
-
-    async def call() -> None:
-        requested = False
-
-        async def receive() -> dict[str, Any]:
-            nonlocal requested
-            if requested:
-                await asyncio.Event().wait()
-            requested = True
-            return {"type": "http.request", "body": b"", "more_body": False}
-
-        async def send(message: Any) -> None:
-            sent.append(message)
-
-        await app(scope, receive, send)
-
-    asyncio.run(call())
-    body = b"".join(message.get("body", b"") for message in sent[1:])
-    return types.SimpleNamespace(status=sent[0]["status"], body=body)
-
-
-def removed_paths(name: str, page_dir: Path | None) -> list[str]:
-    """Ways to ask for ``name``, as written or only normalizing to it."""
-    paths = [f"/{name}", f"/{name}/", f"/{name}/below.txt", f"/{name}/oauth2-redirect"]
-    paths += [f"//{name}", f"/./{name}", f"/x/../{name}", f"/x/../{name}/"]
-    if page_dir is not None:
-        paths.append(f"/../{page_dir.name}/{name}")  # out of the directory and into it again
-    return paths
-
-
-@pytest.mark.parametrize("name", ["docs", "redoc"])
-def test_the_apis_pages_off_from_the_scenarios(make_client, colliding_page, name):
-    client = make_client(web_dir=colliding_page, api_docs=False)
-    for path in removed_paths(name, colliding_page):
-        response = get_raw(client, path)
-        assert response.status == 404, path
-        assert b"from the page directory" not in response.body, path
+@pytest.mark.parametrize("with_page", [False, True], ids=["no page", "built page"])
+def test_the_apis_pages_off_from_the_scenarios(make_client, page_dir, with_page):
+    client = make_client(web_dir=page_dir if with_page else None, api_docs=False)
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        assert client.get(path).status_code == 404, path
     assert client.get("/openapi.json").json()["info"]["title"] == "rfc-qa"
-
-
-@pytest.mark.parametrize("api_docs", [True, False], ids=["docs on", "docs off"])
-@pytest.mark.parametrize("name", ["healthz", "readyz"])
-def test_no_old_health_paths_from_the_scenarios(make_client, colliding_page, name, api_docs):
-    client = make_client(web_dir=colliding_page, api_docs=api_docs)
-    for path in removed_paths(name, colliding_page):
-        response = get_raw(client, path)
-        assert response.status == 404, path
-        assert b"from the page directory" not in response.body, path
-    assert client.post(f"/{name}").status_code == 404
 
 
 def test_the_apis_pages_on_from_the_scenario(client):

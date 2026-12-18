@@ -53,25 +53,21 @@ then make it pass. All tests use fakes or loopback, and none makes a paid call.
 ## 3. Turn the API's pages off
 
 - [x] 3.1 Add `api_docs` to `create_app` and `--no-docs` to `rfc-serve`, passing `None` for both URLs
-  explicitly and keeping `docs` and `redoc` from the page as decision 9 says. Verify each scenario
-  of "Turn the API's pages off", with no page, a built page, and colliding files and directories,
-  including the paths that only normalize to those names, and that the exported schema doesn't
-  depend on it.
+  explicitly. Verify each scenario of "Turn the API's pages off", with no page and a built page, and
+  that the exported schema doesn't depend on it.
 - [x] 3.2 Document the flag in `docs/api.md`. Verify that the docs tests pass.
 
 ## 4. Rename the health paths
 
-- [x] 4.1 Serve `/health` and `/ready` and remove the old paths, renaming the handlers and keeping the
-  old names from the page as decision 9 says. Update
-  `tests/test_api.py`, `tests/test_image.py` and `tests/test_install.py`. Verify that the old paths
-  return 404 with no page, a built page, and colliding files and directories, and that `RFC_QA_INSTALL_TESTS=1 pytest tests/test_install.py`
-  passes.
+- [x] 4.1 Serve `/health` and `/ready` and remove the old paths, renaming the handlers. Update
+  `tests/test_api.py`, `tests/test_image.py` and `tests/test_install.py`. Verify that no route or test
+  has an old path, and that `RFC_QA_INSTALL_TESTS=1 pytest tests/test_install.py` passes.
 - [x] 4.2 Run `python -m scripts.export_openapi` and `npm run gen:api`. Verify that
   `python -m scripts.export_openapi --check` and `npm run check` pass and that the generated diff is
   only the two routes.
 - [x] 4.3 Update `docs/api.md` and `docs/docker.md`. Verify that `git grep -n -E "healthz|readyz"`
   finds only the changelog, archived changes, main specs not yet synced, the roadmap's history and
-  tests or docs that say the old paths are gone.
+  this change.
 
 ## 5. The image
 

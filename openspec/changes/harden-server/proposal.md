@@ -27,8 +27,6 @@ first change because it needs no cloud account, and the first private deploy dep
   SDK's log, for local use. The image doesn't pass it.
 - **`rfc-serve --no-docs`** turns off `/docs` and `/redoc`. The image passes it. `/openapi.json`
   stays.
-- **The page can't serve a removed path:** the old health paths, and the API's pages while they're
-  off, are 404 even if the page's directory holds files with those names.
 - **BREAKING: `/healthz` becomes `/health` and `/readyz` becomes `/ready`,** with no aliases. Probes
   written for v0.7.0 must change. The page calls neither.
 
@@ -41,7 +39,7 @@ None.
 ### Modified Capabilities
 
 - `http-api`: the bound and its condition, what the request log holds, how bugs are logged, the
-  switch for the API's pages, the health paths and what the page's directory may serve.
+  switch for the API's pages and the health paths.
 - `answer-generation`: the longest retry wait, and the tries a failure reports.
 - `diagnostic-logging`: the search record's content, and no question text from `rfc-serve` by
   default.

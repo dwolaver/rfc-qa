@@ -232,11 +232,6 @@ OTHER_METHOD = "(other)"
 STANDARD_METHODS = frozenset(method.value for method in HTTPMethod)
 QUERY_ROUTE = "/api/query"
 CORPUS_ROUTE = "/api/corpus"
-# The health paths' names before step 8. They end in z, which Cloud Run may reserve. The page never
-# answers at them, so that a probe that still asks there can't pass on a file.
-OLD_HEALTH_PATHS = ("healthz", "readyz")
-# FastAPI's pages, which the page mustn't stand in for while they're off.
-API_PAGES = ("docs", "redoc")
 MEMORY_PATH = re.compile(r"/api/query/[0-9a-f]{32}/without-rfcs")
 
 # How much of a bug is logged: its exceptions, and each one's innermost frames.
@@ -1153,6 +1148,5 @@ def create_app(
 
     if page_dir is not None:
         # Last, so that every route above, and FastAPI's own, answers before the page.
-        removed = OLD_HEALTH_PATHS if api_docs else OLD_HEALTH_PATHS + API_PAGES
-        app.router.routes.append(page_mount(page_dir, removed))
+        app.router.routes.append(page_mount(page_dir))
     return app

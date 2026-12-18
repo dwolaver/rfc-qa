@@ -564,16 +564,13 @@ sequenceDiagram
 ```
 
 1. With `web_dir`, `create_app` checks it with `check_page_dir` and, after every route, appends
-   `page_mount(page_dir, removed)` from `rfc_qa/api/page.py` to the router: a `PageMount` at `/`
+   `page_mount(page_dir)` from `rfc_qa/api/page.py` to the router: a `PageMount` at `/`
    around a `PageFiles`, a `StaticFiles` with `html=True`. Starlette takes the first route that
    fully matches, and a mount at `/` matches every path, so `PageMount.matches` returns no match for
    `/api` and any path under it. A wrong method on an API route stays the route's 405, and an
    unknown API path stays the API's own 404 body. FastAPI's `/docs`, `/redoc` and `/openapi.json`,
-   and `/health` and `/ready`, are exact routes placed earlier. `removed` names the paths that no
-   longer have one: `healthz` and `readyz`, and with `api_docs` off `docs` and `redoc` too.
-2. `PageFiles.get_response` first raises a 404 for a removed name and any path under one, judged on
-   the normalized path relative to the directory, so `//docs` and `/x/../docs` are refused and no
-   file can answer there. It then adds `CONTENT_SECURITY_POLICY` and `X-Content-Type-Options:
+   and `/health` and `/ready`, are exact routes placed earlier.
+2. `PageFiles.get_response` adds `CONTENT_SECURITY_POLICY` and `X-Content-Type-Options:
    nosniff` to every file it serves, and `Cache-Control: no-cache` to `index.html`. `StaticFiles`
    refuses a path that resolves outside the directory, by `..` or a symbolic link, since
    `follow_symlink` is off. A missing file raises a 404 that the routing-error handler leaves as
@@ -1392,7 +1389,7 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | `GET /ready` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
 | `GET /openapi.json` | The OpenAPI schema, served with or without the pages below |
 | `GET /docs`, `GET /redoc` | FastAPI's two pages that show the schema, unless `--no-docs`, and then 404 |
-| `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404, and so does `/healthz`, `/readyz`, with `--no-docs` `/docs` or `/redoc`, or any path under these, whatever the directory holds. Never replaces a route above |
+| `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
 `citations`, a list of `CitationBody` with the seven fields of `Citation`, `timings`, a
@@ -2035,8 +2032,7 @@ query never load it.
   types `ErrorCode` and `MemoryErrorCode`, which adds the two codes only that route uses; `QUERY_ERRORS`, each `QueryErrorCode`'s status
   and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
   `READINESS_CHECKS`; `QUERY_ROUTE`, `CORPUS_ROUTE` and `MEMORY_PATH`, the paths the log keeps;
-  `STANDARD_METHODS`, the methods it keeps; `OLD_HEALTH_PATHS` and `API_PAGES`, the names the page
-  refuses; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
+  `STANDARD_METHODS`, the methods it keeps; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
 
 ### `rfc_qa.api.page`
 
@@ -2044,13 +2040,12 @@ Imported only by `rfc_qa.api.app`, as it needs Starlette.
 
 - `CONTENT_SECURITY_POLICY`: `default-src 'self'; img-src 'self' data:; object-src 'none';
   base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
-- `PageFiles(directory, removed=())`, a `StaticFiles` with `html=True`: `get_response(path, scope)`
-  raises a 404 for a name in `removed` or a path under one, and otherwise adds the policy and
-  `nosniff` to each response, and `Cache-Control: no-cache` to `index.html` or a path ending in `/`.
+- `PageFiles(directory)`, a `StaticFiles` with `html=True`: `get_response(path, scope)` adds the
+  policy and `nosniff` to each response, and `Cache-Control: no-cache` to `index.html` or a path
+  ending in `/`.
 - `PageMount(Mount)`: `matches(scope)` returns `Match.NONE` for `/api` and every path under it, and
   otherwise matches as a mount does.
-- `page_mount(directory, removed=()) -> PageMount`: the mount at `/` around a
-  `PageFiles(directory, removed)`.
+- `page_mount(directory) -> PageMount`: the mount at `/` around a `PageFiles(directory)`.
 - `check_page_dir`, re-exported from `rfc_qa.api.command`.
 
 ### `rfc_qa.api.recent`
