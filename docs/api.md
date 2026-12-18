@@ -407,8 +407,8 @@ figures, so adding up the log counts each paid call once. Only the request that 
 a late line.
 
 **The log records each visitor's question as they typed it.** Keep that in mind before sharing the
-log or running the server where others ask questions. Whether to keep it, and in what form, is in
-the roadmap's [decisions for later](roadmap.md#decisions-for-later).
+log or running the server where others ask questions. The [roadmap](roadmap.md#step-8-cloud--cd)
+plans to log only its length, before the server is public.
 
 A timed-out question gets a second line with `late` true when its work finishes, with the outcome it
 would have had, so the log shows how long the hang lasted. When the work ends in a bug, that line

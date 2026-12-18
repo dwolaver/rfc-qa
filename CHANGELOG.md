@@ -10,6 +10,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The [roadmap](docs/roadmap.md#step-8-cloud--cd) scopes step 8: a public service on Google Cloud
+  Run that answers questions from the US only, with a monthly budget and an end date of 2027-12-31
+  at the latest, and a deploy to Azure Container Apps that is tested and torn down at each release.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

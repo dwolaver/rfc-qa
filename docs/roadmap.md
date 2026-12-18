@@ -156,8 +156,8 @@ in this order, because each depends on the ones before it:
    - Its prompt budget isn't measured: `llm.anthropic.chars_per_token = 1.0` bounds every token at
      one character or more, and `max_prompt_tokens = 100000` keeps each prompt within the model's
      lower price tier. Five passages come to about 10,000 tokens.
-   - It works from any cloud through Anthropic's own API. Serving it through Bedrock or Vertex is
-     left to step 8.
+   - It works from any cloud through Anthropic's own API. [Step 8](#step-8-cloud--cd)
+     decided not to serve it through Bedrock or Vertex.
    - A default scoring run through the package matched change 7's request question for question
      and [stated 147 of 274 facts](evaluation.md#choosing-claude-haiku-55), against 131, with all 20
      out-of-corpus questions declined and no errors. 63 of the 100 answers differed from change 7's,
@@ -294,14 +294,68 @@ Its changes are in this order, because each depends on the ones before it:
    0/16 and trap rate 1/16. Two questions moved by one rank outside the first five, as the CPU
    embeds a question slightly differently from the GPU. That image isn't pushed to any registry.
 
-## Steps 8 to 10: deploying, then an MCP server
+## Step 8: Cloud + CD
 
-These steps deploy the image, watch it, then open the service to MCP clients:
+Step 8 deploys step 7's image and puts a public link in this project's README. It was scoped on
+2026-12-17:
 
-- **Step 8, Cloud + CD**, to two big-name providers. One serves the public link, which goes in this
-  project's README. CD also deploys to the other, to prove the system runs there, without keeping it
-  public.
-- **Step 9, Observability**, the rest of it, beyond step 5's minimal slice.
+- **Two providers.** Google Cloud Run serves the public link, at its `run.app` address. Azure
+  Container Apps is a proof that the system runs there: CD deploys each release to it, asks one
+  question and tears it down. It's never public, and its failure doesn't block the public deploy.
+  There's no AWS, no Arm build, and no Bedrock or Vertex: answers come from Anthropic's own API,
+  as measured.
+- **US only.** The app answers questions from visitors in the US, territories excluded, and
+  refuses an address it can't place. The page and the list of RFCs are readable everywhere. The
+  check is off by default, and the public deploy turns it on.
+- **The budget:** $5 a month for public questions, and about $17 in a bad month overall, besides
+  a cap's lag and small uncapped items.
+- **The guardrails:** the public key's workspace has that $5 limit and 10 requests a minute; each
+  visitor gets 5 questions a minute and 30 a day; Cloud Run has one instance and a $10 spend cap;
+  the two test keys have $1 a month each; credit is prepaid $10 at a time, with no auto-reload.
+  Answers without the RFCs stay off.
+- **Alerts and abuse:** before the link is public, the public key's workspace emails the owner at
+  $2.50 and $4, and Cloud Run's cap at 50%, 80% and 100%. On abuse, the owner disables the public
+  key, which stops answers and leaves the page up, or sets the service's ingress to internal, which
+  takes it all offline. The runbook gives both.
+- **The server in public:** the SDK's wait between tries is capped, the request log keeps a
+  question's length only, `/docs` is off, and health checks have paths that don't end in `z`.
+  Cloud Run's 10 seconds to stop are accepted, and Azure is given 45.
+- **Terms:** all 59 RFCs stay, and the owner accepts the small risk of RFC 793, which carries no
+  notice. Images go only to private registries. Until change 2 records this and reviews the
+  notices of the modules compiled into Ollama, no image, index or RFC file is pushed or uploaded.
+  A short terms page makes Gemma's use restrictions binding on visitors and links its terms and
+  policy. It says that a language model writes the answers and that they must be checked, that
+  questions are answered in the US only and what is logged, and that access may be limited or
+  withdrawn for abuse. It credits the country data.
+- **CD:** a release tag deploys, through an approved environment, with OIDC and no stored cloud
+  credential. The index comes from a private bucket, checked by hash. One build is copied by
+  digest. A private smoke service answers a question before the public service changes.
+- **The end:** 2027-12-31, or earlier if Claude Haiku 5.5 is retired first, which can be from
+  2027-10-07. The service then ends rather than moving to a model that hasn't been measured.
+
+Its changes are in this order, because each depends on the ones before it:
+
+1. **Harden the server:** the capped wait, the log, `/docs` and the health paths.
+2. **Settle the terms:** record the decision on the RFCs, review the Go modules' notices, and
+   only then allow a push to a private registry.
+3. **The first private deploy,** by hand, to learn what the platform really does: the visitor's
+   address, the paths, the CPU, the cold start and work after a timeout.
+4. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
+   the alerts.
+5. **CD** to both providers, proven with a prerelease tag. It merges before it's archived, as a
+   deploy can only be proven after merge.
+6. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
+   runbook for abuse and teardown.
+7. **A release,** v0.8.0, deployed by CD. Once its guardrails are proven there, public access is
+   opened and the link goes in the README.
+
+## Steps 9 and 10: observability, then an MCP server
+
+These steps watch the service, then open it to MCP clients:
+
+- **Step 9, Observability**, the rest of it, beyond step 5's minimal slice. Step 8's emails warn
+  of spending, but `/readyz` still reports ready when the budget is spent or the key is disabled,
+  so step 9's monitoring has to show that the service can't answer.
 - **Step 10, MCP server**, a Model Context Protocol server that uses the RFC QA service, so that
   AI assistants and other MCP clients can get cited answers from the RFCs.
 
@@ -334,38 +388,12 @@ Each of these is decided by the step it names, so that none is forgotten:
   question the passages don't answer, but nothing checks that each sentence of an answer is
   supported by the passages it cites. A citation proves retrieval, not support. Measuring it needs
   its own judge prompt and a calibration on hand grades.
-- **By step 8: the RFCs' terms for a push or a public deploy,** before an image with the real index
-  goes to any registry or serves the public link. The notices of the modules compiled into Ollama
-  are reviewed before a push too.
-- **By step 8: the two providers.**
-- **By step 8: which provider is public,** and how CD proves the other: deploying, testing and
-  tearing it down, or keeping it scaled to zero.
-- **By step 8: the public link's guardrails:** rate limits, a spending cap with alerts, and what to
-  do about abuse. They are in place before the link goes in the README, because anyone with the link
-  can make the system call the model. They include a real limit on what answers without the RFCs can
-  cost, if the public server turns them on, since they follow no rules and can be used as open chat.
-- **By step 8: when CD deploys,** on a release tag or on each merge to `main`, and how CI
-  authenticates to each cloud.
-- **By step 8: how CD gets the index.** It can't be in git, a GitHub release or an Actions cache,
-  which are public with this repository, and building it on a CPU takes an estimated 15 to 40
-  minutes and gives an index that hasn't been scored.
-- **By step 8: Arm.** The image is `linux/amd64` only, unless a provider makes Arm worth building.
-- **By step 8: the link's address:** the provider's own URL or a custom domain.
-- **By step 8: the question in the request log.** `rfc-serve`'s request log records each visitor's
-  question as they typed it, which helps in reading the first logs but keeps what the public types.
-  Whether to keep it, and in what form, such as behind a setting, for a shorter time, or as its
-  length only, is decided before the link is public.
-- **By step 8: the Anthropic SDK's wait between tries.** The SDK waits as long as a reply's
-  `Retry-After` header asks, so the bound `rfc-serve` states on a question's slot holds only while
-  Anthropic asks for short waits. Capping the wait would make the bound the server's own.
-- **By step 8: the site's terms of use,** which make Gemma's use restrictions binding on
-  visitors and link its terms and policy, with abuse handling to match.
-- **By step 8: Anthropic's supported-countries policy,** and what it asks of a public link.
-- **By step 8: each provider's stop grace period,** since an answer can take 30 seconds.
 - **By step 10: how the MCP server reaches the service,** through the HTTP API, which keeps the
   index, the models and the key on the server, or by calling `query()` itself, which needs no
   server but needs all three where it runs.
 - **By step 10: where the MCP server runs,** on the user's machine or hosted. A hosted one can make
   the system call the model, as the public link can, so step 8's guardrails would apply to it too.
+  It would also reach the API from its own address, whoever uses it, so step 8's US check and
+  visitor limits wouldn't see the user: it would need its own.
 - **By step 10: the MCP server's tools:** asking a question only, or also listing the corpus or
   searching the passages without calling the answer model.
