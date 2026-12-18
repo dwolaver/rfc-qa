@@ -17,9 +17,16 @@ All notable changes to this project are recorded here. The format follows
 - `rfc-serve --log-questions`, for local use, which puts questions' text, bugs' whole tracebacks and
   providers' messages as they came back in the log, and leaves `ANTHROPIC_LOG` to the SDK. The image
   never sets it.
+- The image carries the notices of what's compiled into it: CPython's, `mongo-driver`'s, those of
+  the Rust in `pydantic_core` and `jiter`, and the notices in source files' headers that a recorded
+  review found, with that review's method and limits. Its tests fail when those parts move.
 
 ### Changed
 
+- The image, the index and the RFC files may be pushed or uploaded to the owner's private registries
+  and buckets, which only the owner, the deploy workflow, the runtimes and the providers' service
+  agents for those may read. [Docker](docs/docker.md) gives the rule. A public registry stays
+  forbidden.
 - **Breaking:** `/healthz` is now `/health` and `/readyz` is `/ready`, without aliases. Change any
   probe or script that asks at the old paths.
 - **Breaking:** the request log's `question` is `null`, and `question_chars` still has its length.
@@ -35,8 +42,14 @@ All notable changes to this project are recorded here. The format follows
   Run that answers questions from the US only, with a monthly budget and an end date of 2027-12-31
   at the latest, and a deploy to Azure Container Apps that is tested and torn down at each release.
 
+### Removed
+
+- Ollama's copy of GCC's `libgomp` from the image. It came without its licence, and nothing used it.
+
 ### Fixed
 
+- The image's licence index said Ollama's archive doesn't include Ollama's licence. It's inside
+  `GO_LICENSE`.
 - A long `Retry-After` from Anthropic held a question's slot for as long as it asked, however long
   that was, and a failure claimed three tries when fewer were made.
 - A question's text could reach the server's output other than as the log's `question`: in a typed

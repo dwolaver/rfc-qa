@@ -25,20 +25,27 @@ ADD --checksum=sha256:f8adcb7e08d272283a4bd3abc18cf581afe37e64b2aee04fda4f407f21
     /tmp/ollama.tar.zst
 
 # Keeps bin/ollama and the top level of lib/ollama, with every CPU variant and licence file. The
-# folders under lib/ollama hold only the CUDA and Vulkan libraries.
+# folders under lib/ollama hold only the CUDA and Vulkan libraries. GCC's libgomp, which the archive
+# holds without its GPL licence, is left out, and the build fails if a kept file needs it.
 RUN python3 - <<'EOF'
 import tarfile
+from pathlib import Path
 
 def kept(member: tarfile.TarInfo) -> bool:
     name = member.name.removeprefix("./")
     if name == "bin/ollama":
         return True
     folder, _, rest = name.partition("lib/ollama/")
+    if rest.startswith("libgomp"):
+        return False
     return folder == "" and bool(rest) and "/" not in rest and not member.isdir()
 
 with tarfile.open("/tmp/ollama.tar.zst", "r:zst") as archive:
     members = [m for m in archive.getmembers() if kept(m)]
     archive.extractall("/opt/ollama", members=members, filter="data")
+files = [p for p in Path("/opt/ollama").rglob("*") if p.is_file()]
+if needing := sorted(str(p) for p in files if b"libgomp" in p.read_bytes()):
+    raise SystemExit(f"These files need libgomp, which the image leaves out: {needing}")
 print("\n".join(sorted(m.name for m in members)))
 EOF
 RUN test -x /opt/ollama/bin/ollama && ! find /opt/ollama -iname '*cuda*' -o -iname '*vulkan*' | grep .
@@ -151,6 +158,21 @@ RUN --mount=type=bind,from=index,target=/index \
     && install -D -m 444 /index/index.db /checked/index.db \
     && install -d -m 755 /checked/rfcs && install -m 444 /rfcs/rfc*.txt /checked/rfcs/
 
+# --- The licences and notices, the Rust standard library's expanded ----------------------------------
+
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS licences
+
+COPY docker/licenses/ /licences/
+RUN python3 - <<'EOF'
+import gzip
+from pathlib import Path
+
+for packed in sorted(Path("/licences").rglob("*.gz")):
+    packed.with_suffix("").write_bytes(gzip.decompress(packed.read_bytes()))
+    packed.unlink()
+EOF
+RUN chmod -R a+rX,go-w /licences
+
 # --- The image: base plus the page, the index and its RFCs, the supervisor and the licences ---------
 
 FROM base
@@ -160,7 +182,7 @@ COPY --from=checked-index /checked/index.db /srv/rfc-qa/data/index.db
 COPY --from=checked-index /checked/rfcs/ /usr/share/doc/rfc-qa/rfcs/
 COPY --chmod=444 docker/rfcs/README.md /usr/share/doc/rfc-qa/rfcs/README.md
 COPY scripts/container_entrypoint.py /usr/local/lib/rfc-qa/container_entrypoint.py
-COPY docker/licenses/ /usr/share/licenses/rfc-qa/
+COPY --from=licences /licences/ /usr/share/licenses/rfc-qa/
 
 # Everything above is root's and read-only to the user that runs both processes. Ollama writes only
 # its key, under the user's home.
