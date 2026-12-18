@@ -317,7 +317,10 @@ def search(path: str, query_text: str, limit: int = DEFAULT_LIMIT) -> list[Searc
         raise _unreadable("search", path, exc) from exc
     finally:
         connection.close()
-    logger.debug("Searched %r for %r (limit %d): %d results", path, query_text, limit, len(results))
+    # The length, never the text: under rfc-serve it's a visitor's question.
+    logger.debug(
+        "Searched %r for %d characters (limit %d): %d results", path, len(query_text), limit, len(results)
+    )
     return results
 
 

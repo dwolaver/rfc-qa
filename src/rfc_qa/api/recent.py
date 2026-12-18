@@ -7,6 +7,7 @@ then changes it mustn't await in between. Nothing here reaches a disk.
 import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
+from typing import Any
 
 from rfc_qa.api import limits
 from rfc_qa.memory_answer import MemoryAnswer
@@ -20,7 +21,8 @@ class RecentAnswer:
     question: str
     expiry: asyncio.TimerHandle
     saved: MemoryAnswer | None = None
-    task: "asyncio.Task[MemoryAnswer] | None" = None
+    # Its result is how the call ended, as the app's worker wrapper returns it.
+    task: "asyncio.Task[Any] | None" = None
 
 
 class RecentAnswers:

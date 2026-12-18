@@ -1110,7 +1110,9 @@ def _status_error(cls, status, message):
     import anthropic
     import httpx2
 
-    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    # The SDK records on each request how many retries came before it: here, both.
+    headers = {"x-stainless-retry-count": "2"}
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages", headers=headers)
     return getattr(anthropic, cls)(message, response=httpx2.Response(status, request=request), body=None)
 
 

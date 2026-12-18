@@ -1,4 +1,4 @@
-"""The FastAPI application: ``POST /api/query``, ``/healthz`` and ``/readyz``, and, only when turned
+"""The FastAPI application: ``POST /api/query``, ``/health`` and ``/ready``, and, only when turned
 on, ``POST /api/query/{query_id}/without-rfcs`` and a built web page at ``/``.
 
 Every question is answered by :func:`rfc_qa.query.query`, unchanged, in a worker thread, so that one
@@ -12,6 +12,12 @@ configuration and a provider's reply. The visitor gets the error code's name and
 and the request log keeps the detail under the request's ID. That holds for every response to an
 ``/api`` route: a body over the byte cap, a route or method the API doesn't have, and a bug.
 
+Unless it's told to log questions, the server's output holds no question's text: the log has its
+length, and a path or method that's typed rather than known is a placeholder. A bug's message can
+quote a question, and asyncio and uvicorn print the exceptions they meet. So a bug is contained
+where it happens: work in a thread returns it instead of raising it, the outermost middleware
+catches the rest, and only the request log records it, as types and frames.
+
 With ``memory_answers`` above 0, the server remembers found answers' questions for a short time, and
 answers one of them without the RFCs when it's named by its ID, at most that many times a run. That
 path never takes question text from the request, and is the only one that doesn't call ``query()``.
@@ -22,9 +28,12 @@ import json
 import logging
 import math
 import os
+import re
 import traceback
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from http import HTTPMethod
 from typing import Any, Literal, cast
 
 from fastapi import FastAPI, Request
@@ -43,6 +52,7 @@ from rfc_qa.api.recent import RecentAnswers
 from rfc_qa.errors import ConfigError, RfcQaError
 from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
 from rfc_qa.memory_answer import MemoryAnswer, answer_without_rfcs
+from rfc_qa.provider_text import redacting
 from rfc_qa.query import (
     OLLAMA,
     QueryConfig,
@@ -215,6 +225,76 @@ class Readiness(BaseModel):
     checks: dict[str, str]
 
 
+# What the request log has in place of a path or method that isn't one the API knows. Both are text
+# the client typed, so the placeholders don't depend on whether questions are logged.
+UNKNOWN_PATH = "(unknown)"
+OTHER_METHOD = "(other)"
+STANDARD_METHODS = frozenset(method.value for method in HTTPMethod)
+QUERY_ROUTE = "/api/query"
+CORPUS_ROUTE = "/api/corpus"
+# The health paths' names before step 8. They end in z, which Cloud Run may reserve. The page never
+# answers at them, so that a probe that still asks there can't pass on a file.
+OLD_HEALTH_PATHS = ("healthz", "readyz")
+# FastAPI's pages, which the page mustn't stand in for while they're off.
+API_PAGES = ("docs", "redoc")
+MEMORY_PATH = re.compile(r"/api/query/[0-9a-f]{32}/without-rfcs")
+
+# How much of a bug is logged: its exceptions, and each one's innermost frames.
+MAX_CHAINED_BUGS = 8
+MAX_BUG_FRAMES = 50
+
+
+def _types_and_frames(exc: BaseException) -> str:
+    """A bug as each exception's type and frames, causes first. Never an exception's message, which
+    can quote a question, so ``str()`` is never called on one."""
+    found: list[BaseException] = []
+    waiting = [exc]
+    while waiting and len(found) < MAX_CHAINED_BUGS:
+        current = waiting.pop(0)
+        if any(current is seen for seen in found):
+            continue
+        found.append(current)
+        if isinstance(current, BaseExceptionGroup):
+            waiting.extend(current.exceptions)
+        before = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+        if before is not None:
+            waiting.append(before)
+    parts = []
+    for each in reversed(found):
+        frames = "".join(traceback.format_tb(each.__traceback__, -MAX_BUG_FRAMES))
+        parts.append(f"Traceback (most recent call last):\n{frames}{type(each).__qualname__}")
+    return "\n\n".join(parts)
+
+
+@dataclass(frozen=True)
+class LogSettings:
+    """What the request log may hold: ``questions`` is whether their text is logged, and ``compares``
+    whether the route for answers without the RFCs exists, whose path holds an ID."""
+
+    questions: bool = False
+    compares: bool = False
+
+    def path(self, scope: Scope) -> str:
+        # The scope's path, as the request's URL would end it at a decoded ? or #.
+        path: str = scope["path"]
+        if path in (QUERY_ROUTE, CORPUS_ROUTE) or (self.compares and MEMORY_PATH.fullmatch(path)):
+            return path
+        return UNKNOWN_PATH
+
+    def method(self, scope: Scope) -> str:
+        method: str = scope["method"]
+        return method if method in STANDARD_METHODS else OTHER_METHOD
+
+    def bug(self, exc: BaseException) -> str:
+        """A bug as the log records it: whole only while questions are logged."""
+        if self.questions:
+            return "".join(traceback.format_exception(exc)).rstrip()
+        return _types_and_frames(exc)
+
+    def question(self, question: str | None) -> str | None:
+        return question[: limits.QUESTION_MAX_CHARS] if self.questions and question is not None else None
+
+
 @dataclass
 class _Server:
     """What every request shares: the settings, the slots and the questions still running."""
@@ -224,12 +304,43 @@ class _Server:
     answer_model: AnswerModel | None
     timeout_seconds: float
     slots: asyncio.Semaphore
+    log: LogSettings
     memory_model: MemoryModel | None = None
     # Work that outlived its request but is still running, kept so its tasks aren't garbage collected.
     running: set["asyncio.Task[Any]"] = field(default_factory=set)
     # The readiness check in progress, which every probe shares, and the results it has so far.
-    readiness: "asyncio.Task[None] | None" = None
+    readiness: "asyncio.Task[_Ended[None]] | None" = None
     readiness_results: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Ended[T]:
+    """How work in a thread ended: its value, or the bug it met as the log's text. Its ``repr`` holds
+    neither, since asyncio prints the reprs of what its tasks return."""
+
+    result: T | None = field(default=None, repr=False)
+    bug: str | None = field(default=None, repr=False)
+
+    @property
+    def value(self) -> T:
+        return cast(T, self.result)
+
+
+def _contained[T](
+    log: LogSettings, call: Callable[[], T], question: str | None = None
+) -> Callable[[], _Ended[T]]:
+    """``call``, to run in a thread: a bug comes back as a value, so that no future ever holds an
+    exception, whose message asyncio would print. Unless questions are logged, providers' messages
+    made by ``call`` don't quote ``question``."""
+
+    def work() -> _Ended[T]:
+        try:
+            with redacting(None if log.questions else question):
+                return _Ended(call())
+        except BaseException as exc:
+            return _Ended(bug=log.bug(exc))
+
+    return work
 
 
 def new_request_id() -> str:
@@ -260,8 +371,9 @@ def _timing_fields(timings: Timings | None) -> dict[str, Any]:
 
 
 def log_request(
+    log: LogSettings,
     request_id: str,
-    request: Request,
+    scope: Scope,
     status: int,
     outcome: str,
     *,
@@ -272,9 +384,10 @@ def log_request(
     error_detail: str | None = None,
     late: bool = False,
 ) -> None:
-    """Write the request log's line for one request, as one JSON object. At most
-    ``QUESTION_MAX_CHARS`` characters of the question are kept; ``question_chars`` is its length.
-    A ``response`` gives the timings and the error; a request that has none passes them itself."""
+    """Write the request log's line for one request, as one JSON object, as far as ``log`` allows.
+    ``question_chars`` is the question's length; its text, at most ``QUESTION_MAX_CHARS`` characters,
+    is kept only when questions are logged. A ``response`` gives the timings and the error; a request
+    that has none passes them itself."""
     if response is not None and not response.success and response.error_code is not None:
         error_code = response.error_code.name
     if response is not None:
@@ -282,15 +395,15 @@ def log_request(
         timings = response.timings
     line = {
         "id": request_id,
-        "method": request.method,
-        "path": request.url.path,
+        "method": log.method(scope),
+        "path": log.path(scope),
         "status": status,
         "outcome": outcome,
         "late": late,
         "error_code": error_code,
         "error_detail": error_detail,
         "answer_rejected": response.answer_rejected if response is not None else False,
-        "question": question[: limits.QUESTION_MAX_CHARS] if question is not None else None,
+        "question": log.question(question),
         "question_chars": len(question) if question is not None else None,
         **_timing_fields(timings),
     }
@@ -395,8 +508,64 @@ def invalid_reason(question: str) -> str | None:
     return None
 
 
-def _traceback(exc: BaseException) -> str:
-    return "".join(traceback.format_exception(exc)).rstrip()
+def log_bug(
+    log: LogSettings,
+    request_id: str,
+    scope: Scope,
+    status: int,
+    detail: str,
+    *,
+    question: str | None = None,
+    late: bool = False,
+) -> None:
+    """The request log's line for a bug, which is the only record of it."""
+    log_request(
+        log,
+        request_id,
+        scope,
+        status,
+        "failed",
+        question=question,
+        error_code="INTERNAL_ERROR",
+        error_detail=detail,
+        late=late,
+    )
+
+
+def bug_response(request_id: str, scope: Scope) -> JSONResponse:
+    """The 500 for a bug: under /api the error body with the ID, and elsewhere FastAPI's own body."""
+    if scope["path"].startswith("/api/"):
+        return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
+    return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+
+
+class ContainBugs:
+    """The outermost user middleware: a bug nothing else caught gets one line in the request log and,
+    if no response started, the 500. It isn't raised again, so the web server doesn't print it."""
+
+    def __init__(self, app: ASGIApp, log: LogSettings) -> None:
+        self.app = app
+        self.log = log
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        sent_status: int | None = None
+
+        async def watched(message: Message) -> None:
+            nonlocal sent_status
+            if message["type"] == "http.response.start":
+                sent_status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, watched)
+        except Exception as exc:
+            request_id = new_request_id()
+            log_bug(self.log, request_id, scope, sent_status or 500, self.log.bug(exc))
+            if sent_status is None:
+                await bug_response(request_id, scope)(scope, receive, send)
 
 
 class BodyCap:
@@ -404,8 +573,9 @@ class BodyCap:
     ``limits.MAX_BODY_BYTES``, reading no more of it than that, so that an oversized question is
     never parsed or held whole. A body within the cap is passed on as it came."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, log: LogSettings) -> None:
         self.app = app
+        self.log = log
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] != "POST" or not scope["path"].startswith("/api/"):
@@ -429,7 +599,7 @@ class BodyCap:
             more = message.get("more_body", False)
         if too_large:
             request_id = new_request_id()
-            log_request(request_id, Request(scope), 400, "failed", question=None, error_code="INVALID_QUERY")
+            log_request(self.log, request_id, scope, 400, "failed", question=None, error_code="INVALID_QUERY")
             response = error_response(request_id, 400, "INVALID_QUERY", QUESTION_TOO_LONG)
             await response(scope, receive, send)
             return
@@ -526,11 +696,11 @@ async def _compare(server: _Server, recent: RecentAnswers, query_id: str, reques
     entry = recent.get(query_id)
     if entry is None:
         code: MemoryErrorCode = "ANSWER_NOT_AVAILABLE"
-        log_request(request_id, request, 404, "failed", question=None, error_code=code)
+        log_request(server.log, request_id, request.scope, 404, "failed", question=None, error_code=code)
         return memory_error_response(request_id, 404, code, ANSWER_NOT_AVAILABLE)
     question = entry.question
     if entry.saved is not None:
-        log_request(request_id, request, 200, "saved", question=question)
+        log_request(server.log, request_id, request.scope, 200, "saved", question=question)
         return memory_answer_response(request_id, query_id, entry.saved)
 
     task = entry.task
@@ -540,10 +710,14 @@ async def _compare(server: _Server, recent: RecentAnswers, query_id: str, reques
         # The limit before the slot: BUSY invites a retry, which couldn't work once it's used up.
         if recent.used_up:
             code = "MEMORY_LIMIT_REACHED"
-            log_request(request_id, request, 503, "limited", question=question, error_code=code)
+            log_request(
+                server.log, request_id, request.scope, 503, "limited", question=question, error_code=code
+            )
             return memory_error_response(request_id, 503, code, MEMORY_LIMIT_REACHED)
         if server.slots.locked():
-            log_request(request_id, request, 503, "busy", question=question, error_code="BUSY")
+            log_request(
+                server.log, request_id, request.scope, 503, "busy", question=question, error_code="BUSY"
+            )
             return memory_error_response(
                 request_id, 503, "BUSY", BUSY, **{"Retry-After": str(limits.RETRY_AFTER_SECONDS)}
             )
@@ -551,64 +725,74 @@ async def _compare(server: _Server, recent: RecentAnswers, query_id: str, reques
         # Never taken back: a call that failed, or that nobody waited for, may still have been billed.
         recent.calls += 1
 
-        def finished(done: "asyncio.Task[MemoryAnswer]") -> None:
+        def finished(done: "asyncio.Task[_Ended[MemoryAnswer]]") -> None:
             # Added before any request waits on the task, so it runs before any of them resumes.
             server.slots.release()
             server.running.discard(done)
             entry.task = None
             if done.cancelled():
                 return
-            exc = done.exception()
-            result = done.result() if exc is None else None
+            ended = done.result()
+            result = ended.result
             if result is not None and result.success:
                 entry.saved = result
             if timed_out:
-                _log_call(request_id, request, 504, question, result, exc, late=True)
+                _log_call(server, request_id, request, 504, question, result, ended.bug, late=True)
 
-        task = asyncio.ensure_future(
-            run_in_threadpool(
-                answer_without_rfcs, question, config_dir=server.config_dir, model=server.memory_model
-            )
+        work = _contained(
+            server.log,
+            lambda: answer_without_rfcs(question, config_dir=server.config_dir, model=server.memory_model),
+            question,
         )
+        task = asyncio.ensure_future(run_in_threadpool(work))
         entry.task = task
         server.running.add(task)
         task.add_done_callback(finished)
 
     try:
         # shield: one visitor's deadline doesn't cancel the call that others may be waiting for.
-        result = await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
-    except Exception:
-        # The deadline only if the work is still going: the work can raise a TimeoutError itself.
+        await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
+    except TimeoutError:
+        # The deadline only if the work is still going: it can end just as the deadline passes.
         if not task.done():
             timed_out = True
-            log_request(request_id, request, 504, "timed_out", question=question, error_code="TIMED_OUT")
+            log_request(
+                server.log,
+                request_id,
+                request.scope,
+                504,
+                "timed_out",
+                question=question,
+                error_code="TIMED_OUT",
+            )
             return memory_error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
-        bug = task.exception()
-        if bug is not None:
-            # answer_without_rfcs() reports every expected failure in its result, so this is a bug.
-            _log_call(request_id, request, 500, question, None, bug)
-            return memory_error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
-        result = task.result()  # It ended just as the deadline passed.
+    ended = task.result()
+    if ended.bug is not None:
+        # answer_without_rfcs() reports every expected failure in its result, so this is a bug.
+        _log_call(server, request_id, request, 500, question, None, ended.bug)
+        return memory_error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
 
+    result = ended.value
     if result.success:
         if started_call:
-            _log_call(request_id, request, 200, question, result)
+            _log_call(server, request_id, request, 200, question, result)
         else:
-            log_request(request_id, request, 200, "saved", question=question)
+            log_request(server.log, request_id, request.scope, 200, "saved", question=question)
         return memory_answer_response(request_id, query_id, result)
     failure = result.error_code or QueryErrorCode.CONFIG_INVALID
     status, message = QUERY_ERRORS[failure]
-    _log_call(request_id, request, status, question, result, with_timings=started_call)
+    _log_call(server, request_id, request, status, question, result, with_timings=started_call)
     return memory_error_response(request_id, status, cast(ErrorCode, failure.name), message)
 
 
 def _log_call(
+    server: _Server,
     request_id: str,
     request: Request,
     status: int,
     question: str,
     result: MemoryAnswer | None,
-    exc: BaseException | None = None,
+    bug: str | None = None,
     *,
     with_timings: bool = True,
     late: bool = False,
@@ -616,14 +800,15 @@ def _log_call(
     """The request log's line for how a call for an answer without the RFCs ended. Only the request
     that started the call gives its timings, so that adding up the log counts each paid call once."""
     error_code = error_detail = None
-    if exc is not None:
-        error_code, error_detail = "INTERNAL_ERROR", _traceback(exc)
+    if bug is not None:
+        error_code, error_detail = "INTERNAL_ERROR", bug
     elif result is not None and not result.success:
         error_code = result.error_code.name if result.error_code is not None else None
         error_detail = result.error_string
     log_request(
+        server.log,
         request_id,
-        request,
+        request.scope,
         status,
         "answered" if result is not None and result.success else "failed",
         question=question,
@@ -643,6 +828,8 @@ def create_app(
     memory_answers: int | None = None,
     memory_model: MemoryModel | None = None,
     web_dir: str | os.PathLike[str] | None = None,
+    log_questions: bool = False,
+    api_docs: bool = True,
 ) -> FastAPI:
     """Build the API's application.
 
@@ -657,6 +844,13 @@ def create_app(
 
     ``web_dir`` is a directory holding a built web page, served at ``/`` after every route. With
     ``None``, the default, the application serves no page.
+
+    ``log_questions`` puts questions' text in the request log, and with it bugs' whole tracebacks
+    and providers' messages as they came. It's off by default, and then the log has each question's
+    length only. The application doesn't change ``ANTHROPIC_LOG``, which ``rfc-serve`` removes.
+
+    ``api_docs`` is whether FastAPI's pages at ``/docs`` and ``/redoc`` are served, which load
+    scripts from other sites. ``/openapi.json`` is served either way.
 
     Raises :class:`ValueError` for a timeout that isn't a positive finite number, a cap that isn't
     a whole number from 1 to ``limits.MAX_IN_FLIGHT_LIMIT``, or ``memory_answers`` that isn't a
@@ -683,66 +877,68 @@ def create_app(
         answer_model=answer_model,
         timeout_seconds=float(timeout),
         slots=asyncio.Semaphore(cap),
+        log=LogSettings(questions=log_questions, compares=recent is not None),
         memory_model=memory_model,
     )
     app = FastAPI(
         title="rfc-qa",
         summary="Answers questions from the indexed RFCs, with the sections they come from.",
+        # None and not left out, which would keep both pages on.
+        docs_url="/docs" if api_docs else None,
+        redoc_url="/redoc" if api_docs else None,
     )
-    app.add_middleware(BodyCap)
+    app.add_middleware(BodyCap, log=server.log)
+    # Added last, so it's outermost and catches the other middleware's bugs too.
+    app.add_middleware(ContainBugs, log=server.log)
 
     async def malformed(request: Request, exc: Exception) -> JSONResponse:
         request_id = new_request_id()
-        log_request(request_id, request, 400, "failed", question=None, error_code="INVALID_QUERY")
+        log_request(
+            server.log, request_id, request.scope, 400, "failed", question=None, error_code="INVALID_QUERY"
+        )
         return error_response(request_id, 400, "INVALID_QUERY", MALFORMED_REQUEST)
 
     async def routing_error(request: Request, exc: Exception) -> Response:
         """A route or method the API doesn't have: under /api, the error body with an ID."""
         assert isinstance(exc, StarletteHTTPException)
         known = ROUTING_ERRORS.get(exc.status_code)
-        if not request.url.path.startswith("/api/") or known is None:
+        if not request.scope["path"].startswith("/api/") or known is None:
             return await http_exception_handler(request, exc)
         code, message = known
         request_id = new_request_id()
-        log_request(request_id, request, exc.status_code, "failed", question=None, error_code=code)
-        return error_response(request_id, exc.status_code, code, message, **(exc.headers or {}))
-
-    async def bug(request: Request, exc: Exception) -> Response:
-        """An exception nothing else handled. Under /api, the error body with an ID, and the
-        traceback in the request log; Starlette then raises it again, so the server logs it too."""
-        if not request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
-        request_id = new_request_id()
         log_request(
-            request_id,
-            request,
-            500,
-            "failed",
-            question=None,
-            error_code="INTERNAL_ERROR",
-            error_detail=_traceback(exc),
+            server.log, request_id, request.scope, exc.status_code, "failed", question=None, error_code=code
         )
-        return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
+        return error_response(request_id, exc.status_code, code, message, **(exc.headers or {}))
 
     app.add_exception_handler(RequestValidationError, malformed)
     app.add_exception_handler(StarletteHTTPException, routing_error)
-    app.add_exception_handler(Exception, bug)
 
     errors: dict[int | str, dict[str, Any]] = {
         status: {"model": ErrorBody} for status in (400, 500, 502, 503, 504)
     }
 
-    @app.post("/api/query", response_model=AnswerBody, responses=errors)
+    @app.post(QUERY_ROUTE, response_model=AnswerBody, responses=errors)
     async def ask(body: Question, request: Request) -> JSONResponse:
         """Answer a question from the indexed RFCs."""
         request_id = new_request_id()
         question = body.question
         reason = invalid_reason(question)
         if reason is not None:
-            log_request(request_id, request, 400, "failed", question=question, error_code="INVALID_QUERY")
+            log_request(
+                server.log,
+                request_id,
+                request.scope,
+                400,
+                "failed",
+                question=question,
+                error_code="INVALID_QUERY",
+            )
             return error_response(request_id, 400, "INVALID_QUERY", reason)
         if server.slots.locked():
-            log_request(request_id, request, 503, "busy", question=question, error_code="BUSY")
+            log_request(
+                server.log, request_id, request.scope, 503, "busy", question=question, error_code="BUSY"
+            )
             return error_response(
                 request_id, 503, "BUSY", BUSY, **{"Retry-After": str(limits.RETRY_AFTER_SECONDS)}
             )
@@ -750,62 +946,76 @@ def create_app(
         await server.slots.acquire()
         timed_out = False
 
-        def finished(task: "asyncio.Task[QueryResponse]") -> None:
+        def finished(task: "asyncio.Task[_Ended[QueryResponse]]") -> None:
             # The slot is held until the thread finishes, not until the visitor stops waiting.
             server.slots.release()
             server.running.discard(task)
             if timed_out and not task.cancelled():
-                exc = task.exception()
-                if exc is None:
-                    late = task.result()
+                ended = task.result()
+                if ended.bug is None:
+                    late = ended.value
                     log_request(
-                        request_id, request, 504, outcome(late), question=question, response=late, late=True
-                    )
-                else:
-                    log_request(
+                        server.log,
                         request_id,
-                        request,
+                        request.scope,
                         504,
-                        "failed",
+                        outcome(late),
                         question=question,
-                        error_code="INTERNAL_ERROR",
-                        error_detail=_traceback(exc),
+                        response=late,
                         late=True,
                     )
+                else:
+                    log_bug(
+                        server.log, request_id, request.scope, 504, ended.bug, question=question, late=True
+                    )
 
-        task = asyncio.ensure_future(
-            run_in_threadpool(
-                query,
+        work = _contained(
+            server.log,
+            lambda: query(
                 question,
                 config_dir=server.config_dir,
                 data_dir=server.data_dir,
                 answer_model=server.answer_model,
-            )
+            ),
+            question,
         )
+        task = asyncio.ensure_future(run_in_threadpool(work))
         server.running.add(task)
         task.add_done_callback(finished)
         try:
             # shield: the deadline stops the waiting, not the work, which can't be cancelled.
-            response = await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
+            await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
         except TimeoutError:
-            timed_out = True
-            log_request(request_id, request, 504, "timed_out", question=question, error_code="TIMED_OUT")
-            return error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
-        except Exception as exc:
+            # The deadline only if the work is still going: it can end just as the deadline passes.
+            if not task.done():
+                timed_out = True
+                log_request(
+                    server.log,
+                    request_id,
+                    request.scope,
+                    504,
+                    "timed_out",
+                    question=question,
+                    error_code="TIMED_OUT",
+                )
+                return error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
+        ended = task.result()
+        if ended.bug is not None:
             # query() reports every expected failure in its response, so this is a bug.
-            log_request(
-                request_id,
-                request,
-                500,
-                "failed",
-                question=question,
-                error_code="INTERNAL_ERROR",
-                error_detail=_traceback(exc),
-            )
+            log_bug(server.log, request_id, request.scope, 500, ended.bug, question=question)
             return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
 
+        response = ended.value
         if response.success:
-            log_request(request_id, request, 200, outcome(response), question=question, response=response)
+            log_request(
+                server.log,
+                request_id,
+                request.scope,
+                200,
+                outcome(response),
+                question=question,
+                response=response,
+            )
             # Only here, so that a declined answer, a failure or a late answer is never remembered.
             without_rfcs_url = None
             if recent is not None and response.found:
@@ -814,7 +1024,9 @@ def create_app(
             return answer_response(request_id, response, without_rfcs_url)
         code = response.error_code or QueryErrorCode.CONFIG_INVALID
         status, message = QUERY_ERRORS[code]
-        log_request(request_id, request, status, "failed", question=question, response=response)
+        log_request(
+            server.log, request_id, request.scope, status, "failed", question=question, response=response
+        )
         return error_response(request_id, status, cast(ErrorCode, code.name), message)
 
     if recent is not None:
@@ -831,80 +1043,115 @@ def create_app(
             return await _compare(server, recent, query_id, request)
 
     @app.get(
-        "/api/corpus", response_model=CorpusBody, responses={s: {"model": ErrorBody} for s in (500, 503, 504)}
+        CORPUS_ROUTE, response_model=CorpusBody, responses={s: {"model": ErrorBody} for s in (500, 503, 504)}
     )
     async def corpus(request: Request) -> JSONResponse:
         """List the RFCs in the index the server uses. Reads the index on each request, takes no
         slot and never calls a model."""
         request_id = new_request_id()
-        task = asyncio.ensure_future(run_in_threadpool(read_corpus, server.data_dir))
+        timed_out = False
+
+        def read() -> list[CorpusRfcBody] | str:
+            # An index that can't be read is expected, so it's returned as its message, not as a bug.
+            try:
+                return read_corpus(server.data_dir)
+            except RfcQaError as exc:
+                return str(exc)
+
+        def finished(task: "asyncio.Task[_Ended[list[CorpusRfcBody] | str]]") -> None:
+            server.running.discard(task)
+            if timed_out and not task.cancelled() and (bug := task.result().bug) is not None:
+                log_bug(server.log, request_id, request.scope, 504, bug, late=True)
+
+        task = asyncio.ensure_future(run_in_threadpool(_contained(server.log, read)))
         server.running.add(task)
-        task.add_done_callback(server.running.discard)
+        task.add_done_callback(finished)
         try:
             # shield: the deadline stops the waiting; the read finishes in its thread.
-            rfcs = await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
+            await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
         except TimeoutError:
-            log_request(request_id, request, 504, "failed", question=None, error_code="TIMED_OUT")
-            return error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
-        except RfcQaError as exc:
+            if not task.done():
+                timed_out = True
+                log_request(
+                    server.log,
+                    request_id,
+                    request.scope,
+                    504,
+                    "failed",
+                    question=None,
+                    error_code="TIMED_OUT",
+                )
+                return error_response(request_id, 504, "TIMED_OUT", TIMED_OUT)
+        ended = task.result()
+        if ended.bug is not None:
+            log_bug(server.log, request_id, request.scope, 500, ended.bug)
+            return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
+        rfcs = ended.value
+        if isinstance(rfcs, str):
             status, message = QUERY_ERRORS[QueryErrorCode.INDEX_UNAVAILABLE]
             log_request(
+                server.log,
                 request_id,
-                request,
+                request.scope,
                 status,
                 "failed",
                 question=None,
                 error_code="INDEX_UNAVAILABLE",
-                error_detail=str(exc),
+                error_detail=rfcs,
             )
             return error_response(request_id, status, "INDEX_UNAVAILABLE", message)
-        except Exception as exc:
-            log_request(
-                request_id,
-                request,
-                500,
-                "failed",
-                question=None,
-                error_code="INTERNAL_ERROR",
-                error_detail=_traceback(exc),
-            )
-            return error_response(request_id, 500, "INTERNAL_ERROR", INTERNAL_ERROR)
-        log_request(request_id, request, 200, "listed", question=None)
+        log_request(server.log, request_id, request.scope, 200, "listed", question=None)
         body = CorpusBody(id=request_id, rfcs=rfcs)
         return JSONResponse(body.model_dump(), headers={"X-Request-ID": request_id})
 
-    @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
+    @app.get("/health")
+    async def health() -> dict[str, str]:
         """The process is up. Checks nothing else, and never needs a worker thread."""
         return {"status": "ok"}
 
-    @app.get("/readyz", response_model=Readiness, responses={503: {"model": Readiness}})
-    async def readyz() -> JSONResponse:
+    @app.get("/ready", response_model=Readiness, responses={503: {"model": Readiness}})
+    async def ready(request: Request) -> JSONResponse:
         """Whether the server can answer a question now. Never calls a paid provider, and answers
         within the same deadline as a question."""
         # One check at a time: a probe that comes while one runs waits for it, rather than taking
         # another worker thread that a hung dependency could keep.
+        request_id = new_request_id()
+        timed_out = False
         if server.readiness is None or server.readiness.done():
             results: dict[str, str] = {}
-            server.readiness = asyncio.ensure_future(run_in_threadpool(_readiness, server, results))
+
+            def finished(task: "asyncio.Task[_Ended[None]]") -> None:
+                server.running.discard(task)
+                # Only the probe that started the checks logs a bug that nobody was told of.
+                if timed_out and not task.cancelled() and (bug := task.result().bug) is not None:
+                    log_bug(server.log, request_id, request.scope, 503, bug, late=True)
+
+            work = _contained(server.log, lambda: _readiness(server, results))
+            server.readiness = asyncio.ensure_future(run_in_threadpool(work))
             server.readiness_results = results
             server.running.add(server.readiness)
-            server.readiness.add_done_callback(server.running.discard)
+            server.readiness.add_done_callback(finished)
         task, results = server.readiness, server.readiness_results
         try:
             # shield: a check that hangs, such as Ollama's, keeps its thread until its own timeout.
             await asyncio.wait_for(asyncio.shield(task), server.timeout_seconds)
         except TimeoutError:
-            logger.warning("Not ready: the checks took longer than %g s", server.timeout_seconds)
+            if not task.done():
+                timed_out = True
+                logger.warning("Not ready: the checks took longer than %g s", server.timeout_seconds)
+        if not timed_out and (bug := task.result().bug) is not None:
+            log_bug(server.log, request_id, request.scope, 500, bug)
+            return bug_response(request_id, request.scope)
         done = dict(results)
         checks = {name: done.get(name, "timed_out") for name in READINESS_CHECKS}
         # Sampled after the checks, which can take most of the deadline.
         checks["capacity"] = "busy" if server.slots.locked() else "ok"
-        ready = all(value == "ok" for value in checks.values())
-        body = Readiness(ready=ready, checks=checks)
-        return JSONResponse(body.model_dump(), status_code=200 if ready else 503)
+        all_ok = all(value == "ok" for value in checks.values())
+        body = Readiness(ready=all_ok, checks=checks)
+        return JSONResponse(body.model_dump(), status_code=200 if all_ok else 503)
 
     if page_dir is not None:
         # Last, so that every route above, and FastAPI's own, answers before the page.
-        app.router.routes.append(page_mount(page_dir))
+        removed = OLD_HEALTH_PATHS if api_docs else OLD_HEALTH_PATHS + API_PAGES
+        app.router.routes.append(page_mount(page_dir, removed))
     return app

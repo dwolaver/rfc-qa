@@ -15,6 +15,7 @@ import requests
 
 from rfc_qa.chunk import Chunk
 from rfc_qa.errors import ModelUnavailableError
+from rfc_qa.provider_text import provider_text
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,8 @@ def model_digest(service: EmbeddingService, model: str) -> str:
     """
     status, payload = _call(service, "/api/tags")
     if status != 200:
-        raise ModelUnavailableError(f"Ollama returned {_error_text(status, payload)} listing its models.")
+        error = provider_text(_error_text(status, payload))
+        raise ModelUnavailableError(f"Ollama returned {error} listing its models.")
     entry = _installed_entry(payload, model)
     if entry is None:
         raise _not_installed(model)
@@ -174,7 +176,7 @@ def embed(service: EmbeddingService, model: str, texts: Sequence[str], num_ctx: 
     if status == 404 and "not found" in error:
         raise _not_installed(model)
     if status != 200:
-        raise EmbeddingRejectedError(f"Ollama refused to embed it: {error}")
+        raise EmbeddingRejectedError(f"Ollama refused to embed it: {provider_text(error)}")
     embeddings = payload.get("embeddings") if isinstance(payload, dict) else None
     if (
         not isinstance(embeddings, list)

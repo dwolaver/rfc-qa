@@ -24,7 +24,7 @@ With the index built and the answer model's key set, as in the [quick start](../
 
 ```
 $ rfc-serve
-A question holds its slot for at most 421.5 s, from the configured timeouts and tries, if the answer model's provider asks for short retry waits.
+A question holds its slot for at most 436 s, from the timeouts, tries and retry waits configured at startup, if each call ends within its timeout. A timeout limits each wait on a connection, so a trickling reply can take longer.
 INFO:     Started server process [12345]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
@@ -39,14 +39,17 @@ INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 | `--max-in-flight` | Questions worked on at once, from 1 to 32 | `8` |
 | `--memory-answers` | The most [answers without the RFCs](#answers-without-the-rfcs) one run of the server makes; 0 turns them off | `0` |
 | `--web-dir` | A directory of a built web page to [serve at `/`](#serving-the-page), beside the API | none: no page |
+| `--no-docs` | Turn off FastAPI's pages at `/docs` and `/redoc`, which load scripts from other sites; `/openapi.json` stays | on: both pages |
+| `--log-questions` | Log [questions' text](#questions-in-the-log), bugs' whole tracebacks and providers' messages as they came, and leave `ANTHROPIC_LOG` to the SDK: for local use | off: no question text |
 | `--config-dir` | The directory holding `query.toml` | as for the commands, in [Configuration](configuration.md#choosing-the-configuration-directory) |
 | `--data-dir` | The directory holding `index.db` | as for the commands, in [Configuration](configuration.md#choosing-the-data-directory) |
 | `-v`, `-vv` | The library's progress and details on standard error, as in [Usage](usage.md#seeing-what-the-commands-are-doing) | off |
 
 The server reads the configuration when it starts, and stops with an error, as the commands do, if
 it can't. Each question reads it again, so an edit to `query.toml` takes effect at the next question
-without a restart, though the bound stated at startup isn't restated. The server starts without an
-index, so that one can be built while it runs; until then questions get `INDEX_UNAVAILABLE`.
+without a restart. The bound stated at startup doesn't include such an edit: a longer timeout can
+hold a slot past it, until a restart states the new bound. The server starts without an index, so
+that one can be built while it runs; until then questions get `INDEX_UNAVAILABLE`.
 `python -m rfc_qa.api` runs the same command.
 
 ## Serving the page
@@ -61,7 +64,10 @@ rfc-serve --web-dir web/dist
 - **What is served.** `index.html` at `/`, and every other file of the directory at its own path. A
   path that names no file gets FastAPI's own 404, and isn't in the request log.
 - **The API comes first.** A file in the directory never replaces a route: every path under `/api`,
-  and `/healthz`, `/readyz`, `/openapi.json` and `/docs`, answer as they do without a page.
+  and `/health`, `/ready`, `/openapi.json`, and `/docs` and `/redoc` while they're on, answer as
+  they do without a page.
+- **Never a removed path.** `/healthz`, `/readyz` and any path under them are 404 whatever the
+  directory holds, and so are `/docs` and `/redoc` with `--no-docs`.
 - **Only the directory.** A path that leads out of it, by `..` or through a symbolic link, gets a 404.
 - **The page's headers.** Each file is sent with a `Content-Security-Policy` that lets the page load
   scripts, styles, fonts and data only from its own origin and stops other sites from framing it,
@@ -317,7 +323,8 @@ configuration has to change before any question can be answered.
 
 `NOT_FOUND` and `METHOD_NOT_ALLOWED` answer a path under `/api` the API doesn't have, or a method its
 route doesn't accept, such as `GET /api/query`; paths outside `/api` get FastAPI's own response.
-`INTERNAL_ERROR` means a bug in the server: its traceback goes to the request log.
+`INTERNAL_ERROR` means a bug in the server: the request log records it, as its exceptions' types and
+stack frames, or as the whole traceback with `--log-questions`.
 
 ## The deadline and the cap
 
@@ -330,16 +337,25 @@ another's. Two limits make sure every request ends:
 
 A running thread can't be stopped, so a question that times out keeps its place under the cap until
 its work really finishes. How long that can take depends on the configuration's timeouts and tries,
-and the server states it when it starts: 421.5 s with the packaged settings. That's two Ollama calls
-of up to 120 s each, then up to three tries at Anthropic of up to 60 s each, with the SDK's short
-waits between them. It assumes Anthropic asks for short waits between tries, since the SDK waits as
-long as Anthropic's `Retry-After` header asks.
+and the server states it when it starts: 436 s with the packaged settings. That's two Ollama calls
+of up to 120 s each, then up to three tries at Anthropic of up to 60 s each, with two waits of up to
+8 s between them. The bound rests on two conditions:
+
+- **The configuration is the one read at startup.** An edit while the server runs isn't in the stated
+  bound until a restart.
+- **Each call ends within its timeout.** A timeout limits each wait on a connection rather than the
+  whole call, so a reply that trickles in can take longer.
+
+When Anthropic asks for a wait of more than 8 seconds, in `retry-after-ms` or `Retry-After`, it
+isn't asked again: the question fails at once with `MODEL_UNAVAILABLE`, and its place is free. The
+log's message gives the tries made and the wait asked. The same cap applies to `rfc-query` and to
+[scoring the configured model](evaluation.md#scoring-answers), which share the client.
 
 When a dependency hangs, for example Ollama accepting connections but never replying:
 
 1. Each question gets `TIMED_OUT` at the deadline.
 2. Once every place under the cap is held by such a question, new questions get `BUSY` at once.
-3. `/healthz` still answers 200, and `/readyz` answers 503 at the deadline, showing what it couldn't
+3. `/health` still answers 200, and `/ready` answers 503 at the deadline, showing what it couldn't
    check and the capacity as `busy`.
 4. As each held question's work ends, by its own timeout or because the dependency answers, its place
    is freed and logged. The server answers again without a restart.
@@ -357,9 +373,9 @@ spend one of the server's calls. A visitor who quotes such an ID shares that too
 
 ## Health and the schema
 
-- **`GET /healthz`** answers `{"status": "ok"}` with status 200 while the process is up. It checks
+- **`GET /health`** answers `{"status": "ok"}` with status 200 while the process is up. It checks
   nothing else, and answers even when every place under the cap is held.
-- **`GET /readyz`** answers 200 when a question could be answered now, and 503 otherwise, with each
+- **`GET /ready`** answers 200 when a question could be answered now, and 503 otherwise, with each
   check's result. It never calls a paid provider: for Anthropic it only checks that the key is set.
   It answers within the same deadline as a question. Only one set of checks runs at a time: a probe
   that comes while one runs waits for it, so frequent probes during a hang don't pile up.
@@ -376,40 +392,77 @@ spend one of the server's calls. A visitor who quotes such an ID shares that too
   | `capacity` | `busy`: every place under the cap is held, when the checks end |
 
   The first three can also be `timed_out`, when the check didn't finish by the deadline.
+- **`/healthz` and `/readyz`**, these checks' paths up to v0.7.0, are gone and return 404, without a
+  redirect. A probe written for them has to change. Cloud Run may reserve paths that end in `z`.
 - **`GET /openapi.json`** is the API's OpenAPI schema, with the question, answer and error bodies, so
   a client's types can be generated from it.
+- **`GET /docs` and `GET /redoc`** are FastAPI's pages of the schema. They load scripts from jsDelivr,
+  and `/redoc` fonts from Google. With `--no-docs`, or `create_app(api_docs=False)`, both and
+  `/docs/oauth2-redirect` are 404, also when a page's directory holds files of those names, and
+  `/openapi.json` is still served.
 
 ## The request log
 
 The server writes one line of JSON to standard error for each request to a path under `/api`, with
-or without `-v`. Requests to `/healthz` and `/readyz` aren't logged.
+or without `-v`. Requests to `/health` and `/ready` aren't logged, unless one meets a bug.
 
 ```json
-{"id": "59895ffe6cba408cb7e7e8f0486fc4e7", "method": "POST", "path": "/api/query", "status": 500, "outcome": "failed", "late": false, "error_code": "CONFIG_INVALID", "error_detail": "Set ANTHROPIC_API_KEY to your Anthropic API key ...", "answer_rejected": false, "question": "What is TCP?", "question_chars": 12, "total_ms": null, "retrieval_ms": null, "model_load_ms": null, "generation_ms": null, "prompt_tokens": null, "answer_tokens": null, "cold_start": null}
+{"id": "59895ffe6cba408cb7e7e8f0486fc4e7", "method": "POST", "path": "/api/query", "status": 500, "outcome": "failed", "late": false, "error_code": "CONFIG_INVALID", "error_detail": "Set ANTHROPIC_API_KEY to your Anthropic API key ...", "answer_rejected": false, "question": null, "question_chars": 12, "total_ms": null, "retrieval_ms": null, "model_load_ms": null, "generation_ms": null, "prompt_tokens": null, "answer_tokens": null, "cold_start": null}
 ```
 
 | Field | What it holds |
 | --- | --- |
 | `id` | The request's ID |
-| `method`, `path`, `status` | The request and the status it was answered with |
+| `method` | The method, or `(other)` for one that isn't a standard HTTP method |
+| `path` | The path of a route the API has, or `(unknown)` for any other, so that text typed as a path isn't logged |
+| `status` | The status it was answered with |
 | `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy`; for an answer without the RFCs also `saved` and `limited`; for the corpus `listed` or `failed` |
 | `late` | `true` on the extra line for a timed-out question, written when its work finishes |
-| `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the traceback |
+| `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the exceptions' types and stack frames, or the whole traceback with `--log-questions`. A provider's message in it is at most 300 characters |
 | `answer_rejected` | Whether the model's answer was rejected |
-| `question`, `question_chars` | The question as the visitor sent it, cut to its first 500 characters, and its full length; `null` for a request that wasn't a question |
+| `question` | `null`, or with `--log-questions` the question as the visitor sent it, cut to its first 500 characters |
+| `question_chars` | The question's full length; `null` for a request that wasn't a question |
 | `total_ms`, `retrieval_ms`, `model_load_ms`, `generation_ms`, `prompt_tokens`, `answer_tokens`, `cold_start` | Every timing the question measured, or `null` |
 
 A request for an answer without the RFCs has the earlier answer's ID in its `path`, and that
-answer's question as `question`, or `null` for an ID the server doesn't remember. Only the request
+answer's question's length as `question_chars`, with the question too under `--log-questions`, or
+`null` for an ID the server doesn't remember. Only the request
 that started a model call logs that call's timings and tokens, with `answered` or `failed`. One that
 got another request's answer logs `saved`, and one refused by the limit `limited`, both with `null`
 figures, so adding up the log counts each paid call once. Only the request that started a call gets
 a late line.
 
-**The log records each visitor's question as they typed it.** Keep that in mind before sharing the
-log or running the server where others ask questions. The [roadmap](roadmap.md#step-8-cloud--cd)
-plans to log only its length, before the server is public.
+A bug gets one line wherever it's met, outside `/api` too, where the path is `(unknown)`. The line
+is the bug's only record: the web server and the event loop print no traceback of it.
 
 A timed-out question gets a second line with `late` true when its work finishes, with the outcome it
 would have had, so the log shows how long the hang lasted. When the work ends in a bug, that line
-has `INTERNAL_ERROR` and the traceback.
+has `INTERNAL_ERROR` and the bug's types and stack frames.
+
+### Questions in the log
+
+**By default the server's output holds no question's text,** on standard output or standard error,
+at any `-v`:
+
+- The log's `question` is `null`, and `question_chars` keeps its length.
+- A path the API doesn't have and an unusual method are placeholders.
+- A bug is logged as types and frames, without its exceptions' messages, which can quote a question.
+- Where Anthropic's or Ollama's error message quotes the question exactly, it's replaced with
+  `(question)`. The rest of the message stays, so that a spent budget can be told from a bad request.
+- `rfc-serve` removes `ANTHROPIC_LOG` from its environment, since the SDK's own log prints each
+  request, question and all.
+
+Two things stay possible:
+
+- **A provider's paraphrase.** A message that quotes part of a question, or rewords it, isn't
+  recognized.
+- **A platform's own log.** A proxy or host in front of the server can log what it sees, such as each
+  URL, whatever the server logs.
+
+`--log-questions` turns questions, whole tracebacks, providers' messages as they came and the SDK's
+`ANTHROPIC_LOG` back on, for debugging on your own machine. Keep that in mind before sharing such a
+log. The placeholders for paths and methods stay.
+
+A program that builds the app with `create_app` gets the same default, and `log_questions=True`
+turns it on, with one difference: `create_app` leaves `ANTHROPIC_LOG` alone. Remove it yourself
+before the SDK is first imported.

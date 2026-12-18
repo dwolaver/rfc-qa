@@ -26,6 +26,8 @@ def create_app(
     memory_answers: int | None = None,
     memory_model: MemoryModel | None = None,
     web_dir: str | os.PathLike[str] | None = None,
+    log_questions: bool = False,
+    api_docs: bool = True,
 ) -> "FastAPI":
     """Build the API's FastAPI application. See :func:`rfc_qa.api.app.create_app`."""
     from rfc_qa.api import app
@@ -39,4 +41,6 @@ def create_app(
         memory_answers=memory_answers,
         memory_model=memory_model,
         web_dir=web_dir,
+        log_questions=log_questions,
+        api_docs=api_docs,
     )

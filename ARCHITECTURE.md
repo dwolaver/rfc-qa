@@ -38,7 +38,8 @@ one file, the index `index.db` in the data directory:
 - **Serving (online).** `rfc_qa.api`, run by `rfc-serve`, answers `POST /api/query` by calling
   `query()` unchanged in a worker thread, under a deadline and a cap on the questions in flight. It
   returns the answer as JSON with an ID, turns a failure into a status, the error code's name and a
-  fixed message, and writes one JSON line a request to its request log. Only when started with
+  fixed message, and writes one JSON line a request to its request log, with a question's length
+  and not its text unless started with `--log-questions`. Only when started with
   `--memory-answers` above 0, it also remembers found answers' questions for a short time and, on
   `POST /api/query/{id}/without-rfcs`, answers one from the model's memory alone through
   `answer_without_rfcs`, which doesn't call `query()` or read the index. `GET /api/corpus` lists the
@@ -330,7 +331,7 @@ sequenceDiagram
         Q->>G: generate_answer(question, chunks, settings, answer_model)
         G->>G: build_messages labels passages P1 to Pn
         alt provider anthropic
-            G->>A: messages.create, thinking off, effort, json_schema output (SDK retries twice)
+            G->>A: messages.create, thinking off, effort, json_schema output (up to 2 retries, waits up to 8 s)
             A-->>G: found, answer, citations, token counts
         else provider ollama
             G->>O: POST /api/chat with JSON schema format
@@ -404,10 +405,11 @@ sequenceDiagram
    - The Anthropic step, described under `rfc_qa.generation.anthropic_model`, sends one
      `messages.create` with thinking off, the configured effort, no temperature and the schema as
      strict `json_schema` output. The SDK retries a timeout, a dropped connection, 408, 409, 429 and
-     5xx twice. A rejected key, an unknown model, or a failure still there after the retries raises
-     `ModelUnavailableError`, which returns `MODEL_UNAVAILABLE`. An answer cut off at `max_tokens`,
-     a `refusal` or a reply with no text raises `ModelResponseError`, which returns
-     `MODEL_INVALID_RESPONSE`. The key is never in a message or a log record.
+     5xx up to twice, but not when Anthropic asks for a wait of more than 8 seconds. A rejected key,
+     an unknown model, or a failure still there after the retries raises `ModelUnavailableError`,
+     which returns `MODEL_UNAVAILABLE`. An answer cut off at `max_tokens`, a `refusal` or a reply
+     with no text raises `ModelResponseError`, which returns `MODEL_INVALID_RESPONSE`. The key is
+     never in a message or a log record.
    - The Ollama step posts one non-streaming request to `<base_url>/api/chat` with `temperature` 0,
    `num_ctx`, `num_predict` set to `max_answer_tokens`, and the schema in `format`.
    - A timeout, a connection error, a missing model (HTTP 404 with "not found") or any other non-200
@@ -461,11 +463,11 @@ sequenceDiagram
         A-->>V: 503 BUSY, Retry-After 5
     else slot free
         A->>A: slots.acquire
-        A->>T: run_in_threadpool(query, question, config_dir, data_dir, answer_model)
+        A->>T: run_in_threadpool: query, redacted and with bugs contained
         T->>Q: query(...)
         alt answered within the deadline
             Q-->>T: QueryResponse
-            T-->>A: QueryResponse
+            T-->>A: QueryResponse, or a bug as text
             A->>L: log_request, answered, declined, rejected or failed
             A-->>V: 200 answer_response, or error_response with the code's status
         else deadline passes
@@ -480,40 +482,51 @@ sequenceDiagram
 ```
 
 1. `create_app(config_dir, data_dir, answer_model, timeout_seconds, max_in_flight, memory_answers,
-   memory_model, web_dir)` in `rfc_qa/api/app.py` builds the FastAPI application once, with the directories `rfc-serve`
+   memory_model, web_dir, log_questions, api_docs)` in `rfc_qa/api/app.py` builds the FastAPI
+   application once, with a `LogSettings` for what its log may hold, the directories `rfc-serve`
    resolved at startup and an `asyncio.Semaphore` of `max_in_flight` slots, raising `ValueError`
    for limits out of range. With `memory_answers` above 0 it also creates a `RecentAnswers` and
    registers the route for answers without the RFCs. The `BodyCap` middleware turns away a POST to `/api` whose body passes
    `MAX_BODY_BYTES`, reading no further. Handlers turn a request FastAPI can't validate into 400
-   `INVALID_QUERY`, a routing error under `/api` into `NOT_FOUND` or `METHOD_NOT_ALLOWED`, and any
-   other exception under `/api` into 500 `INTERNAL_ERROR`, each with an ID and a log line.
+   `INVALID_QUERY` and a routing error under `/api` into `NOT_FOUND` or `METHOD_NOT_ALLOWED`, each
+   with an ID and a log line. `ContainBugs`, the outermost middleware, catches any other exception:
+   it writes one log line with `log_bug`, sends `bug_response` unless a response has started, and
+   doesn't raise it again, so uvicorn doesn't print it.
 2. `ask` is an `async` endpoint. It gives the request an ID with `new_request_id`, and turns away a
    blank or over-long question with `invalid_reason`. When the semaphore is `locked()`, every slot is
    taken, and it answers `BUSY` at once; it never waits for a slot.
 3. Otherwise it takes a slot and runs `query()` unchanged in a worker thread with
-   `run_in_threadpool`. `asyncio.wait_for(asyncio.shield(task), timeout_seconds)` stops the waiting
+   `run_in_threadpool`. Unless questions are logged, it runs inside `redacting(question)` from
+   `rfc_qa.provider_text`, so a provider's message that quotes the question has a placeholder there.
+   An exception is caught in the thread and returned as text, so no future holds one, whose message
+   asyncio would print. `asyncio.wait_for(asyncio.shield(task), timeout_seconds)` stops the waiting
    at the deadline but not the thread, which can't be cancelled.
 4. A response that succeeded becomes `answer_response`, with status 200, whether it was found or
    not. A failure becomes `error_response`, with the status and fixed message in `QUERY_ERRORS` for
    its code. `log_request` writes the request log's line, with `query()`'s detailed message. An
-   exception from `query()` is a bug: it becomes 500 `INTERNAL_ERROR`, with the traceback logged.
+   exception from `query()` is a bug: it becomes 500 `INTERNAL_ERROR`, logged as its exceptions'
+   types and frames without their messages, or with `log_questions` as its whole traceback.
    When there is a `RecentAnswers`, `ask` gives it the ID and question of a found answer just before
    returning that answer, so a declined, failed or late one is never remembered.
 5. The task's `finished` callback releases the slot only when the thread finishes. For a question
    that timed out, it writes a second line marked `late`, with the outcome the question had, or the
-   traceback when its work ended in a bug.
-6. `readyz` runs its checks the same way, in a worker thread under the same deadline, and reports
+   bug its work ended in.
+6. `ready` runs its checks the same way, in a worker thread under the same deadline, and reports
    any check that hadn't finished as `timed_out`. Only one set of checks runs at a time: a probe
    that comes while one runs awaits the same task. The checks read the index as a question does,
    including `obsolete_rfcs`, and test the prompt budget with `budget_error`; capacity is read once
-   they end. `healthz` runs on the event loop and needs no thread.
+   they end. A bug in them is a 500 with a log line, or a late line when the probe that started
+   them had timed out, and `GET /api/corpus` handles one in its read the same way. `health` runs on
+   the event loop and needs no thread.
 
-`rfc-serve`'s `main` in `rfc_qa/api/command.py` parses its flags, imports uvicorn and the
-application, or reports the missing extra, resolves the two directories, loads `query.toml` to
-check it, writes `bound_line` from `rfc_qa/api/limits.py`, and runs `uvicorn.run` with one process
-and no access log. It passes `--memory-answers` to `create_app`, so an edit to `query.toml` can't
-change that limit. `--web-dir` is checked by `check_page_dir` while the flags are parsed, before
-FastAPI is imported, so a directory that doesn't exist or has no `index.html` exits with status 2.
+`rfc-serve`'s `main` in `rfc_qa/api/command.py` parses its flags, removes `ANTHROPIC_LOG` from its
+environment unless given `--log-questions`, since the SDK's own log prints each request, imports
+uvicorn and the application, or reports the missing extra, resolves the two directories, loads
+`query.toml` to check it, writes `bound_line` from `rfc_qa/api/limits.py`, and runs `uvicorn.run`
+with one process and no access log. It passes `--memory-answers`, `--log-questions` and `--no-docs`
+to `create_app`, so an edit to `query.toml` can't change them. `--web-dir` is checked by
+`check_page_dir` while the flags are parsed, before FastAPI is imported, so a directory that doesn't
+exist or has no `index.html` exits with status 2.
 
 ### Serving and using the web page
 
@@ -525,7 +538,7 @@ sequenceDiagram
     participant C as web/src/api/client.ts ask
     participant A as api/app.py ask
     B->>R: GET /
-    R->>R: every route first: /api/*, /healthz, /readyz, /openapi.json, /docs
+    R->>R: every route first: /api/*, /health, /ready, /openapi.json, /docs
     R->>P: PageMount.matches, never for /api or a path under it
     P-->>B: index.html, with the CSP, nosniff and Cache-Control: no-cache
     B->>P: GET /assets/index-<hash>.js and .css
@@ -550,16 +563,20 @@ sequenceDiagram
 ```
 
 1. With `web_dir`, `create_app` checks it with `check_page_dir` and, after every route, appends
-   `page_mount(page_dir)` from `rfc_qa/api/page.py` to the router: a `PageMount` at `/` around a
-   `PageFiles`, a `StaticFiles` with `html=True`. Starlette takes the first route that fully
-   matches, and a mount at `/` matches every path, so `PageMount.matches` returns no match for
-   `/api` and any path under it. A wrong method on an API route stays the route's 405, and an unknown
-   API path stays the API's own 404 body. FastAPI's `/docs` and `/openapi.json`, and `/healthz` and
-   `/readyz`, are exact routes placed earlier.
-2. `PageFiles.get_response` adds `CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff` to
-   every file it serves, and `Cache-Control: no-cache` to `index.html`. `StaticFiles` refuses a path
-   that resolves outside the directory, by `..` or a symbolic link, since `follow_symlink` is off.
-   A missing file raises a 404 that the routing-error handler leaves as FastAPI's own response.
+   `page_mount(page_dir, removed)` from `rfc_qa/api/page.py` to the router: a `PageMount` at `/`
+   around a `PageFiles`, a `StaticFiles` with `html=True`. Starlette takes the first route that
+   fully matches, and a mount at `/` matches every path, so `PageMount.matches` returns no match for
+   `/api` and any path under it. A wrong method on an API route stays the route's 405, and an
+   unknown API path stays the API's own 404 body. FastAPI's `/docs`, `/redoc` and `/openapi.json`,
+   and `/health` and `/ready`, are exact routes placed earlier. `removed` names the paths that no
+   longer have one: `healthz` and `readyz`, and with `api_docs` off `docs` and `redoc` too.
+2. `PageFiles.get_response` first raises a 404 for a removed name and any path under one, judged on
+   the normalized path relative to the directory, so `//docs` and `/x/../docs` are refused and no
+   file can answer there. It then adds `CONTENT_SECURITY_POLICY` and `X-Content-Type-Options:
+   nosniff` to every file it serves, and `Cache-Control: no-cache` to `index.html`. `StaticFiles`
+   refuses a path that resolves outside the directory, by `..` or a symbolic link, since
+   `follow_symlink` is off. A missing file raises a 404 that the routing-error handler leaves as
+   FastAPI's own response.
 3. In the browser, `App` in `web/src/App.tsx` holds the question and an `idle`, `waiting` or `done`
    status. `QuestionForm` sends a question only when `canAsk` allows it, and only while nothing is
    waiting. `ask` in `web/src/api/client.ts` never rejects: it resolves to an `answer` when the
@@ -1113,9 +1130,10 @@ Each module logs to `logging.getLogger(__name__)`:
   and time, and whether the model answered and how many passages it cited.
 - `DEBUG`: the chosen configuration and data directories, the query configuration and index paths,
   an RFC already stored, the bytes stored, each RFC's section and chunk counts, each embedding call,
-  each search, the context budget, the model request and the model's token counts and durations.
+  each search, a keyword search with its text's length and never the text, the context budget, the
+  model request and the model's token counts and durations.
 - `rfc_qa.memory_answer` logs the model it asks at `DEBUG`, and at `INFO` how long an answer without
-  the RFCs took and whether it was cut off. `rfc_qa.api.app` logs each `/readyz` check that fails,
+  the RFCs took and whether it was cut off. `rfc_qa.api.app` logs each `/ready` check that fails,
   and checks that run past the deadline, at `WARNING`.
 
 The evaluation scripts take `-v` the same way, and log to `rfc_qa.score_retrieval`,
@@ -1129,7 +1147,9 @@ own loggers aren't under `rfc_qa`, so `-v` doesn't show them.
 `rfc_qa.api.command`, which gives the request log's logger, `rfc_qa.api.requests`, its own handler on
 standard error at `INFO`, in the format `%(message)s`, and stops it passing records to `rfc_qa`'s.
 The request log is therefore written whatever `-v` says, and only once with it. uvicorn's own
-startup and error messages are on its own loggers, and its access log is turned off.
+startup and error messages are on its own loggers, and its access log is turned off. Without
+`--log-questions` none of this output holds a question's text, at any `-v`, except what a provider's
+error paraphrases or quotes in part.
 
 ### Building and running the image
 
@@ -1151,7 +1171,7 @@ flowchart TD
     RUN --> R1["index_embedding of /srv/rfc-qa/data/index.db"]
     R1 --> R2["start_ollama: cpu_limit, thread_count, ollama_environment, OllamaLog"]
     R2 --> R3["load_model: model_digest until ready, compare, embed once"]
-    R3 --> R4["start_server: rfc-serve --host 0.0.0.0 --web-dir --data-dir --memory-answers 0"]
+    R3 --> R4["start_server: rfc-serve --host 0.0.0.0 --web-dir --data-dir --memory-answers 0 --no-docs"]
     R4 --> R5["serve: reap, until a signal or a child ends"]
     R5 -- "SIGTERM or SIGINT" --> R6["stop the server, up to 35 s, then Ollama; exit 0 unless killed"]
     R5 -- "a child ended by itself" --> R7["stop the other, print Ollama's tail if it was Ollama; exit 1"]
@@ -1339,7 +1359,7 @@ and that after it a removed value is retired and not reused.
 |---|---|---|
 | `INVALID_QUERY` | 1 | The query has no non-whitespace character |
 | `INDEX_UNAVAILABLE` | 2 | The index is missing or can't be read, doesn't record a usable `max_chunk_chars`, has no vectors or no record of obsolete RFCs, or was embedded with a model digest or dimensions that Ollama's model no longer has |
-| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error; or Anthropic rejects the key, doesn't have the model, refuses the request, or is still busy or unreachable after the SDK's two retries |
+| `MODEL_UNAVAILABLE` | 3 | Ollama can't be reached, times out, lacks the answer or embedding model, can't embed the question, or returns an HTTP error; or Anthropic rejects the key, doesn't have the model, refuses the request, is still busy or unreachable after the SDK's two retries, or asks for a wait of more than 8 seconds |
 | `MODEL_INVALID_RESPONSE` | 4 | The model's output isn't usable JSON, or Ollama's prompt reached `num_ctx`, or Anthropic's answer was cut off at `llm.max_answer_tokens`, declined (`refusal`) or had no text |
 | `CONFIG_INVALID` | 5 | The configuration directory is missing, `query.toml` is unreadable or invalid, the prompt budget doesn't fit the active provider's limit, or the provider is `anthropic` and `ANTHROPIC_API_KEY` isn't set |
 
@@ -1367,10 +1387,11 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | `POST /api/query` | Body `{"question": <string>}`. 200 with an answer body, including a declined question, or an error body with the status for its code |
 | `POST /api/query/{id}/without-rfcs` | Only when `--memory-answers` is above 0, and otherwise `NOT_FOUND` and absent from the schema. A found answer gives its path in `without_rfcs_url`. No body. 200 with a `MemoryAnswerBody` for the question of the found answer with that ID, or a `MemoryErrorBody` |
 | `GET /api/corpus` | No body. 200 with a `CorpusBody` of the RFCs in the index, read on each request, or an error body: `INDEX_UNAVAILABLE` when the index can't be read, `TIMED_OUT` past the question deadline, `INTERNAL_ERROR` for a bug. Takes no question slot and calls no model |
-| `GET /healthz` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
-| `GET /readyz` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
-| `GET /openapi.json`, `GET /docs`, `GET /redoc` | The OpenAPI schema, and FastAPI's two pages that show it |
-| `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
+| `GET /health` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
+| `GET /ready` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
+| `GET /openapi.json` | The OpenAPI schema, served with or without the pages below |
+| `GET /docs`, `GET /redoc` | FastAPI's two pages that show the schema, unless `--no-docs`, and then 404 |
+| `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404, and so does `/healthz`, `/readyz`, with `--no-docs` `/docs` or `/redoc`, or any path under these, whatever the directory holds. Never replaces a route above |
 
 The answer body, `AnswerBody`: `id`, `found`, `answer` (`NOT_FOUND_ANSWER` when not found),
 `citations`, a list of `CitationBody` with the seven fields of `Citation`, `timings`, a
@@ -1401,21 +1422,26 @@ and `timings`, a `TimingsBody`. `MemoryErrorBody` has `ErrorBody`'s shape and co
 | 404 | `ANSWER_NOT_AVAILABLE` | The ID isn't a found answer of the last 15 minutes and the newest 1,000 in this server run |
 | 503 | `MEMORY_LIMIT_REACHED` | A new call is needed and this server run has started as many as `--memory-answers` allows; no `Retry-After` |
 
-Every `/api` response carries its `id` in the `X-Request-ID` header too. `/readyz`'s checks are
+Every `/api` response carries its `id` in the `X-Request-ID` header too. `/ready`'s checks are
 `index` (`ok` or `unavailable`), `embedding_model` (`ok`, `unavailable`, `changed` or `unchecked`),
 `answer_model` (`ok`, `unavailable`, `no_key` or `invalid_config`) and `capacity` (`ok` or `busy`);
 the first three are `timed_out` when unfinished at the deadline. Paths outside `/api`
-keep FastAPI's own error responses, and the page's files carry no request ID and no log line.
+keep FastAPI's own error responses, and the page's files carry no request ID and no log line. A bug
+on any path gets a log line.
 
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
-request: `id`, `method`, `path`, `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
+request and each bug: `id`, `method` (`(other)` unless a standard one), `path` (`(unknown)` unless
+one of the API's `/api` routes), `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
 `timed_out` or `busy`, for an answer without the RFCs also `saved` or `limited`, and for the corpus
 `listed` or `failed`), `late`, `error_code`, `error_detail` (the `error_string` of `query()` or
-`answer_without_rfcs`, or a bug's traceback), `answer_rejected`, `question` (at most its first 500
-characters), `question_chars`, and all seven `Timings` fields. A timed-out question gets a second
-line with `late` true when its thread finishes. For an answer without the RFCs `question` is the
-remembered one, or null for an unknown ID, and only the request that started the call has its
-figures or a late line.
+`answer_without_rfcs`, in which a provider's message is at most 300 characters and has `(question)`
+for an exact quote of the question, or a bug's types and frames), `answer_rejected`, `question`
+(null), `question_chars`, and all seven `Timings` fields. A timed-out question gets a second line
+with `late` true when its thread finishes. For an answer without the RFCs `question_chars` is the
+remembered question's, or null for an unknown ID, and only the request that started the call has its
+figures or a late line. With `--log-questions`, `question` holds at most the question's first 500
+characters, `error_detail` a bug's whole traceback, and provider messages aren't redacted; the two
+placeholders for the method and path stay.
 
 ### The web page (`web/`)
 
@@ -1497,7 +1523,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr, including when Ollama or the embedding model is unavailable |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` with each link and any ` [obsolete]` mark, and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
-| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--web-dir DIR`, a built page's directory holding `index.html`, served at `/` (default none); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range or a `--web-dir` without a page. `python -m rfc_qa.api` does the same |
+| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--web-dir DIR`, a built page's directory holding `index.html`, served at `/` (default none); `--no-docs`, to serve no `/docs` or `/redoc`; `--log-questions`, for local use, to log questions' text (default off); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range or a `--web-dir` without a page. `python -m rfc_qa.api` does the same |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory; `--answer-model PROVIDER:MODEL`, a hosted candidate from `CANDIDATES` at `anthropic`, `openai` or `google` | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
@@ -1524,6 +1550,7 @@ The `-m` scripts must be run from the repository root. The evaluation scripts al
 | `MISTRAL_API_KEY`, `DASHSCOPE_API_KEY`, `DEEPSEEK_API_KEY` | The API key of a hosted judge at `mistral`, `qwen` or `deepseek`, for `judge_answers judge`. Never written, printed or logged |
 | `RFC_QA_MISTRAL_BASE_URL`, `RFC_QA_DEEPSEEK_BASE_URL` | Replace the hosted judge's default address |
 | `ANTHROPIC_API_KEY` | Anthropic's API key, read by `query()` and `answer_without_rfcs` when `llm.provider` is `anthropic`, and by `score_answers` for the configured model or an `anthropic` candidate. Passed only to the SDK client, and never written, printed or logged |
+| `ANTHROPIC_LOG` | The Anthropic SDK's own log, which prints each request with the question. `rfc-serve` removes it unless given `--log-questions`. Other commands, and a program calling `create_app` itself, leave it to the SDK |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
 | `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 | `RFC_QA_IMAGE` | The image `tests/test_image.py` tests. Unset, those tests are skipped |
@@ -1718,6 +1745,17 @@ with `~` inside the home directory, and absolute otherwise, so committed files n
 - `configure_logging(verbosity) -> None`: shows the `rfc_qa` records on stderr, as described under
   Workflows.
 
+### `rfc_qa.provider_text`
+
+The one place a provider's error text is made fit to show.
+
+- `redacting(question)`: a context manager. Inside it, in that thread, `provider_text` replaces the
+  question quoted exactly: as sent, trimmed, with its whitespace collapsed, or escaped as JSON.
+  `None` replaces nothing.
+- `provider_text(text) -> str`: the text with the question replaced, then its whitespace collapsed,
+  then cut, in that order, so the cut can't split a quote before it's replaced.
+- `MESSAGE_LIMIT` (300) and `PLACEHOLDER` (`(question)`).
+
 ### `rfc_qa.embedding`
 
 The only code that calls Ollama's embedding API. Ingestion embeds chunks with it, and the retriever
@@ -1735,7 +1773,8 @@ embeds questions.
 - `embed(service, model, texts, num_ctx) -> list[list[float]]`: one `/api/embed` call with
   `truncate` false, returning one vector per text from `normalize`. Raises `EmbeddingRejectedError`
   when Ollama refuses the input, or counts as many tokens as the context for each text, and
-  `ModelUnavailableError` for an unreachable Ollama, a missing model or a malformed reply.
+  `ModelUnavailableError` for an unreachable Ollama, a missing model or a malformed reply. Ollama's
+  error text, here and in `model_digest`, goes through `provider_text`.
 - `normalize(vector) -> list[float]`: the vector at unit length, rounded to 32-bit floats.
 - `HEADING_LINE` (`line`) and `HEADING_TITLE` (`title`), in `HEADINGS`: how a chunk's heading is
   embedded.
@@ -1821,7 +1860,8 @@ All SQL in the project is in this module.
 - `read_chunks(path) -> list[Chunk]`: every chunk, in index order. Raises `IndexUnavailableError`
   like `read_metadata`. `compare_embeddings` uses it.
 - `search(path, query_text, limit=DEFAULT_LIMIT) -> list[SearchResult]`: up to `limit` results by
-  BM25, best first, or an empty list when nothing matches. Raises `IndexUnavailableError` if the
+  BM25, best first, or an empty list when nothing matches. Its debug line has the text's length,
+  never the text, which can be a visitor's question. Raises `IndexUnavailableError` if the
   index is missing or can't be read or searched.
 - `vector_search(path, vector, limit) -> list[SearchResult]`: up to `limit` chunks by cosine
   similarity to a unit-length `vector`, an exact scan with `sqlite-vec`'s `vec_distance_cosine`,
@@ -1881,7 +1921,8 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
   that should follow the schema. It raises `ModelUnavailableError` when the model can't be reached or
   refuses the request, and `ModelResponseError` when its reply can't be used.
 - `OllamaModel(settings)` (frozen dataclass): the `AnswerModel` for `llm.provider = "ollama"`, the
-  configured model through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`. One
+  configured model through Ollama's `/api/chat`. It rejects a prompt that reached `num_ctx`, and
+  passes Ollama's error text through `provider_text`. One
   private function makes its only network call, which tests replace. It is a `MemoryModel` too:
   `answer_plain` sends one user message with no `format`, and sets `cut_off` when `done_reason` is
   `length`.
@@ -1913,14 +1954,17 @@ query never load it.
 - `AnthropicSettings` (frozen dataclass): `[llm.anthropic]`: `model: str`, `effort: str`,
   `timeout_seconds: float`, `chars_per_token: float` and `max_prompt_tokens: int`.
 - `AnthropicModel(settings, api_key)`: builds the client through one private function, the only way
-  to Anthropic, which tests replace, with `max_retries=MAX_RETRIES` (2) and the configured timeout. `request(messages,
-  schema, max_tokens) -> dict` gives the keyword arguments of a query's one `messages.create` call: the
-  model, `max_tokens`, the system prompt, the user message, `thinking: {type: disabled}` and
-  `output_config` with the effort and the strict answer schema as `json_schema`, with no temperature.
-  It is the request `scripts/answer_models.py` sent `claude-haiku-5-5` in the comparison, which a
-  test checks. `answer` returns a `ModelReply` with the joined text blocks, `usage.input_tokens` and
-  `usage.output_tokens`, the call's wall time and no load time, and keeps `response.model` as
-  `version`. `repr` names only the model.
+  to Anthropic, which tests replace, with `max_retries=MAX_RETRIES` (2), the configured timeout, and
+  the SDK's default connections with a response hook: an error that asks for a wait of more than
+  `MAX_RETRY_WAIT_SECONDS` (8.0) gets `x-should-retry: false`, which the SDK obeys. Those
+  connections are closed when the client is garbage collected, since the SDK closes only those it
+  made itself. `request(messages, schema, max_tokens) -> dict` gives the keyword arguments of a
+  query's one `messages.create` call: the model, `max_tokens`, the system prompt, the user message,
+  `thinking: {type: disabled}` and `output_config` with the effort and the strict answer schema as
+  `json_schema`, with no temperature. It is the request `scripts/answer_models.py` sent
+  `claude-haiku-5-5` in the comparison, which a test checks. `answer` returns a `ModelReply` with
+  the joined text blocks, `usage.input_tokens` and `usage.output_tokens`, the call's wall time and
+  no load time, and keeps `response.model` as `version`. `repr` names only the model.
 - `plain_request(question, max_tokens) -> dict` gives the arguments of the call for an answer without
   the RFCs: the same model, thinking and effort, and one user message, with no system prompt and no
   schema. `answer_plain` sends it, and returns a `PlainReply` with `cut_off` for a stop at
@@ -1929,16 +1973,21 @@ query never load it.
   text, raises `ModelResponseError`.
   A 401 or 403 raises `ModelUnavailableError` naming `ANTHROPIC_API_KEY`; a 404, or a 400 whose
   message names the model, names the model; a timeout, a dropped connection, 408, 409, 429 or 5xx,
-  which the SDK has already retried, says it didn't answer after three tries; any other status says
+  after the SDK's retries, says it didn't answer, after how many tries it really made, and the wait
+  Anthropic asked for when that was too long; any other status says
   the request was refused. Each is raised `from None`, so the SDK's exception and its request aren't
-  chained, and each provider message is passed through `redact` and cut to 300 characters.
+  chained, and each provider message is passed through `redact` and `provider_text`.
+- `wait_asked(headers) -> float`: the longest wait a reply's `retry-after-ms` or `Retry-After` asks
+  for, in seconds, 0 for none, and infinity for a date too large to convert.
 - `strict_schema(schema)`, `redact(text, api_key)`, `ANTHROPIC_API_KEY_ENV`, `EFFORTS` (`low`,
-  `medium`, `high`, the levels at which Haiku 5.5 accepts thinking off) and `MAX_RETRIES`.
+  `medium`, `high`, the levels at which Haiku 5.5 accepts thinking off), `MAX_RETRIES` and
+  `MAX_RETRY_WAIT_SECONDS`.
 
 ### `rfc_qa.api`
 
 - `create_app(config_dir=None, data_dir=None, answer_model=None, timeout_seconds=None,
-  max_in_flight=None, memory_answers=None, memory_model=None, web_dir=None) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
+  max_in_flight=None, memory_answers=None, memory_model=None, web_dir=None, log_questions=False,
+  api_docs=True) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
   importing `rfc_qa.api` doesn't need FastAPI.
 - `main(argv=None) -> int`: the `rfc-serve` command, from `rfc_qa.api.command`.
 
@@ -1947,13 +1996,25 @@ query never load it.
 - `create_app(...) -> FastAPI`: as above; each limit defaults to `rfc_qa.api.limits`'s, and one out
   of range raises `ValueError`. `memory_answers` is a whole number of 0 or more, and `memory_model`
   a `MemoryModel` that answers in place of the configured one. `web_dir`, a path or `None`, is a
-  built page's directory, checked with `check_page_dir`, which raises `ValueError`.
-- `BodyCap`: the ASGI middleware that turns away an oversized `/api` POST body.
+  built page's directory, checked with `check_page_dir`, which raises `ValueError`. `log_questions`
+  and `api_docs` are what `--log-questions` and the absence of `--no-docs` set.
+- `LogSettings(questions=False, compares=False)` (frozen dataclass): what the log may hold, and
+  whether the route for answers without the RFCs exists. `path(scope)` and `method(scope)` give the
+  known value or `UNKNOWN_PATH` or `OTHER_METHOD`, `question(question)` the text or `None`, and
+  `bug(exc)` a bug as types and frames, at most `MAX_CHAINED_BUGS` (8) exceptions of
+  `MAX_BUG_FRAMES` (50) frames each, or whole when questions are logged.
+- `ContainBugs(app, log)`: the outermost ASGI middleware, which logs and answers a bug nothing else
+  caught, without raising it again.
+- `BodyCap(app, log)`: the ASGI middleware that turns away an oversized `/api` POST body.
 - `new_request_id() -> str`: 32 lowercase hexadecimal characters, from `uuid4`.
 - `outcome(response) -> str`: `answered`, `declined`, `rejected` or `failed` for a `QueryResponse`.
-- `log_request(request_id, request, status, outcome, *, question, response=None, timings=None,
-  error_code=None, error_detail=None, late=False) -> None`: writes one request log line; a `response`
-  supplies the timings, error code and detail.
+- `log_request(log, request_id, scope, status, outcome, *, question, response=None, timings=None,
+  error_code=None, error_detail=None, late=False) -> None`: writes one request log line, as far as
+  the `LogSettings` `log` allows; a `response` supplies the timings, error code and detail.
+- `log_bug(log, request_id, scope, status, detail, *, question=None, late=False) -> None`: a bug's
+  line, its only record.
+- `bug_response(request_id, scope) -> JSONResponse`: a bug's 500, the error body under `/api` and
+  FastAPI's own body elsewhere.
 - `memory_error_response(request_id, status, code, message, **headers) -> JSONResponse` and
   `memory_answer_response(request_id, query_id, result) -> JSONResponse`: the bodies of the route
   for answers without the RFCs.
@@ -1971,7 +2032,9 @@ query never load it.
   `ErrorDetail`, `MemoryAnswerBody`, `MemoryErrorBody`, `MemoryErrorDetail` and `Readiness`; the
   types `ErrorCode` and `MemoryErrorCode`, which adds the two codes only that route uses; `QUERY_ERRORS`, each `QueryErrorCode`'s status
   and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
-  `READINESS_CHECKS`; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
+  `READINESS_CHECKS`; `QUERY_ROUTE`, `CORPUS_ROUTE` and `MEMORY_PATH`, the paths the log keeps;
+  `STANDARD_METHODS`, the methods it keeps; `OLD_HEALTH_PATHS` and `API_PAGES`, the names the page
+  refuses; and `REQUEST_LOGGER`, `"rfc_qa.api.requests"`.
 
 ### `rfc_qa.api.page`
 
@@ -1979,11 +2042,13 @@ Imported only by `rfc_qa.api.app`, as it needs Starlette.
 
 - `CONTENT_SECURITY_POLICY`: `default-src 'self'; img-src 'self' data:; object-src 'none';
   base-uri 'none'; form-action 'self'; frame-ancestors 'none'`.
-- `PageFiles(StaticFiles)`: `get_response(path, scope)` adds the policy and `nosniff` to each
-  response, and `Cache-Control: no-cache` to `index.html` or a path ending in `/`.
+- `PageFiles(directory, removed=())`, a `StaticFiles` with `html=True`: `get_response(path, scope)`
+  raises a 404 for a name in `removed` or a path under one, and otherwise adds the policy and
+  `nosniff` to each response, and `Cache-Control: no-cache` to `index.html` or a path ending in `/`.
 - `PageMount(Mount)`: `matches(scope)` returns `Match.NONE` for `/api` and every path under it, and
   otherwise matches as a mount does.
-- `page_mount(directory) -> PageMount`: the mount at `/` around a `PageFiles(directory, html=True)`.
+- `page_mount(directory, removed=()) -> PageMount`: the mount at `/` around a
+  `PageFiles(directory, removed)`.
 - `check_page_dir`, re-exported from `rfc_qa.api.command`.
 
 ### `rfc_qa.api.recent`
@@ -1995,7 +2060,7 @@ Needs no FastAPI. Only the event loop uses it, so it has no lock.
   which doesn't extend it; `calls`, the calls started; `limit`; `used_up`; and its length, the
   answers remembered.
 - `RecentAnswer` (dataclass): `question`, `expiry`, the timer, `saved: MemoryAnswer | None` and
-  `task`, the call in flight.
+  `task`, the call in flight, whose result is the answer or its bug as text.
 
 ### `rfc_qa.api.limits`
 
@@ -2003,11 +2068,13 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
 
 - Constants: `QUESTION_MAX_CHARS` (500), `MAX_BODY_BYTES` (16,384), `DEFAULT_TIMEOUT_SECONDS`
   (30.0), `DEFAULT_MAX_IN_FLIGHT` (8), `MAX_IN_FLIGHT_LIMIT` (32), `RETRY_AFTER_SECONDS` (5),
-  `DEFAULT_MEMORY_ANSWERS` (0), `MEMORY_TTL_SECONDS` (900.0), `MEMORY_MAX_REMEMBERED` (1,000), and
-  `SDK_INITIAL_RETRY_DELAY` and `SDK_MAX_RETRY_DELAY`, the Anthropic SDK's own waits between tries.
+  `DEFAULT_MEMORY_ANSWERS` (0), `MEMORY_TTL_SECONDS` (900.0) and `MEMORY_MAX_REMEMBERED` (1,000).
 - `slot_bound_seconds(config) -> float`: the longest a question can hold its slot under a
-  `QueryConfig`: two Ollama calls, then the answer model's tries and the SDK's waits between them.
-- `bound_line(config) -> str`: the startup line stating it.
+  `QueryConfig`: two Ollama calls, then the answer model's tries and a wait of
+  `MAX_RETRY_WAIT_SECONDS` before each retry: 436 seconds with the packaged settings. It holds if
+  each call ends within its timeout, which limits each wait on a connection rather than the whole
+  call, and for the configuration read at startup.
+- `bound_line(config) -> str`: the startup line stating it, with that condition.
 
 ### `rfc_qa.api.command`
 
@@ -2042,7 +2109,7 @@ Besides the public API above:
 - `passage_tokens(max_chunk_chars, chars_per_token) -> int`: the tokens the budget check counts for
   each passage, rounded up.
 - `budget_error(config, max_chunk_chars) -> str | None`: why the configuration doesn't fit its prompt
-  budget with an index of that chunk size, or `None`. `query()` and `/readyz` both call it.
+  budget with an index of that chunk size, or `None`. `query()` and `/ready` both call it.
 - `configured_model(config, environ=None) -> AnthropicModel | OllamaModel`, each both an
   `AnswerModel` and a `MemoryModel`: the configured provider's step, sending
   nothing: `OllamaModel(config.model)`, or `AnthropicModel(config.anthropic, key)` with the key from
@@ -2390,7 +2457,7 @@ The image's entry point, run as `python3 container_entrypoint.py`.
 - `Supervisor`: the steps of [Building and running the image](#building-and-running-the-image), as
   `run`, `start_ollama`, `load_model`, `start_server`, `serve`, `stop`, `reap` and `on_signal`.
 - `server_command(web_dir, data_dir) -> list[str]`: `rfc-serve` on `0.0.0.0:8000` with the page,
-  the data directory and `--memory-answers 0`.
+  the data directory, `--memory-answers 0` and `--no-docs`, and never `--log-questions`.
 - `cgroup_quota(root) -> float | None`, `cpu_limit(affinity, quota) -> int` and
   `thread_count(limit, machine_cpus) -> int | None`: the CPU limit and the threads Ollama gets.
 - `ollama_environment(environ, host, threads) -> dict[str, str]`: Ollama's environment.
@@ -2490,8 +2557,9 @@ a message for each failed check, and 2 with the usage when it isn't given five a
 | A question the passages answer only in part is answered in part, with the part they don't answer said in the answer's prose. The prompt asks for it, and neither the answer schema nor `QueryResponse` has a field for it | Haiku 5.5 declined such questions whenever the missing part was their main point. With the new prompt, 14 of 16 `partial` questions state their gap, against 10, chosen by a bar fixed beforehand over three runs per setting, with out-of-corpus declines and key facts as guards. Prose changes nothing for callers, and the judge already scores it | Callers don't need the unanswered part apart from the answer, and the prompt, measured only on `claude-haiku-5-5`, works the same way for the Ollama model. The partial rule doesn't ask for citations, and Haiku cites partial answers anyway, so none is rejected | New | - | [answer-partial-questions design](openspec/changes/archive/2026-12-14-answer-partial-questions/design.md) |
 | `rfc-serve`'s API calls `query()` unchanged, and sends a failure as a status, the error code's name and one fixed message per code, with `query()`'s detailed message only in the request log under the request's ID | One code path answers the commands, the library and the API, so the scores describe what a visitor gets. A detailed message can name paths, configuration and a provider's reply | `QueryResponse` keeps carrying everything a page needs, and a fixed message per code is enough for a visitor to act on | Review needed: an optional route now calls the model without `query()` | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | The API is built on FastAPI and served by uvicorn, both in an optional `api` extra; `rfc-serve` is installed either way and imports them only when it runs | FastAPI validates requests and publishes the OpenAPI schema from the same Pydantic models, and Pydantic already comes with `anthropic`. The extra keeps a plain install, and the other commands, free of a web server | The web UI and Docker steps install the extra, and FastAPI's default pool of 40 worker threads stays larger than the 32 questions `rfc-serve` allows at once | Review needed: `GET /api/corpus` now reads the index in a worker thread without a slot, so corpus reads, which have no cap, share the threads beyond the 32 slots with the readiness checks | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
-| Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
-| The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | New | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | Review needed: a `Retry-After` over 8 s is no longer waited, so the bound no longer assumes short waits and is now 436 s; it still assumes each call ends within its timeout, which a trickling reply can outlast | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | Superseded by [harden-server](openspec/changes/harden-server/design.md) | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| `rfc-serve` logs no question's text unless started with `--log-questions`: a question's length, placeholders for a typed path or method, a bug as types and frames, and a provider's message cut to 300 characters with an exact quote of the question replaced | A public link's log would otherwise keep what visitors type, and the path, the method, bug messages and debug logs carried it to the output besides the question field. A provider's message is kept, since only it tells a spent budget from a bad request | No provider's error paraphrases or quotes part of a question, abuse can be handled from volume and cost without its content, and bugs can be found from types and frames | New | - | [harden-server design](openspec/changes/harden-server/design.md) |
 | A baseline is three answer runs reported by their medians, with retrieval scored once and checked against each run's ranks, and only the judge's `contradicted` verdicts checked by hand; it is compared with the previous baseline on the questions and facts both golden sets share, worked out by `scripts/compare_baselines.py` from committed files | Haiku's run-to-run variation, about 10% of facts stated, needs more than one run, and three is the least that gives a median. The audit found the judge's bias in `contradicted` verdicts, and calibration measured the rest; a full sheet would be about 245 entries a run against 4 to 7 contradicted facts. Every figure can be checked by running one command | Retrieval stays deterministic for a given index and embedding model, the judge's `stated` and `missing` verdicts on Haiku's answers stay as reliable as calibration on `llama3.2`'s answers measured, and three runs aren't too noisy to compare | New | - | [record-baseline-v0-5-0 design](openspec/changes/archive/2026-12-14-record-baseline-v0-5-0/design.md) |
 | A citation's link follows a rule from its RFC and section numbers and isn't stored, and its `obsolete` mark is the index's corpus-only status, read before the model is called | No rebuild, download or check at query time, and a fix to the rule needs no new index. 3,077 of the 3,264 sections open at the section, and the rest at the top of the document. The mark agrees with what status-aware ranking uses, and a failed read costs no paid call | The RFC Editor keeps `rfc<n>.html` and its `section-` and `appendix-` anchors, and the corpus holds the replacement of each obsolete RFC in it | New | - | [add-citation-links design](openspec/changes/archive/2026-12-15-add-citation-links/design.md) |
 | An answer without the RFCs has its own path, `answer_without_rfcs` and an API route that is off unless `rfc-serve --memory-answers N` turns it on, with found answers' questions and the count of at most N calls kept in the server process's memory | `query()` and what it sends stay as measured, removing the feature is deleting code, and the limit is exact without storage. One number is both the switch and the limit, and can't change while the server runs | One server process, a server that isn't public, and answers that are for information only. To be decided by step 6: ship or disable it | New | - | [add-answer-without-rfcs design](openspec/changes/archive/2026-12-15-add-answer-without-rfcs/design.md) |

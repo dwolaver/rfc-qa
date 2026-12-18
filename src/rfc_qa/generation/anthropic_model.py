@@ -6,28 +6,38 @@ without the RFCs has a second request, the same settings with the question alone
 and no schema. The key comes from ``ANTHROPIC_API_KEY`` and never appears in a message, a log record
 or a ``repr``.
 
+The SDK does the retries, except that a wait of more than ``MAX_RETRY_WAIT_SECONDS`` that Anthropic
+asks for isn't waited: the question fails at once instead of holding on for it.
+
 The SDK takes over a second to import, so it's imported only when a client is built. Choosing the
 Ollama provider, or searching, never loads it.
 """
 
+import contextlib
+import email.utils
+import math
 import time
+import weakref
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError
 from rfc_qa.generation.answer_generator import ModelReply, PlainReply
+from rfc_qa.provider_text import MESSAGE_LIMIT, provider_text
 
 ANTHROPIC_API_KEY_ENV = "ANTHROPIC_API_KEY"
 
 # Effort levels at which Claude Haiku 5.5 accepts thinking turned off.
 EFFORTS = ("low", "medium", "high")
 
-# The SDK's own retries, after the first try. It waits longer each time and honours retry-after.
+# The SDK's own retries, after the first try. It waits longer each time, or as long as retry-after
+# asks up to the longest wait.
 MAX_RETRIES = 2
 
-# Provider messages are cut to this many characters.
-_MESSAGE_LIMIT = 300
+# The longest wait between tries, in seconds, which is also the SDK's longest wait of its own. When
+# Anthropic asks for more, it isn't asked again.
+MAX_RETRY_WAIT_SECONDS = 8.0
 
 
 @dataclass(frozen=True)
@@ -53,11 +63,52 @@ def redact(text: str, api_key: str) -> str:
     return text.replace(api_key, "***") if api_key else text
 
 
+def wait_asked(headers: Mapping[str, str]) -> float:
+    """The longest wait a reply's headers ask for, in seconds: 0 when they ask for none that can be
+    read, and infinity for a date too large to convert, which the SDK can't handle."""
+    waits = [0.0]
+    with contextlib.suppress(ValueError):
+        waits.append(float(headers.get("retry-after-ms", "")) / 1000)
+    value = headers.get("retry-after", "")
+    try:
+        waits.append(float(value))
+    except ValueError:
+        try:
+            date = email.utils.parsedate_tz(value)
+            if date is not None:
+                waits.append(email.utils.mktime_tz(date) - time.time())
+        except (OverflowError, ValueError):
+            waits.append(math.inf)
+    return max(wait for wait in waits if not math.isnan(wait))
+
+
+def _refuse_long_wait(response: Any) -> None:
+    """The client's response hook: an error that asks for too long a wait isn't retried. The SDK
+    obeys this header before anything else."""
+    if response.status_code >= 400 and wait_asked(response.headers) > MAX_RETRY_WAIT_SECONDS:
+        response.headers["x-should-retry"] = "false"
+
+
 def _client(api_key: str, timeout_seconds: float) -> Any:
     """The SDK client. This is the only way to Anthropic, so tests replace it."""
     import anthropic  # imported here because it is slow to load
 
-    return anthropic.Anthropic(api_key=api_key, max_retries=MAX_RETRIES, timeout=timeout_seconds)
+    connections = anthropic.DefaultHttpxClient(event_hooks={"response": [_refuse_long_wait]})
+    client = anthropic.Anthropic(
+        api_key=api_key, max_retries=MAX_RETRIES, timeout=timeout_seconds, http_client=connections
+    )
+    # A client is built for each question, and the SDK closes only the connections it made itself.
+    weakref.finalize(client, connections.close)
+    return client
+
+
+def _after_tries(request: Any) -> str:
+    """How many tries ``request`` ended, as a phrase, or nothing when the SDK didn't record it."""
+    retries = request.headers.get("x-stainless-retry-count", "")
+    if not retries.isdigit():
+        return ""
+    tries = int(retries) + 1
+    return f" after {tries} {'try' if tries == 1 else 'tries'}"
 
 
 def _count(value: object) -> int | None:
@@ -157,22 +208,22 @@ class AnthropicModel:
         )
 
     def clean(self, text: object) -> str:
-        """``text`` fit to show: on one line, without the key and at most 300 characters."""
-        return redact(" ".join(str(text).split()), self._api_key)[:_MESSAGE_LIMIT]
+        """``text`` fit to show, as :func:`~rfc_qa.provider_text.provider_text` makes it, and without
+        the key."""
+        return provider_text(redact(str(text), self._api_key))
 
     def _failure(self, exc: Exception) -> ModelUnavailableError | None:
         """The failure ``exc`` means, or ``None`` when it isn't Anthropic's, which is then raised as is."""
         import anthropic  # loaded already, by the client
 
-        tries = MAX_RETRIES + 1
         if isinstance(exc, anthropic.APITimeoutError):
             return ModelUnavailableError(
-                f"Anthropic didn't answer after {tries} tries. The last problem: no reply within "
+                f"Anthropic didn't answer{_after_tries(exc.request)}. The last problem: no reply within "
                 f"{self.settings.timeout_seconds:g} seconds (llm.anthropic.timeout_seconds)."
             )
         if isinstance(exc, anthropic.APIConnectionError):
             return ModelUnavailableError(
-                f"Anthropic didn't answer after {tries} tries. The last problem: can't connect "
+                f"Anthropic didn't answer{_after_tries(exc.request)}. The last problem: can't connect "
                 f"({type(exc).__name__}: {self.clean(exc)})."
             )
         if not isinstance(exc, anthropic.APIStatusError):
@@ -183,12 +234,22 @@ class AnthropicModel:
             return ModelUnavailableError(
                 f"Anthropic refused the key in {ANTHROPIC_API_KEY_ENV} (HTTP {status}): {message}"
             )
-        if status == 404 or (status == 400 and "model" in message.lower()):
+        # The words as they came: a question that's replaced mustn't change what the failure is.
+        said = " ".join(str(exc.message).split())[:MESSAGE_LIMIT].lower()
+        if status == 404 or (status == 400 and "model" in said):
             return ModelUnavailableError(
                 f"Anthropic doesn't have the model {self.settings.model!r} (HTTP {status}): {message}"
             )
         if status in (408, 409, 429) or status >= 500:
+            wait, asked = wait_asked(exc.response.headers), ""
+            if wait > MAX_RETRY_WAIT_SECONDS:
+                shown = float(math.ceil(wait)) if math.isfinite(wait) else wait
+                asked = (
+                    f" It asked for a wait of {shown:g} seconds, "
+                    f"more than the {MAX_RETRY_WAIT_SECONDS:g} allowed."
+                )
             return ModelUnavailableError(
-                f"Anthropic didn't answer after {tries} tries. The last problem: HTTP {status}: {message}"
+                f"Anthropic didn't answer{_after_tries(exc.response.request)}.{asked} "
+                f"The last problem: HTTP {status}: {message}"
             )
         return ModelUnavailableError(f"Anthropic refused the request with HTTP {status}: {message}")

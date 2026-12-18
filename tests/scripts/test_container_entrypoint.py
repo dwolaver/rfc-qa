@@ -446,3 +446,9 @@ def test_stop_while_reading_the_index_exits_0_without_starting_anything(
     )
     assert entrypoint.supervise(settings, environ={}) == 0
     assert not marker.exists()
+
+
+def test_the_server_runs_without_the_apis_pages_and_logs_no_question():
+    command = entrypoint.server_command()
+    assert "--no-docs" in command
+    assert "--log-questions" not in command

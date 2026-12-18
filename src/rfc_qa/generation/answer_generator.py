@@ -22,6 +22,7 @@ import requests
 
 from rfc_qa.chunk import Chunk
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError
+from rfc_qa.provider_text import provider_text
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,9 @@ def _ollama_error(response: requests.Response) -> str:
     except ValueError:
         return response.text
     error = body.get("error", "") if isinstance(body, dict) else ""
-    return error if isinstance(error, str) else str(error)
+    # An error that isn't text as JSON, not as Python writes it, so that a quote in it is one that
+    # provider_text() recognizes.
+    return error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
 
 
 def _int_or_none(value: object) -> int | None:
@@ -258,7 +261,7 @@ class OllamaModel:
             )
         if response.status_code != 200:
             raise ModelUnavailableError(
-                f"Ollama returned HTTP {response.status_code}: {_ollama_error(response)}"
+                f"Ollama returned HTTP {response.status_code}: {provider_text(_ollama_error(response))}"
             )
         try:
             payload = response.json()

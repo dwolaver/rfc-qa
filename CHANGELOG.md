@@ -10,11 +10,40 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `rfc-serve --no-docs`, which turns off the API's pages at `/docs` and `/redoc` and keeps
+  `/openapi.json`. The image now sets it.
+- `rfc-serve --log-questions`, for local use, which puts questions' text, bugs' whole tracebacks and
+  providers' messages as they came back in the log, and leaves `ANTHROPIC_LOG` to the SDK. The image
+  never sets it.
+
 ### Changed
 
+- **Breaking:** `/healthz` is now `/health` and `/readyz` is `/ready`, and the old paths return 404,
+  even if the page's directory has a file of that name. Change any probe or script that asks at the
+  old paths.
+- **Breaking:** the request log's `question` is `null`, and `question_chars` still has its length.
+  Its `path` is `(unknown)` and its `method` `(other)` unless the API knows them, and a bug is
+  logged as types and frames without messages, only in the request log. Read `question_chars`, or
+  start the server with `--log-questions` where you need the text or whole tracebacks.
+- A retry wait of more than 8 seconds that Anthropic asks for isn't waited: the question fails at
+  once, in `rfc-serve`, `rfc-query` and scoring alike. The bound `rfc-serve` states at startup is
+  436 seconds with the packaged settings, from 421.5, and now states its condition.
+- Ollama's error messages are cut to 300 characters, as Anthropic's are, and with `-vv` a keyword
+  search logs the length of its text in place of the text.
 - The [roadmap](docs/roadmap.md#step-8-cloud--cd) scopes step 8: a public service on Google Cloud
   Run that answers questions from the US only, with a monthly budget and an end date of 2027-12-31
   at the latest, and a deploy to Azure Container Apps that is tested and torn down at each release.
+
+### Fixed
+
+- A long `Retry-After` from Anthropic held a question's slot for as long as it asked, however long
+  that was, and a failure claimed three tries when fewer were made.
+- A question's text could reach the server's output other than as the log's `question`: in a typed
+  path or method, a bug's message as the request log, asyncio or uvicorn printed it, a provider's
+  error, a search's debug line, or the Anthropic SDK's own log. Unless `--log-questions` is given
+  none holds it now, except where a provider's error paraphrases or quotes part of a question.
 
 ## [0.7.0] - 2026-12-17
 

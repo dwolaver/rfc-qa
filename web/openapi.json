@@ -681,10 +681,10 @@
         "summary": "Ask Without Rfcs"
       }
     },
-    "/healthz": {
+    "/health": {
       "get": {
         "description": "The process is up. Checks nothing else, and never needs a worker thread.",
-        "operationId": "healthz_healthz_get",
+        "operationId": "health_health_get",
         "responses": {
           "200": {
             "content": {
@@ -693,7 +693,7 @@
                   "additionalProperties": {
                     "type": "string"
                   },
-                  "title": "Response Healthz Healthz Get",
+                  "title": "Response Health Health Get",
                   "type": "object"
                 }
               }
@@ -701,13 +701,13 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Healthz"
+        "summary": "Health"
       }
     },
-    "/readyz": {
+    "/ready": {
       "get": {
         "description": "Whether the server can answer a question now. Never calls a paid provider, and answers\nwithin the same deadline as a question.",
-        "operationId": "readyz_readyz_get",
+        "operationId": "ready_ready_get",
         "responses": {
           "200": {
             "content": {
@@ -730,7 +730,7 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Readyz"
+        "summary": "Ready"
       }
     }
   }

@@ -74,7 +74,8 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 
 
 def server_command(web_dir: str = WEB_DIR, data_dir: str = DATA_DIR) -> list[str]:
-    """The server: on every address in the container, with the page, and answers without the RFCs off."""
+    """The server: on every address in the container, with the page, and with the API's pages and
+    answers without the RFCs off. It never passes --log-questions, so no question's text is logged."""
     return [
         "rfc-serve",
         "--host",
@@ -87,6 +88,7 @@ def server_command(web_dir: str = WEB_DIR, data_dir: str = DATA_DIR) -> list[str
         data_dir,
         "--memory-answers",
         "0",
+        "--no-docs",
     ]
 
 

@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 import subprocess
 import sys
 
@@ -94,3 +95,37 @@ def test_records_are_written_to_stderr_as_one_line(capsys):
     captured = capsys.readouterr()
     assert captured.err == "DEBUG rfc_qa.paths: Data directory '/srv/data' (from default)\n"
     assert captured.out == ""
+
+
+# --- The SDK's log under rfc-serve ---
+
+
+def test_importing_the_command_and_the_app_doesnt_import_the_sdk():
+    # rfc-serve removes ANTHROPIC_LOG after this, and the SDK reads it when it's imported.
+    code = "import sys, rfc_qa.api.command, rfc_qa.api.app; print('anthropic' in sys.modules)"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert result.stdout == "False\n"
+
+
+@pytest.mark.parametrize(("flags", "left"), [([], None), (["--log-questions"], "debug")])
+def test_rfc_serve_leaves_the_sdks_log_only_when_questions_are_logged(tmp_path, flags, left):
+    code = (
+        "import os, sys, uvicorn\n"
+        "def run(app, **options):\n"
+        "    import anthropic\n"
+        "    import logging\n"
+        "    print(os.environ.get('ANTHROPIC_LOG'), logging.getLogger('anthropic').level)\n"
+        "uvicorn.run = run\n"
+        "from rfc_qa.api import main\n"
+        "sys.exit(main(sys.argv[1:]))\n"
+    )
+    env = {**os.environ, "ANTHROPIC_LOG": "debug"}
+    result = subprocess.run(
+        [sys.executable, "-c", code, "--data-dir", str(tmp_path), *flags],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    level = logging.DEBUG if left else logging.NOTSET
+    assert result.stdout == f"{left} {level}\n"

@@ -230,7 +230,7 @@ def test_serve_needs_its_extra_then_answers_from_the_installed_package(install):
         deadline = time.monotonic() + 60
         while True:
             try:
-                status, body = _request(base + "/healthz")
+                status, body = _request(base + "/health")
                 break
             except urllib.error.URLError:
                 assert server.poll() is None, log.read_text(encoding="utf-8")

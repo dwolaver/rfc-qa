@@ -124,13 +124,21 @@ comfortably: an embedding took about 50 ms. Ollama with the model loaded uses ab
 
 The image declares no `HEALTHCHECK`, since each platform sets its own. Use the API's:
 
-- `GET /healthz` returns 200 once the server is up, which is only after the model is loaded.
-- `GET /readyz` returns 200 when a question can be answered, and 503 when it can't, for example
+- `GET /health` returns 200 once the server is up, which is only after the model is loaded.
+- `GET /ready` returns 200 when a question can be answered, and 503 when it can't, for example
   without a key.
 
 [The HTTP API](api.md) describes both. The container's log is the server's request log, unchanged,
 and from Ollama only warnings, errors and its thread count. If Ollama fails, the log also shows its
 last 20 lines of error output.
+
+## What's public and what's logged
+
+- **No API pages.** The supervisor starts the server with `--no-docs`, so `/docs` and `/redoc` are
+  404. `/openapi.json` is still served.
+- **No question text.** The server runs without `--log-questions`, so its log holds each question's
+  length and not its text, and `ANTHROPIC_LOG` has no effect on it. [Questions in the
+  log](api.md#questions-in-the-log) says what stays possible.
 
 ## Testing the image
 

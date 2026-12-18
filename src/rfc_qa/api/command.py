@@ -118,6 +118,20 @@ def build_parser() -> argparse.ArgumentParser:
         "By default no page is served.",
     )
     parser.add_argument(
+        "--no-docs",
+        dest="api_docs",
+        action="store_false",
+        help="Don't serve the API's pages at /docs and /redoc, which load scripts from other sites. "
+        "/openapi.json is still served. By default they're served.",
+    )
+    parser.add_argument(
+        "--log-questions",
+        action="store_true",
+        help="For local use: log each question's text, bugs' whole tracebacks and providers' messages as "
+        "they came, and leave ANTHROPIC_LOG to the SDK. By default the server's output holds no "
+        "question's text.",
+    )
+    parser.add_argument(
         "--config-dir",
         help=f"Directory holding {paths.QUERY_CONFIG_FILE}. Defaults to ${paths.CONFIG_DIR_ENV}, then the "
         "packaged defaults.",
@@ -151,6 +165,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Console entry point: serve the API until stopped, and return an exit code."""
     args = build_parser().parse_args(argv)
     configure_logging(args.verbose)
+    if not args.log_questions:
+        # The SDK's own log prints each request's body. It reads this when it's imported, which is at
+        # the first question, so removing it here is early enough.
+        os.environ.pop("ANTHROPIC_LOG", None)
 
     try:
         import uvicorn
@@ -183,6 +201,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         max_in_flight=args.max_in_flight,
         memory_answers=args.memory_answers,
         web_dir=args.web_dir,
+        log_questions=args.log_questions,
+        api_docs=args.api_docs,
     )
     uvicorn.run(app, host=args.host, port=args.port, access_log=False)
     return 0

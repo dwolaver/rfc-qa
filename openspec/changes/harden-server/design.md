@@ -75,6 +75,10 @@ read leaves the SDK's backoff, which is at most 8 seconds.
 `DefaultHttpxClient` keeps the SDK's keepalive, proxy and redirect defaults. The hook uses only the
 SDK's public client and the header it documents in its own retry code.
 
+*Found in apply:* the SDK closes only the connections it made itself, and a client is built for each
+question. So `AnthropicModel` closes the ones it passes in when its client is garbage collected,
+with `weakref.finalize`.
+
 Eight seconds: a limit of 10 requests a minute refills about every 6 (inferred: Anthropic's real
 header hasn't been seen), it's the SDK's own longest backoff, and two such waits with the slowest
 answer found in the evaluation runs (4.4 s) fit in the 30 second deadline.
@@ -132,6 +136,10 @@ library code that knows nothing of the server.
 A known path is `/api/query`, `/api/corpus` or, while answers without the RFCs are on, their route
 with an ID of 32 lowercase hexadecimal characters.
 
+*Found in apply:* the path is judged as the ASGI scope has it, decoded, and not as
+`request.url.path`, which ends at a decoded `?` or `#` and made a typed path look like a known
+one.
+
 `rfc-serve` removes `ANTHROPIC_LOG` itself, so that the rule holds outside the container too. The
 SDK is imported lazily, later than that, and a test keeps it so.
 
@@ -155,6 +163,10 @@ Cleaning `error_detail` isn't enough, because asyncio and uvicorn log exceptions
 - **The format:** each exception in the cause and context chain as its type and its frames' file,
   line, function and source line, without calling `str()` on it, with the chain's length bounded.
 
+*Found in apply:* a bug in the corpus read or the readiness checks that ends after their deadline
+would leave no record at all, now that nothing else prints it. Each writes a late line. The
+readiness checks are shared, so only the probe that started them writes theirs.
+
 ### 6. Redact a provider's message where it's made
 
 A provider's message is cut to 300 characters before the app sees it, so replacing the question
@@ -166,6 +178,9 @@ The question comes from a context variable that the app's worker wrapper sets wh
 off. Outside the server it's unset, and only the whitespace and the cut apply. It matches the
 question as sent, trimmed, with its whitespace collapsed and JSON-escaped, at word boundaries, so a
 one-word question doesn't garble other words.
+
+*Found in apply:* an error from Ollama's chat that isn't text is written as JSON, where it was
+written as Python shows it, so that a quote in it is escaped in a way the pattern recognizes.
 
 *Alternative:* passing the question through `query()` and each model's interface for a logging
 concern.
@@ -195,6 +210,10 @@ Removing a route isn't enough, because the page's mount at `/` then serves a fil
 than in the mount's match also catches `//docs`, `/./healthz` and `/x/../redoc`, which normalize to
 those files. A prototype returned 404 for each, for colliding files and directories, and still
 served the index.
+
+*Found in apply:* that prototype still served `docs` through `/../<page folder>/docs`, which leaves
+the directory and comes back. So the first segment is taken from the path's position relative to the
+directory, which catches that too.
 
 *Alternative:* narrow the specs to "no route", and let the page's files answer. A stale probe could
 then get 200 from a file.

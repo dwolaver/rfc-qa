@@ -135,6 +135,11 @@ An Anthropic model's key must be set. If any of these fails, it asks nothing and
 index or the configuration stops working partway, the run stops with status 1. Otherwise it exits
 with status 0, whatever the scores.
 
+The configured Anthropic model is asked as a query asks it, with up to 3 tries and waits between
+them of at most 8 seconds. When Anthropic asks for a longer wait it isn't asked again, so a
+throttled run stops with status 1 and keeps the questions it finished. A hosted candidate has
+[retries of its own](#scoring-a-hosted-candidate).
+
 ### The run file
 
 Each run is saved as JSON Lines, one line as each question finishes, so an interrupted run keeps
