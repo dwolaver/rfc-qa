@@ -27,6 +27,16 @@ pytestmark = pytest.mark.skipif(not IMAGE, reason="set RFC_QA_IMAGE to an image 
 LICENCES = Path(REPO_ROOT) / "docker" / "licenses"
 # A file the licences' README lists with the SHA-256 of the file itself.
 LISTED = re.compile(r"^\| `([^`]+)` \|.*\| `([0-9a-f]{64})` \|$", re.M)
+# The texts of the README's first table, whose hashes are of their sources. Every other file in the
+# folder needs a row with its own hash.
+TERMS_AND_LICENCES = {
+    "gemma/TERMS_OF_USE.md",
+    "gemma/PROHIBITED_USE_POLICY.md",
+    "gemma/NOTICE",
+    "ollama/LICENSE",
+    "sqlite-vec/LICENSE-MIT",
+    "sqlite-vec/LICENSE-APACHE",
+}
 FAKE_ANTHROPIC = Path(REPO_ROOT) / "tests" / "fake_anthropic.py"
 # The browser test's image: built here from docker/browser/, whose Dockerfile pins it, and never pushed.
 BROWSER_DIR = Path(REPO_ROOT) / "docker" / "browser"
@@ -607,14 +617,7 @@ def test_the_licence_folder_holds_the_terms_and_licences():
             "print(json.dumps(files))\n"
         )
     )
-    assert {
-        "gemma/TERMS_OF_USE.md",
-        "gemma/PROHIBITED_USE_POLICY.md",
-        "gemma/NOTICE",
-        "ollama/LICENSE",
-        "sqlite-vec/LICENSE-MIT",
-        "sqlite-vec/LICENSE-APACHE",
-    } <= set(listing)
+    assert set(listing) >= TERMS_AND_LICENCES
     assert listing["gemma/NOTICE"].startswith(
         "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms\n"
     )
@@ -702,15 +705,12 @@ def test_ollamas_copy_of_libgomp_is_left_out_and_a_question_still_embeds(network
 
 def test_each_compiled_in_notice_is_in_the_image_at_its_recorded_hash():
     readme = (LICENCES / "README.md").read_text()
-    listed = dict(LISTED.findall(readme.split("## What's compiled in", 1)[1]))
-    assert listed
-    unlisted = [
-        name
-        for path in LICENCES.rglob("*")
-        if path.is_file() and (name := str(path.relative_to(LICENCES)).removesuffix(".gz")) != "README.md"
-        if f"`{name}`" not in readme
-    ]
-    assert unlisted == []
+    rows = LISTED.findall(readme.split("## What's compiled in", 1)[1])
+    files = [str(p.relative_to(LICENCES)).removesuffix(".gz") for p in LICENCES.rglob("*") if p.is_file()]
+    # From the folder and not the table, since a row that doesn't parse, or is gone, can't report itself.
+    expected = sorted(name for name in files if name not in TERMS_AND_LICENCES | {"README.md"})
+    assert sorted(name for name, _ in rows) == expected, "each file needs one row ending in its SHA-256"
+    listed = dict(rows)
     # Read as the image's own user, so this is also that they're readable.
     found = json.loads(
         python_in_image(
