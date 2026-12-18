@@ -282,8 +282,12 @@ The link is added in change 7 rather than 6, because it can't work until the rel
   don't depend on the instance count.
 - [Draining takes about 7 hours at the largest prompts] → Change 4 considers an input-token rate
   limit beside the request limit, and the workspace emails at half the budget.
-- [An email isn't seen in time] → The spend limit still stops the spending. The link is down until
-  the next month.
+- [An email isn't seen in time] → Each limit still stops its own spending, until the next month or
+  until the owner lifts it. At the workspace's spend limit, answers stop with `MODEL_UNAVAILABLE`
+  and the page stays up. At Cloud Run's cap, Google [pauses the service][cap], so the page goes
+  offline too.
+- [Lifting Cloud Run's cap by hand leaves it off for the rest of the month] → The runbook says
+  to raise the target when lifting it, or to leave the service paused. Change 6 writes that down.
 - [Abuse can't be seen by content] → Accepted, under decision 3.
 - [A deploy could reopen a service the owner shut] → Change 5's deploy leaves ingress and the key as
   it finds them.
