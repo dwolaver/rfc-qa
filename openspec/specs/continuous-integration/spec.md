@@ -227,7 +227,7 @@ network access to document sources or a model.
 #### Scenario: Server works from a regular install
 
 - **WHEN** the installed `rfc-serve` runs on that index with no answer model key set, and is asked a question
-- **THEN** `/healthz` returns 200, the question gets status 500 with code `CONFIG_INVALID`, the request log's line holds the message naming the missing key rather than a missing configuration directory or index, nothing is sent to a provider, and the automated checks report success
+- **THEN** `/health` returns 200, the question gets status 500 with code `CONFIG_INVALID`, the request log's line holds the message naming the missing key rather than a missing configuration directory or index, nothing is sent to a provider, and the automated checks report success
 
 #### Scenario: Server's extra missing from the wheel's metadata
 

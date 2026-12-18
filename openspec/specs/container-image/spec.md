@@ -78,7 +78,7 @@ SHALL exit with a nonzero status when any of these steps fails.
 
 #### Scenario: Ready to answer
 
-- **WHEN** `/healthz` first returns 200
+- **WHEN** `/health` first returns 200
 - **THEN** Ollama lists the embedding model as loaded, with no expiry
 
 #### Scenario: Digest differs
@@ -177,7 +177,7 @@ argument or be stored in the image, and SHALL NOT be passed to Ollama.
 #### Scenario: No key given
 
 - **WHEN** the container runs without a key
-- **THEN** `/healthz` returns 200 and `/readyz` returns 503
+- **THEN** `/health` returns 200 and `/ready` returns 503
 
 ### Requirement: Expose only the server
 
@@ -269,3 +269,22 @@ SHALL hold the files' hashes, not their text.
 
 - **WHEN** the image is built without the RFC files
 - **THEN** the build fails, saying how to give them
+
+### Requirement: Keep the public surface small
+
+The container SHALL run the server with the API's pages off and with questions not logged.
+
+#### Scenario: API pages
+
+- **WHEN** `/docs` and `/redoc` are requested from the container
+- **THEN** each returns 404, and `/openapi.json` returns 200
+
+#### Scenario: Question not in the log
+
+- **WHEN** the container answers a question holding a marker
+- **THEN** its log has the request's line with the question's length, and the marker is nowhere in it
+
+#### Scenario: SDK's log asked for
+
+- **WHEN** the container runs with `ANTHROPIC_LOG=debug` and answers a question holding a marker
+- **THEN** the marker is nowhere in its log
