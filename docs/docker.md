@@ -7,9 +7,9 @@ model outside it. It's private: it isn't published anywhere the public can pull 
 pushed to a public registry.
 
 An image with the project's real index is built only on the owner's machine, to score it. None is
-pushed to any registry, private ones included, until the decision about the RFCs' terms that step 8
-must make, in the [roadmap](roadmap.md#decisions-for-later). The commands below use an index of the
-test fixtures, which is all CI builds.
+pushed to any registry, private ones included, until step 8's second change records the decision
+about the RFCs' terms, as the [roadmap](roadmap.md#step-8-cloud--cd) describes. The commands below
+use an index of the test fixtures, which is all CI builds.
 
 ## What's inside
 
