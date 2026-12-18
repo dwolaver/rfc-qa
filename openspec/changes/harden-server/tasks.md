@@ -15,10 +15,12 @@ then make it pass. All tests use fakes or loopback, and none makes a paid call.
   request's keyword arguments unchanged.
 - [ ] 1.3 Compute and state the bound as decision 3 says, with a test that the SDK's longest backoff
   is within the cap and an API test that a 120 second `Retry-After` frees the only slot at once.
-  Verify that the packaged configuration states 436 and the condition, on one line.
+  Verify that the packaged configuration states 436 and its two conditions, startup's configuration
+  and each call's timeout, on one line, and test "Configuration edited after startup".
 - [ ] 1.4 Update `docs/api.md`'s startup line and "The deadline and the cap", and say that the cap
   also applies to `rfc-query` and to scoring the configured model, in `docs/evaluation.md` too.
-  Verify that no `421.5` or "short retry waits" remains in `docs/` and the docs tests pass.
+  Say that an edit while the server runs isn't in the stated bound until a restart. Verify that no
+  `421.5` or "short retry waits" remains in `docs/` and the docs tests pass.
 
 ## 2. Keep questions out of the output
 
@@ -50,16 +52,19 @@ then make it pass. All tests use fakes or loopback, and none makes a paid call.
 
 ## 3. Turn the API's pages off
 
-- [ ] 3.1 Add `api_docs` to `create_app` and `--no-docs` to `rfc-serve`. Verify each scenario of
-  "Turn the API's pages off", with and without a page directory, and that the exported schema
-  doesn't depend on it.
+- [ ] 3.1 Add `api_docs` to `create_app` and `--no-docs` to `rfc-serve`, passing `None` for both URLs
+  explicitly and keeping `docs` and `redoc` from the page as decision 9 says. Verify each scenario
+  of "Turn the API's pages off", with no page, a built page, and colliding files and directories,
+  including the paths that only normalize to those names, and that the exported schema doesn't
+  depend on it.
 - [ ] 3.2 Document the flag in `docs/api.md`. Verify that the docs tests pass.
 
 ## 4. Rename the health paths
 
-- [ ] 4.1 Serve `/health` and `/ready` and remove the old paths, renaming the handlers. Update
+- [ ] 4.1 Serve `/health` and `/ready` and remove the old paths, renaming the handlers and keeping the
+  old names from the page as decision 9 says. Update
   `tests/test_api.py`, `tests/test_image.py` and `tests/test_install.py`. Verify that the old paths
-  return 404 with and without a page, and that `RFC_QA_INSTALL_TESTS=1 pytest tests/test_install.py`
+  return 404 with no page, a built page, and colliding files and directories, and that `RFC_QA_INSTALL_TESTS=1 pytest tests/test_install.py`
   passes.
 - [ ] 4.2 Run `python -m scripts.export_openapi` and `npm run gen:api`. Verify that
   `python -m scripts.export_openapi --check` and `npm run check` pass and that the generated diff is

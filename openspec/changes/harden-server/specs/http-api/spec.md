@@ -126,12 +126,18 @@ loop. If the response hasn't started, it SHALL have status 500.
 
 `rfc-serve --no-docs`, and the same setting of the application factory, SHALL remove the API's
 interactive pages at `/docs`, `/docs/oauth2-redirect` and `/redoc`. They SHALL be on by default.
+While they are off, the page directory SHALL NOT answer at `/docs`, `/redoc` or a path under either.
 `/openapi.json` SHALL be served either way.
 
 #### Scenario: Pages off
 
 - **WHEN** `rfc-serve --no-docs` runs, with or without a built page's directory, and those three paths are requested
 - **THEN** each returns 404, and `/openapi.json` returns the schema
+
+#### Scenario: Page files named like the API's pages
+
+- **WHEN** the pages are off, the page directory holds files, or directories with an index, named `docs` and `redoc`, and those paths are requested, with a trailing slash, below them, or written as `//docs` or `/x/../redoc`
+- **THEN** each returns 404, without a redirect and without the file
 
 #### Scenario: Pages on
 
@@ -140,12 +146,18 @@ interactive pages at `/docs`, `/docs/oauth2-redirect` and `/redoc`. They SHALL b
 
 ### Requirement: Keep no old health paths
 
-The server SHALL NOT serve `/healthz` or `/readyz`, and SHALL NOT redirect them.
+The server SHALL NOT serve `/healthz`, `/readyz` or a path under either, from a route or from the
+page directory, and SHALL NOT redirect them.
 
 #### Scenario: Old path requested
 
 - **WHEN** `/healthz` or `/readyz` is requested from a server with or without a built page
 - **THEN** the response has status 404
+
+#### Scenario: Page files named like the old paths
+
+- **WHEN** the page directory holds files, or directories with an index, named `healthz` and `readyz`, and those paths are requested, with a trailing slash or written as `/./healthz`
+- **THEN** each returns 404, without a redirect and without the file
 
 ## MODIFIED Requirements
 
@@ -196,7 +208,7 @@ seconds. It SHALL NOT wait for a slot, or reach a model.
 
 #### Scenario: Server recovers by itself
 
-- **WHEN** a dependency hangs until every slot is taken, then recovers, with each call ending within its timeout
+- **WHEN** a dependency hangs until every slot is taken, then recovers, with each call ending within its timeout and the configuration unchanged since startup
 - **THEN** within the bound the server states at startup, every slot is free again and questions are answered, without a restart
 
 #### Scenario: Liveness while full
@@ -208,8 +220,9 @@ seconds. It SHALL NOT wait for a slot, or reach a model.
 
 At startup, `rfc-serve` SHALL write on standard error, as one line, the longest time a question can
 hold its slot. This is the bound worked out from the configured timeouts and tries of the embedding
-and answer models and the longest wait between tries. The line SHALL say that the bound holds if
-each call ends within its timeout, and that a trickling reply can take longer.
+and answer models and the longest wait between tries, as read at startup. The line SHALL say so,
+that the bound holds if each call ends within its timeout, and that a trickling reply can take
+longer.
 
 #### Scenario: Bound at startup
 
@@ -224,7 +237,12 @@ each call ends within its timeout, and that a trickling reply can take longer.
 #### Scenario: Condition stated
 
 - **WHEN** `rfc-serve` starts
-- **THEN** the line says that the bound holds if each call ends within its timeout, and that a trickling reply can take longer
+- **THEN** the line says that the bound is from the configuration at startup, that it holds if each call ends within its timeout, and that a trickling reply can take longer
+
+#### Scenario: Configuration edited after startup
+
+- **WHEN** a timeout is raised in the query configuration while the server runs
+- **THEN** the next question uses it and can hold its slot longer than the stated bound, and a restarted server states the new bound
 
 #### Scenario: Long retry wait asked
 
@@ -457,6 +475,28 @@ it started, `saved` for another call's answer, `limited` when the limit is used 
 
 - **WHEN** the request that started a call times out and the call ends later
 - **THEN** a second line with the same ID, marked late, gives the call's outcome and timings
+
+### Requirement: Serve a built page from a directory
+
+When started with `--web-dir DIR`, `rfc-serve` SHALL serve `DIR/index.html` at `/` and each other
+file in `DIR` at its relative path, on the same address as the API, except at a removed path that
+the server keeps from the page. A path outside `/api` that names
+no file SHALL keep the framework's 404. Without the flag, the server SHALL serve no page.
+
+#### Scenario: Page served
+
+- **WHEN** `rfc-serve --web-dir web/dist` runs and a browser requests `/` and then `/assets/index-abc123.js`
+- **THEN** it gets `index.html` as `text/html` and the script as JavaScript, each with status 200
+
+#### Scenario: Missing file
+
+- **WHEN** a client requests `/assets/missing.js` from a server with a page directory
+- **THEN** the response is the framework's own 404, with no request ID and no request log line
+
+#### Scenario: No page directory
+
+- **WHEN** `rfc-serve` runs without `--web-dir` and a client requests `/`
+- **THEN** the response is the framework's own 404, as before this change
 
 ### Requirement: Keep the API's routes ahead of the page
 

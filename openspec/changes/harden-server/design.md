@@ -95,9 +95,13 @@ Anthropic asked for more than 8 seconds and how long.
 With Anthropic: two Ollama timeouts, three tries' timeouts and two waits of 8 seconds, so
 240 + 180 + 16 = 436 s with the packaged settings. The line, still one line:
 
-> A question holds its slot for at most 436 s, from the configured timeouts, tries and retry waits,
-> if each call ends within its timeout. A timeout limits each wait on a connection, so a trickling
-> reply can take longer.
+> A question holds its slot for at most 436 s, from the timeouts, tries and retry waits configured
+> at startup, if each call ends within its timeout. A timeout limits each wait on a connection, so a
+> trickling reply can take longer.
+
+The server reads `query.toml` again for each question, so an edit while it runs can make a question
+hold its slot for longer. The line and the recovery it promises are for the configuration read at
+startup, and a restart states a new bound. The image's configuration doesn't change while it runs.
 
 `limits.py` takes the cap from the model's module and drops its copies of the SDK's backoff
 constants. A test checks that the SDK's longest backoff is still within the cap.
@@ -105,6 +109,8 @@ constants. A test checks that the SDK's longest backoff is still within the cap.
 *Alternatives:* passing the deadline through `query()` so that no try starts after the 504, or a
 hard deadline by an async client or a watchdog. Both guard against a hung or trickling provider,
 and the right fix depends on what Cloud Run does with work after a 504, which nobody has measured.
+Reading the configuration once would end editing it without a restart, which the spec promises.
+Stating the bound again on an edit still wouldn't bound the questions already running.
 
 ### 4. Log no question text unless asked (owner's choice)
 
@@ -166,7 +172,8 @@ concern.
 
 ### 7. `--no-docs` for the image (owner's choice)
 
-`create_app(api_docs=True)`. Off, it passes no `docs_url` and no `redoc_url` to FastAPI. The
+`create_app(api_docs=True)`. Off, it passes `docs_url=None` and `redoc_url=None` to FastAPI
+explicitly, since leaving them out keeps both pages on, and leaves `openapi_url` at its default. The
 supervisor's server command adds `--no-docs` and never `--log-questions`. The pages stay on locally,
 where they help and have no visitor, while the log defaults to private because a leak there is
 silent. The schema stays, since the repository already publishes it and it loads no script.
@@ -179,6 +186,18 @@ Cloud Run [reserves some paths that end in `z`](https://docs.cloud.google.com/ru
 and recommends avoiding them all. Nothing deployed uses the old names, and aliases would be two
 names to test for the year, one possibly unreachable. Handlers are renamed with their paths, so the
 schema's operation IDs change and the page's types are generated again.
+
+### 9. The page never serves a removed path
+
+Removing a route isn't enough, because the page's mount at `/` then serves a file of that name.
+`PageFiles.get_response` gets the normalized path and returns 404 when its first segment is
+`healthz` or `readyz`, or, while the API's pages are off, `docs` or `redoc`. Checking there rather
+than in the mount's match also catches `//docs`, `/./healthz` and `/x/../redoc`, which normalize to
+those files. A prototype returned 404 for each, for colliding files and directories, and still
+served the index.
+
+*Alternative:* narrow the specs to "no route", and let the page's files answer. A stale probe could
+then get 200 from a file.
 
 ## Handed to change 3
 

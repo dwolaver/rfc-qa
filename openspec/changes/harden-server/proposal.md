@@ -15,7 +15,8 @@ first change because it needs no cloud account, and the first private deploy dep
   configured model.
 - **An honest bound.** The startup line becomes 436 s with the packaged settings, counting the waits
   Anthropic may ask for, and says what it assumes: that each call ends within its timeout, which
-  limits one wait on the connection and not the whole call.
+  limits one wait on the connection and not the whole call, and that the configuration is the one
+  read at startup.
 - **BREAKING: no question text in the server's output by default.** The log's `question` is `null`
   and `question_chars` stays. A path the API doesn't have and an unusual method are logged as
   placeholders. A bug is logged as exception types and stack frames, by the request log only, and no
@@ -26,6 +27,8 @@ first change because it needs no cloud account, and the first private deploy dep
   SDK's log, for local use. The image doesn't pass it.
 - **`rfc-serve --no-docs`** turns off `/docs` and `/redoc`. The image passes it. `/openapi.json`
   stays.
+- **The page can't serve a removed path:** the old health paths, and the API's pages while they're
+  off, are 404 even if the page's directory holds files with those names.
 - **BREAKING: `/healthz` becomes `/health` and `/readyz` becomes `/ready`,** with no aliases. Probes
   written for v0.7.0 must change. The page calls neither.
 
@@ -38,7 +41,7 @@ None.
 ### Modified Capabilities
 
 - `http-api`: the bound and its condition, what the request log holds, how bugs are logged, the
-  switch for the API's pages and the health paths.
+  switch for the API's pages, the health paths and what the page's directory may serve.
 - `answer-generation`: the longest retry wait, and the tries a failure reports.
 - `diagnostic-logging`: the search record's content, and no question text from `rfc-serve` by
   default.
