@@ -1206,8 +1206,8 @@ def test_probes_share_one_readiness_check(make_client, fake_ollama, monkeypatch)
         assert len(calls) == 1, "every probe waited for the one check in progress"
     finally:
         release.set()
-    wait_until(lambda: readiness(client)[0] == 200)
-    assert len(calls) > 1, "once the check ended, the next probe started a new one"
+    # A probe can join the check that is just ending and be 200 too, so wait for a second check.
+    wait_until(lambda: readiness(client)[0] == 200 and len(calls) > 1)
 
 
 def test_not_ready_with_an_index_a_question_cannot_use(make_client, site):
