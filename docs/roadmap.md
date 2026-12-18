@@ -322,8 +322,10 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   and `/ready`, paths that don't end in `z`. Cloud Run's 10 seconds to stop are accepted, and Azure
   is given 45.
 - **Terms:** all 59 RFCs stay, and the owner accepts the small risk of RFC 793, which carries no
-  notice. Images go only to private registries. Until change 2 records this and reviews the
-  notices of the modules compiled into Ollama, no image, index or RFC file is pushed or uploaded.
+  notice. The image, the index and the RFC files go only to registries and buckets in the owner's
+  accounts, readable only by the owner, the deploy workflow, the runtimes and the providers'
+  service agents for those registries and runtimes, as [Docker](docker.md) says. Nobody else is
+  given the image until the source of its GPL and LGPL parts can be given with it.
   A short terms page makes Gemma's use restrictions binding on visitors and links its terms and
   policy. It says that a language model writes the answers and that they must be checked, that
   questions are answered in the US only and what is logged, and that access may be limited or
@@ -337,22 +339,27 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
 Its changes are in this order, because each depends on the ones before it:
 
 1. **Harden the server:** the capped wait, the log, `/docs` and the health paths. Done.
-2. **Settle the terms:** record the decision on the RFCs, review the Go modules' notices, and
-   only then allow a push to a private registry.
-3. **The first private deploy,** by hand, to learn what the platform really does: the visitor's
-   address, that `/health` and `/ready` reach the container from a probe and from outside, the CPU,
+2. **Settle the terms:** the decision on the RFCs, what private means, and the notices of what's
+   compiled in. The review found Ollama's Go notices nearly complete, and gaps in the Rust in two
+   Python packages, CPython, `mongo-driver` and source files' headers, which the image now fills as
+   far as that recorded review went. It also dropped Ollama's `libgomp`. Done.
+3. **The first private deploy,** by hand. Before anything is pushed or uploaded, it checks every
+   read grant on each registry and bucket, inherited ones included. The deploy is to learn what the
+   platform really does: the visitor's address, that `/health` and `/ready` reach the container from a probe and from outside, the CPU,
    the cold start, and work after a timeout, a paid retry included, with CPU given only during
    requests. Change 1 also left it to measure a hung or trickling model call, and whether that
    needs a hard deadline, and the wait Anthropic really asks for at 10 requests a minute, if the
    deploy meets one.
 4. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
    the alerts.
-5. **CD** to both providers, proven with a prerelease tag. It merges before it's archived, as a
+5. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
+   ones included, on the registries and buckets it uses. It merges before it's archived, as a
    deploy can only be proven after merge.
 6. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
    runbook for abuse and teardown.
-7. **A release,** v0.8.0, deployed by CD. Once its guardrails are proven there, public access is
-   opened and the link goes in the README.
+7. **A release,** v0.8.0, deployed by CD. It checks again whether TLP 6.0, the IETF's draft terms,
+   is final and still applies only to later documents. Once its guardrails are proven there,
+   public access is opened and the link goes in the README.
 
 ## Steps 9 and 10: observability, then an MCP server
 

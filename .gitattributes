@@ -1,2 +1,11 @@
 # Committed byte for byte: the build checks its SHA-256, so Git must never change its line endings.
 docker/embeddinggemma-manifest.json -text
+# Notices committed byte for byte, with their SHA-256s in docker/licenses/README.md.
+docker/licenses/cpython/** -text
+docker/licenses/mongo-driver/** -text
+docker/licenses/ollama/go-modules.txt -text
+docker/licenses/rust/*.txt -text
+docker/licenses/rust/*.json -text
+docker/licenses/rust/*.gz binary
+docker/licenses/source-notices.txt -text
+docker/licenses/reviewed-parts.txt -text

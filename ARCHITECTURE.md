@@ -1157,6 +1157,7 @@ flowchart TD
     ADD --> W["stage weights: the store, with the committed manifest checked by sha256sum"]
     WH["stage wheel: setuptools 84.2.1, pip wheel --no-deps"] --> B["stage base: pip install -r requirements.txt, the wheel --no-deps, pip check"]
     OL --> B
+    LIC["stage licences: docker/licenses, the gzipped notices expanded"] --> IMG
     W --> B
     B --> FX["CI: docker/fixture-index.sh in base, --network none: rfc-ingest of 4 fixtures"]
     IDX["--build-context index=DIR"] --> CK["stage checked-index: check_image_index.py check, check_rfcs"]
@@ -1181,7 +1182,8 @@ output runs anywhere:
 
 1. `ollama` fetches Ollama v0.40.12's archive with `ADD --checksum` and extracts, with Python's
    `tarfile`, only `bin/ollama` and the files at the top of `lib/ollama`: the CPU libraries and the
-   licence files, without the CUDA and Vulkan folders.
+   licence files, without the CUDA and Vulkan folders or `libgomp`. It fails if a file it keeps
+   names `libgomp`.
 2. `weights` fetches the model, licence, parameters and configuration files from Ollama's registry
    by SHA-256, adds `docker/embeddinggemma-manifest.json` as the manifest's blob and checks its
    SHA-256, the digest the index records, then lays out the store: the blobs read-only, an empty
@@ -1199,9 +1201,11 @@ output runs anywhere:
    `docker/rfcs.sha256` unless `--build-context index-list=DIR` does.
 7. `checked-index` runs `check_image_index.py` on the index, the RFC files and both lists, mounted,
    with the manifest's SHA-256, and makes the index and the RFC files readable to all.
-8. The last stage is `base` with the page at `/srv/rfc-qa/web`, the index at
+8. `licences` copies `docker/licenses/`, expands its gzip files, which are the Rust standard
+   library's notices, and makes it all readable.
+9. The last stage is `base` with the page at `/srv/rfc-qa/web`, the index at
    `/srv/rfc-qa/data/index.db`, the RFC files with `docker/rfcs/README.md` at
-   `/usr/share/doc/rfc-qa/rfcs/`, the supervisor at `/usr/local/lib/rfc-qa/`, `docker/licenses/` at
+   `/usr/share/doc/rfc-qa/rfcs/`, the supervisor at `/usr/local/lib/rfc-qa/`, `licences`' files at
    `/usr/share/licenses/rfc-qa/`, and the user `rfc`, UID 10001, which runs it. Its entry point is
    `python3 /usr/local/lib/rfc-qa/container_entrypoint.py`.
 
@@ -1302,6 +1306,9 @@ flowchart LR
     kept loaded, the filtered log, the user, the key's reach, port 11434 refused from outside, the
     thread count when pinned to one or two cores and under a quota, stopping during startup and
     during a question, either process dying, another digest, and the image's files and licences.
+    They also check that there's no `libgomp`, that each compiled-in notice is there at its recorded
+    hash, and that the Go modules, Rust crates and toolchains, and the parts the header review read
+    are the recorded ones.
     One test is a visitor: it runs `tests/browser_visit.py` in the browser image on the same
     network. The script opens the page in headless Chromium, types the fixture question, presses
     Ask, and prints a JSON report of the answer, its source links, console errors and requests to
@@ -1486,7 +1493,7 @@ Built from `Dockerfile` with Docker and BuildKit, as `docs/docker.md` describes.
 | `docker/rfcs.sha256` | The RFC files an image may ship: one a line, a lowercase SHA-256, two spaces and the file's name, `rfcN.txt`, as `sha256sum` writes it. It lists the 59 RFCs of the index of 2026-12-16 |
 | `docker/rfcs/README.md` | Shipped beside the RFC files: what they are, credited to the IETF, each under the notice it carries |
 | `docker/embeddinggemma-manifest.json` | The weights' manifest, byte for byte, whose SHA-256 is the digest an index must record. `.gitattributes` keeps Git from changing it |
-| `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, and the licences of Ollama and `sqlite-vec`, with their sources in its `README.md` |
+| `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, and the licences of Ollama and `sqlite-vec`, with their sources in its `README.md`. Also the notices of what's compiled in: CPython's, `mongo-driver`'s, the Rust ones in `rust/`, and the source-header notices one recorded review found, in `source-notices.txt`. `ollama/go-modules.txt`, `rust/crates.json` and `reviewed-parts.txt` record what they cover, and the image's tests compare them with the image |
 | `docker/fixture-index.sh` | Run in `base`, mounted, to make a fixture index, its fixtures as RFC files, and their lists. Not in the image |
 | `.dockerignore` | An allowlist of the files the build reads |
 | Port 8000 | `rfc-serve`, on every address in the container. Ollama listens on `127.0.0.1:11434` only |
@@ -2479,6 +2486,25 @@ a message for each failed check, and 2 with the usage when it isn't given five a
   unreadable, or the files aren't exactly the RFCs the index holds, by `list_rfcs`.
 - `sha256_of(path) -> str`, `main(argv=None) -> int`.
 
+### `scripts/rust_notices.py`
+
+Run by hand when a part with Rust in it moves, as `python -m scripts.rust_notices IMAGE [--out DIR]`.
+It writes `docker/licenses/rust/` from a built image and the archives it downloads, each checked by
+hash. Exits 1, writing nothing, if a check fails. It isn't in the image.
+
+- `read_image(image) -> dict`: the SBOMs, and the rustc commits and versions in the native modules,
+  read by the image's Python with no network.
+- `required_crates(sboms) -> list[Crate]`: the required crates.io crates, merged. Raises
+  `ValueError` for a crate without one SHA-256 or with two.
+- `toolchains(modules) -> list[Toolchain]`: each distinct rustc. Raises `ValueError` for a module
+  without exactly one commit and one version. The image's tests use these three.
+- `Crate(name, version, sha256, license)` and `Toolchain(version, commit)`: named tuples.
+- `build(crates, chains, fetch) -> dict[str, bytes]`: every file to write, the same bytes each run.
+  Raises `ValueError` for a wrong hash or commit, or a crate with no licence file other than the one
+  exception.
+- `document(title, texts) -> bytes`: each text once, under everything it came from.
+- `download(url) -> bytes`, `main(argv=None, read=read_image, fetch=download) -> int`.
+
 ### `web/src`
 
 - `api/client.ts`: `ask(question) -> Promise<AskResult>`, which never rejects; `AskResult`, one of
@@ -2567,6 +2593,7 @@ a message for each failed check, and 2 with the usage when it isn't given five a
 | The weights are pinned by SHA-256, with the manifest committed, and the image accepts only an index listed in `docker/index.sha256`, or a list given, that records the weights' digest | A tag can move, and the registry won't serve a manifest by digest. A matching digest alone doesn't prove an index, since a fixture index has the same one, so the index is also pinned by its own hash, listed only after it scores the golden set | The registry keeps serving each file by its hash, the listed index stays the one that scored hit@5 61/80, and the Gemma Terms of Use allow the image as a hosted service | New | - | [add-docker-image design](openspec/changes/archive/2026-12-16-add-docker-image/design.md) |
 | The browser test runs Chromium in an image built from `docker/browser/` on Microsoft's Playwright image, pinned by digest, with the `playwright` driver locked by hash, on the image tests' internal network | The Playwright image has the browser and its libraries but not the driver, and a container with no internet can't install it when it runs, so a build adds it once. Docker then keeps the browser off the internet, as it does every other container in these tests, and nothing comes from Playwright's own servers or goes on the host. `pytest-playwright` on the host would add an unpinned browser download and need a container with the internet to reach | The Playwright image keeps leaving out the driver and keeps a browser build matching its tag, and one browser test is enough | New | - | [add-browser-test design](openspec/changes/archive/2026-12-16-add-browser-test/design.md) |
 | The image ships each RFC its index holds, whole and unmodified as the RFC Editor publishes it, from a named build context, checked against SHA-256s in `docker/rfcs.sha256` and against the index's RFCs | The index holds every line of each RFC without its copyright notice and authors. A whole, unmodified RFC carries both, and is the copy the IETF's terms allow with no further condition. Storing the notices in the index instead would change it and its hash, and need notices parsed from first pages that vary by era. Only hashes are committed, so no RFC text enters the public repository | The RFC Editor's plain text stays the form ingestion downloads, and the corpus changes only with a new listed index | New | - | [credit-rfc-text design](openspec/changes/archive/2026-12-17-credit-rfc-text/design.md) |
+| The image is private, inside the owner's boundary: only registries and buckets in the owner's accounts, read only by the owner, the deploy workflow, the runtimes and those registries' and runtimes' service agents, with no copy to anyone else until GPL and LGPL source can go with it. It carries the licence and notice files of what's compiled in and the header notices one recorded review found, and its tests fail when a reviewed part moves | A push inside that boundary is treated as not distributing the image, so it needs no source beside it. The service agents can't be left out, as Cloud Run pulls with one. The notices ship anyway, and only as far as the review went, since a committed scanner would need a long allowlist | Treating that push as not distribution is a reading and not a certainty. Nobody else needs a copy, the providers' agents stay as narrow as they are, and the review missed nothing that matters | New | - | [settle-terms design](openspec/changes/settle-terms/design.md) |
 
 ---
 

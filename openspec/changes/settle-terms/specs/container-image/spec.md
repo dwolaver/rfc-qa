@@ -4,11 +4,10 @@
 
 ### Requirement: Carry the licences and terms of its parts
 
-The image SHALL hold the Gemma Terms of Use, its Prohibited Use Policy and its Notice, the
-licences of Ollama and `sqlite-vec`, the licence files that came with the base image, Ollama's
-libraries and the Python packages, and the notices that CPython, the Rust linked into the Python
-packages and Ollama's Go modules require and didn't bring. It SHALL NOT hold Ollama's copy of
-`libgomp`, which comes without its licence.
+The image SHALL hold the Gemma Terms of Use, its Prohibited Use Policy and its Notice; the licence
+and notice files of the base image, Ollama, `sqlite-vec`, the Python packages and what's compiled
+into them; and the notices that a recorded review found in the source headers of what's compiled in.
+It SHALL NOT hold Ollama's copy of `libgomp`, which comes without its licence.
 
 #### Scenario: Terms in the image
 
@@ -23,12 +22,22 @@ packages and Ollama's Go modules require and didn't bring. It SHALL NOT hold Oll
 #### Scenario: Rust linked into a Python package
 
 - **WHEN** a Python package's bill of materials lists a required crate from a registry, or its binary records the Rust toolchain that built it
-- **THEN** the image's licence directory has the notices of that crate at that version and hash, and of that toolchain's standard library
+- **THEN** the image's licence directory has the notices of that crate at that version and hash, and of that toolchain's standard library and the crates vendored in it
 
 #### Scenario: Software incorporated in CPython
 
 - **WHEN** the image's licence directory is compared with the image's version of CPython
-- **THEN** it holds that version's licences and acknowledgements for incorporated software
+- **THEN** it holds that version's licences and acknowledgements for incorporated software, and its copy of expat's licence
+
+#### Scenario: A notice in a source header
+
+- **WHEN** the recorded review found a notice in a compiled-in source file that no licence or notice file held
+- **THEN** the image's licence directory has it word for word, with the file it came from and that file's hash
+
+#### Scenario: How far the review went
+
+- **WHEN** someone reads the licence directory's index
+- **THEN** they learn which parts were reviewed, at which versions, how, and what the review couldn't see
 
 #### Scenario: Third-party code in a Go module
 
@@ -37,8 +46,8 @@ packages and Ollama's Go modules require and didn't bring. It SHALL NOT hold Oll
 
 #### Scenario: A pin moves
 
-- **WHEN** CPython, a crate, a Rust toolchain or the Go modules linked into Ollama change and the notices or their record don't
-- **THEN** the image's checks fail, naming what changed
+- **WHEN** CPython, a Python package with native code, a crate, a Rust toolchain, Ollama or the Go modules linked into it change and the notices or their record don't
+- **THEN** the image's checks fail, naming what changed, and the guide says to repeat the review
 
 #### Scenario: Ollama's copy of libgomp
 

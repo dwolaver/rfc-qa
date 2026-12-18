@@ -5,18 +5,23 @@
 Step 8's scope (the archived `scope-cloud-cd` change) allows no image, index or RFC file in any
 registry or bucket until this change records the decision on the RFCs and reviews the notices of
 what Ollama compiles in. The review found that Ollama's archive already carries nearly all its Go
-notices, and that other compiled-in parts of the image lack theirs, so those are fixed before a push
-is allowed for the first private deploy.
+notices, and that other compiled-in parts of the image lack theirs. It also found notices that are
+only in source files' headers. Those are added before a push is allowed for the first private deploy.
 
 ## What Changes
 
 - **The image carries the notices of compiled-in parts that didn't bring their own:**
-  - the Rust crates linked into `pydantic_core` and `jiter`, and each one's Rust standard library;
-  - the software incorporated in CPython;
-  - the third-party code in `mongo-driver`, a Go module linked into Ollama.
+  - the Rust crates linked into `pydantic_core` and `jiter`, and each one's Rust standard library
+    with the crates vendored in it;
+  - the software incorporated in CPython, its copy of expat included;
+  - the third-party code in `mongo-driver`, a Go module linked into Ollama;
+  - the notices that a recorded review found in the headers of compiled-in source files, HACL*'s
+    among them, word for word with each one's source and hash.
+- **The promise is the review's, and no wider:** license and notice files, plus the header notices
+  that review found. The image doesn't claim that no other notice exists.
 - **The image stops shipping `libgomp`,** a GPL library that Ollama's archive holds without its
   license, and that nothing in the image was found to use.
-- **Tests fail when a pin moves past its notices.**
+- **Tests fail when a part moves past its notices,** and the guide says to repeat the review then.
 - **"Private" gets a definition.** The image, the index and the RFC files may go only to registries
   and buckets in the owner's accounts, readable only by the owner, the owner's deploy workflow, the
   runtimes that run the image for the owner and the providers' service agents for those registries
@@ -38,8 +43,8 @@ None.
 
 ### Modified Capabilities
 
-- `container-image`: "Carry the licences and terms of its parts" covers compiled-in parts and leaves
-  out `libgomp`, and "Keep the image private" replaces the ban on every push with the definition of
+- `container-image`: "Carry the licences and terms of its parts" covers compiled-in parts, as far
+  as the recorded review went, and leaves out `libgomp`, and "Keep the image private" replaces the ban on every push with the definition of
   private.
 
 ## Impact

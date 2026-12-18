@@ -1,0 +1,2318 @@
+Notices from source files compiled into this image
+
+A review on 2026-12-18 found these in the sources of compiled-in parts, outside
+their license and notice files. Each is word for word, under the part, file and
+SHA-256 of the file it came from. It's an engineering review with the limits
+that this folder's README gives, not proof that no other notice exists.
+
+==============================================================================
+Notice 1
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  32fa1b365ec3cfd5f319d6f15afa132162852fd08ec02ad32552772d8eab9309  Include/dynamic_annotations.h
+==============================================================================
+
+/* Copyright (c) 2008-2009, Google Inc.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ *     * Redistributions of source code must retain the above copyright
+ * notice, this list of conditions and the following disclaimer.
+ *     * Neither the name of Google Inc. nor the names of its
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * ---
+ * Author: Kostya Serebryany
+ * Copied to CPython by Jeffrey Yasskin, with all macros renamed to
+ * start with _Py_ to avoid colliding with users embedding Python, and
+ * with deprecated macros removed.
+ */
+
+==============================================================================
+Notice 2
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  8ab0490d1b5978aa51a1e0d69cc057079c7324b361ea921bc8e7dfd956f82af4  Include/internal/mimalloc/mimalloc-stats.h
+  6473f3659ec9d0e5aec076de523ee5fe8769d07365d70d839514f3a598b77140  Objects/mimalloc/os.c
+  cdbd8b6b9c5df069e57ecb6f4ac67d6d0ea21bf1d41896689a3bfb88f3f4d7ba  Objects/mimalloc/prim/unix/prim.c
+==============================================================================
+
+/* ----------------------------------------------------------------------------
+Copyright (c) 2018-2025, Microsoft Research, Daan Leijen
+This is free software; you can redistribute it and/or modify it under the
+terms of the MIT license. A copy of the license can be found in the file
+"LICENSE" at the root of this distribution.
+-----------------------------------------------------------------------------*/
+
+==============================================================================
+Notice 3
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  63cdbaf2e99744b3825b8809dc3d55b14071015d394293c462edf274b6d27fb6  Include/unicodeobject.h
+==============================================================================
+
+/*
+
+Unicode implementation based on original code by Fredrik Lundh,
+modified by Marc-Andre Lemburg (mal@lemburg.com) according to the
+Unicode Integration Proposal. (See
+http://www.egenix.com/files/python/unicode-proposal.txt).
+
+Copyright (c) Corporation for National Research Initiatives.
+
+
+ Original header:
+ --------------------------------------------------------------------
+
+ * Yet another Unicode string type for Python.  This type supports the
+ * 16-bit Basic Multilingual Plane (BMP) only.
+ *
+ * Written by Fredrik Lundh, January 1999.
+ *
+ * Copyright (c) 1999 by Secret Labs AB.
+ * Copyright (c) 1999 by Fredrik Lundh.
+ *
+ * fredrik@pythonware.com
+ * http://www.pythonware.com
+ *
+ * --------------------------------------------------------------------
+ * This Unicode String Type is
+ *
+ * Copyright (c) 1999 by Secret Labs AB
+ * Copyright (c) 1999 by Fredrik Lundh
+ *
+ * By obtaining, using, and/or copying this software and/or its
+ * associated documentation, you agree that you have read, understood,
+ * and will comply with the following terms and conditions:
+ *
+ * Permission to use, copy, modify, and distribute this software and its
+ * associated documentation for any purpose and without fee is hereby
+ * granted, provided that the above copyright notice appears in all
+ * copies, and that both that copyright notice and this permission notice
+ * appear in supporting documentation, and that the name of Secret Labs
+ * AB or the author not be used in advertising or publicity pertaining to
+ * distribution of the software without specific, written prior
+ * permission.
+ *
+ * SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+ * THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+ * FITNESS.  IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
+ * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ * -------------------------------------------------------------------- */
+
+==============================================================================
+Notice 4
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  b7fc720f00cceeb83b4c39808664be76e2b9f986621f627ce44ae10abc02dc13  Modules/_cursesmodule.c
+==============================================================================
+
+/*
+ *   This is a curses module for Python.
+ *
+ *   Based on prior work by Lance Ellinghaus and Oliver Andrich
+ *   Version 1.2 of this module: Copyright 1994 by Lance Ellinghouse,
+ *    Cathedral City, California Republic, United States of America.
+ *
+ *   Version 1.5b1, heavily extended for ncurses by Oliver Andrich:
+ *   Copyright 1996,1997 by Oliver Andrich, Koblenz, Germany.
+ *
+ *   Tidied for Python 1.6, and currently maintained by <amk@amk.ca>.
+ *
+ *   Permission is hereby granted, free of charge, to any person obtaining
+ *   a copy of this source file to use, copy, modify, merge, or publish it
+ *   subject to the following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be included
+ *   in all copies or in any new file that contains a substantial portion of
+ *   this file.
+ *
+ *   THE  AUTHOR  MAKES  NO  REPRESENTATIONS ABOUT  THE  SUITABILITY  OF
+ *   THE  SOFTWARE FOR  ANY  PURPOSE.  IT IS  PROVIDED  "AS IS"  WITHOUT
+ *   EXPRESS OR  IMPLIED WARRANTY.  THE AUTHOR DISCLAIMS  ALL WARRANTIES
+ *   WITH  REGARD TO  THIS  SOFTWARE, INCLUDING  ALL IMPLIED  WARRANTIES
+ *   OF   MERCHANTABILITY,  FITNESS   FOR  A   PARTICULAR  PURPOSE   AND
+ *   NON-INFRINGEMENT  OF THIRD  PARTY  RIGHTS. IN  NO  EVENT SHALL  THE
+ *   AUTHOR  BE LIABLE  TO  YOU  OR ANY  OTHER  PARTY  FOR ANY  SPECIAL,
+ *   INDIRECT,  OR  CONSEQUENTIAL  DAMAGES  OR  ANY  DAMAGES  WHATSOEVER
+ *   WHETHER IN AN  ACTION OF CONTRACT, NEGLIGENCE,  STRICT LIABILITY OR
+ *   ANY OTHER  ACTION ARISING OUT OF  OR IN CONNECTION WITH  THE USE OR
+ *   PERFORMANCE OF THIS SOFTWARE.
+ */
+
+==============================================================================
+Notice 5
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  2ddc2dfc7b10abea5778db9fc719bb7a10ac512b03fdeaebd35b9455123b691a  Modules/_decimal/_decimal.c
+==============================================================================
+
+/*
+ * Copyright (c) 2008-2012 Stefan Krah. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS "AS IS" AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
+ */
+
+==============================================================================
+Notice 6
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  142adb769ff02b8a5327f0eb837e1f9a797bdf9a1684d21acd749dbb5b2e5be2  Modules/_hacl/Hacl_HMAC.c
+  d68209032703137326f9aadd9abac8fe4a5c92d391e2f43b0414fa63087adc6b  Modules/_hacl/Hacl_HMAC.h
+  6a492aa586f2d10b1b300ce8ce4c72c976ff7548fee667aded2253f99969ac87  Modules/_hacl/Hacl_Hash_Blake2b.c
+  fac493e96af252abcf5705f0ab4eec59c1f3bc8244e105d75a57c43552dd1569  Modules/_hacl/Hacl_Hash_Blake2b.h
+  9eb22953ce60dde9dc970fec9dfce9d94235f4b7ccd8f0151cad4707dc835d1d  Modules/_hacl/Hacl_Hash_Blake2b_Simd256.c
+  817dcd05d06d804587fce7d8f2f3f42a6fcf6818d2419a3551ef0df70cb7125a  Modules/_hacl/Hacl_Hash_Blake2b_Simd256.h
+  f3204f3e60734d811b6630f879b69ce54eaf367f3fca5889c1026e7a1f3ee1e4  Modules/_hacl/Hacl_Hash_Blake2s.c
+  5cc96313f8c066f055c2819e473c79aeff086ba91a1449d54aa569127cd8601e  Modules/_hacl/Hacl_Hash_Blake2s.h
+  c93746df2f219cbb1634ee6fb0ab1c4cbd381d1f36c637114c68346c9935326d  Modules/_hacl/Hacl_Hash_Blake2s_Simd128.c
+  fe3f17bf237166f872ba88c8204333c4f64bdc4bb29c265448581c7bfea4b151  Modules/_hacl/Hacl_Hash_Blake2s_Simd128.h
+  5b91ed0339074e2e546119833398e2cdb7190c33a59c405bf43b2417c789547d  Modules/_hacl/Hacl_Hash_MD5.c
+  a34534ef36bc8428ac1169ca5f4f1c17a0817507ebae388e3dd825d1a331f28d  Modules/_hacl/Hacl_Hash_MD5.h
+  ce08721d491f3b8a9bd4cde6c27bfcc8fc01471512ccca4bd3c0b764cb551d29  Modules/_hacl/Hacl_Hash_SHA1.c
+  2d5cae94382f5473cf6d2654760375ff1ee9cebdb8d4506b63ba33f488de1559  Modules/_hacl/Hacl_Hash_SHA1.h
+  f8af382de7e29a73c726f9c70770498ddd99e2c4702489ed6e634f0b68597c95  Modules/_hacl/Hacl_Hash_SHA2.c
+  442d8997d2bcda20ddf628665e2e69945400e1ab3019bc14fc7c8e20db20c320  Modules/_hacl/Hacl_Hash_SHA2.h
+  8744f5b6e054c3e5c44f413a60f9154b76dd7230135dcee26fd063755ec64be1  Modules/_hacl/Hacl_Hash_SHA3.c
+  961a686186b76a1cd6a64bcfd06afdc8657b1f901bac991166f498ed16f9349a  Modules/_hacl/Hacl_Hash_SHA3.h
+  29fcf948a3715e09cbbd434cebb6105f276236a6e4947d237b7bf06634bf2432  Modules/_hacl/Hacl_Streaming_HMAC.c
+  6450aef92f507fb0a8a3086b1d2792e7fca07121580c24fdaedd1b32e9ad0a76  Modules/_hacl/Hacl_Streaming_HMAC.h
+  efc7bd11460744768425aedf4e004d3ad3397a5489752b80044ae785f30b78d4  Modules/_hacl/Hacl_Streaming_Types.h
+  96c2a973bc01b1295f7af67c7de3839facfeee36c8848d7d88c62695de98ab21  Modules/_hacl/internal/Hacl_HMAC.h
+  f262738390f56e8e9692acadecd1434c688075047d788283e1fb45d920ea6956  Modules/_hacl/internal/Hacl_Hash_Blake2b.h
+  f22e088ad9c2eb739aefc3685ef3ab1ccaab3c5ef2e5d06cc846ad9f8e3d2669  Modules/_hacl/internal/Hacl_Hash_Blake2b_Simd256.h
+  a4728e43deb0a9d8213b8ddcbda68a63bc73a12fb99aad54b7d28b314776a0d4  Modules/_hacl/internal/Hacl_Hash_Blake2s.h
+  dad568d256a2ccbbbcdd419fe0543ea7137d8065a713a5f009aa52521c0f7f6a  Modules/_hacl/internal/Hacl_Hash_Blake2s_Simd128.h
+  305af1422213ed97e8e5d3d8a9dfee4f21cb2fcd2acf65ee7303ce00b2b4bd2a  Modules/_hacl/internal/Hacl_Hash_MD5.h
+  63c58363ff95e8146d5628dab2da25bc2fd0e8b590fd4823b512c33f843355bb  Modules/_hacl/internal/Hacl_Hash_SHA1.h
+  709c6272f77e2368f6cc0bf36527e3b16dd5d5f3dc26a2afdef8238200af8770  Modules/_hacl/internal/Hacl_Hash_SHA2.h
+  cf49d536a5663379fb4517018b4b3f8a232f8d4c7ddc7edfd60163d13f98a530  Modules/_hacl/internal/Hacl_Hash_SHA3.h
+  916d54d7217517f0360edea920dc21585fbe6d1c2458eac86826182e12c82ec2  Modules/_hacl/internal/Hacl_Impl_Blake2_Constants.h
+  059cf0d31427abf84c626797a97c140630a1a6ead578005162f46fad46663389  Modules/_hacl/internal/Hacl_Streaming_HMAC.h
+  76997c7069a347ac78b65d26354a0324d54add4ca7a02e7be36d6d5e1c9702e0  Modules/_hacl/internal/Hacl_Streaming_Types.h
+==============================================================================
+
+/* MIT License
+ *
+ * Copyright (c) 2016-2022 INRIA, CMU and Microsoft Corporation
+ * Copyright (c) 2022-2023 HACL* Contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+==============================================================================
+Notice 7
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  69dc2e78411e9b271100eb0d2a2d8dc39dd2348afc26f8b4cfba14c025102c7f  Modules/_hacl/include/krml/FStar_UInt128_Verified.h
+  f01e3f0892935f3f659019875f580445b9ea23482afbe11ffbe7cdbd22dbd4d2  Modules/_hacl/include/krml/FStar_UInt_8_16_32_64.h
+  1c9bee7ac4b987c73cc3aba6b7ceed8ec7e75c9a741810e4411f35602490e0d8  Modules/_hacl/include/krml/fstar_uint128_struct_endianness.h
+  c5a04a1f99807cea29ac1832ba17d8a3d3805862d3a713642583be2106e04edb  Modules/_hacl/include/krml/internal/compat.h
+  08bb43ef5626a8450f985da0af345b6658ac8bcc4585f77271decd0e41fc02e0  Modules/_hacl/include/krml/internal/target.h
+  404691cf9b2269ecc754ceca27bb8f8f029f1c8deaa4d967990dcf5ce08cd016  Modules/_hacl/include/krml/internal/types.h
+  6d1a350ec272c83761f1789611d8f60947a4d69fed3d23d8eee38709a0ad2c0a  Modules/_hacl/include/krml/lowstar_endianness.h
+==============================================================================
+
+/*
+  Copyright (c) INRIA and Microsoft Corporation. All rights reserved.
+  Licensed under the Apache 2.0 and MIT Licenses.
+*/
+
+==============================================================================
+Notice 8
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  d907bf6b22ddd8a55e271d19f8e1e5eda07f931d3e5143698171904f0970e549  Modules/_hashopenssl.c
+==============================================================================
+
+/*
+ * Copyright (C) 2005-2010   Gregory P. Smith (greg@krypto.org)
+ * Licensed to PSF under a Contributor Agreement.
+ *
+ * Derived from a skeleton of shamodule.c containing work performed by:
+ *
+ * Andrew Kuchling (amk@amk.ca)
+ * Greg Stein (gstein@lyra.org)
+ *
+ */
+
+==============================================================================
+Notice 9
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  f71ae77e038dcf7260acdb23bca5fae5c240c98958680f0e86e0d5f593a197e9  Modules/_localemodule.c
+==============================================================================
+
+/***********************************************************
+Copyright (C) 1997, 2002, 2003, 2007, 2008 Martin von Loewis
+
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appear in all copies.
+
+This software comes with no warranty. Use at your own risk.
+
+******************************************************************/
+
+==============================================================================
+Notice 10
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  35a2e24897a8bc9ddc1f4118de313978454a251f4e3849d3f54728b34313a55d  Modules/_multiprocessing/multiprocessing.c
+  ca5bdb30bd33110bccb395859cdcb15ca12c0f00cd3d8754943a46efb62e33f9  Modules/_multiprocessing/semaphore.c
+==============================================================================
+
+/*
+ * Extension module used by multiprocessing package
+ *
+ * multiprocessing.c
+ *
+ * Copyright (c) 2006-2008, R Oudkerk
+ * Licensed to PSF under a Contributor Agreement.
+ */
+
+==============================================================================
+Notice 11
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  c80e1ea67f6ce533ac461f6481a8f06def88e70f960f74e6cc000520ce259efd  Modules/_sqlite/connection.c
+  dd9bd17d6a5babc7ea01dbb3809987d6077d8b44057b3c5cdab39a44a64edff7  Modules/_sqlite/connection.h
+  b79760bf5eff961a0157ac91970dda6c0827d4ba7a816cebc87b422b6d810f5f  Modules/_sqlite/cursor.c
+  4a402585492a36f7882de095872b9ee75730ff307d329d6afd77eab3b3062e37  Modules/_sqlite/cursor.h
+  2319892dd0849fa27a1a83396f27e68fa4f2e03a8353b807afc50b8f09086090  Modules/_sqlite/module.c
+  c532015b859040a89504ebfb87039a37a0a0d09039c7ad3cdcb5c13329874c26  Modules/_sqlite/module.h
+==============================================================================
+
+/* connection.c - the connection type
+ *
+ * Copyright (C) 2004-2010 Gerhard Häring <gh@ghaering.de>
+ *
+ * This file is part of pysqlite.
+ *
+ * This software is provided 'as-is', without any express or implied
+ * warranty.  In no event will the authors be held liable for any damages
+ * arising from the use of this software.
+ *
+ * Permission is granted to anyone to use this software for any purpose,
+ * including commercial applications, and to alter it and redistribute it
+ * freely, subject to the following restrictions:
+ *
+ * 1. The origin of this software must not be misrepresented; you must not
+ *    claim that you wrote the original software. If you use this software
+ *    in a product, an acknowledgment in the product documentation would be
+ *    appreciated but is not required.
+ * 2. Altered source versions must be plainly marked as such, and must not be
+ *    misrepresented as being the original software.
+ * 3. This notice may not be removed or altered from any source distribution.
+ */
+
+==============================================================================
+Notice 12
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  2b43a7620580175f5641c149619a1e0c0d8e3185ab7dced9748e6f089862b879  Modules/_sqlite/microprotocols.c
+  79351f98f9d7920d32177051a3e1b26b5879cb5ee4666d1ab2248e2f17bf6aa4  Modules/_sqlite/microprotocols.h
+==============================================================================
+
+/* microprotocols.c - minimalist and non-validating protocols implementation
+ *
+ * Copyright (C) 2003-2004 Federico Di Gregorio <fog@debian.org>
+ *
+ * This file is part of psycopg and was adapted for pysqlite. Federico Di
+ * Gregorio gave the permission to use it within pysqlite under the following
+ * license:
+ *
+ * This software is provided 'as-is', without any express or implied
+ * warranty.  In no event will the authors be held liable for any damages
+ * arising from the use of this software.
+ *
+ * Permission is granted to anyone to use this software for any purpose,
+ * including commercial applications, and to alter it and redistribute it
+ * freely, subject to the following restrictions:
+ *
+ * 1. The origin of this software must not be misrepresented; you must not
+ *    claim that you wrote the original software. If you use this software
+ *    in a product, an acknowledgment in the product documentation would be
+ *    appreciated but is not required.
+ * 2. Altered source versions must be plainly marked as such, and must not be
+ *    misrepresented as being the original software.
+ * 3. This notice may not be removed or altered from any source distribution.
+ */
+
+==============================================================================
+Notice 13
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  681535fd80ba41caa44829d21bf282b64e68bf72aa3be78686cffe3507094831  Modules/_sre/sre.c
+==============================================================================
+
+/*
+ * Secret Labs' Regular Expression Engine
+ *
+ * regular expression matching engine
+ *
+ * partial history:
+ * 1999-10-24 fl   created (based on existing template matcher code)
+ * 2000-03-06 fl   first alpha, sort of
+ * 2000-08-01 fl   fixes for 1.6b1
+ * 2000-08-07 fl   use PyOS_CheckStack() if available
+ * 2000-09-20 fl   added expand method
+ * 2001-03-20 fl   lots of fixes for 2.1b2
+ * 2001-04-15 fl   export copyright as Python attribute, not global
+ * 2001-04-28 fl   added __copy__ methods (work in progress)
+ * 2001-05-14 fl   fixes for 1.5.2 compatibility
+ * 2001-07-01 fl   added BIGCHARSET support (from Martin von Loewis)
+ * 2001-10-18 fl   fixed group reset issue (from Matthew Mueller)
+ * 2001-10-20 fl   added split primitive; re-enable unicode for 1.6/2.0/2.1
+ * 2001-10-21 fl   added sub/subn primitive
+ * 2001-10-24 fl   added finditer primitive (for 2.2 only)
+ * 2001-12-07 fl   fixed memory leak in sub/subn (Guido van Rossum)
+ * 2002-11-09 fl   fixed empty sub/subn return type
+ * 2003-04-18 mvl  fully support 4-byte codes
+ * 2003-10-17 gn   implemented non recursive scheme
+ * 2013-02-04 mrab added fullmatch primitive
+ *
+ * Copyright (c) 1997-2001 by Secret Labs AB.  All rights reserved.
+ *
+ * This version of the SRE library can be redistributed under CNRI's
+ * Python 1.6 license.  For any other use, please contact Secret Labs
+ * AB (info@pythonware.com).
+ *
+ * Portions of this engine have been developed in cooperation with
+ * CNRI.  Hewlett-Packard provided funding for 1.6 integration and
+ * other compatibility work.
+ */
+
+==============================================================================
+Notice 14
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  e5a03d9d5f783266d0378e7321e590bec221be3bc1ca137873493937ceb4b9c5  Modules/_tkinter.c
+==============================================================================
+
+/***********************************************************
+Copyright (C) 1994 Steen Lumholt.
+
+                        All Rights Reserved
+
+******************************************************************/
+
+==============================================================================
+Notice 15
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  b5919586319f5e28f9a4c1754691908af77489aadcbde97ca1ca998af2fcd1d2  Modules/binascii.c
+==============================================================================
+
+/*  Crc - 32 BIT ANSI X3.66 CRC checksum files
+    Also known as: ISO 3307
+**********************************************************************|
+*                                                                    *|
+* Demonstration program to compute the 32-bit CRC used as the frame  *|
+* check sequence in ADCCP (ANSI X3.66, also known as FIPS PUB 71     *|
+* and FED-STD-1003, the U.S. versions of CCITT's X.25 link-level     *|
+* protocol).  The 32-bit FCS was added via the Federal Register,     *|
+* 1 June 1982, p.23798.  I presume but don't know for certain that   *|
+* this polynomial is or will be included in CCITT V.41, which        *|
+* defines the 16-bit CRC (often called CRC-CCITT) polynomial.  FIPS  *|
+* PUB 78 says that the 32-bit FCS reduces otherwise undetected       *|
+* errors by a factor of 10^-5 over 16-bit FCS.                       *|
+*                                                                    *|
+**********************************************************************|
+
+ Copyright (C) 1986 Gary S. Brown.  You may use this program, or
+ code or tables extracted from it, as desired without restriction.
+
+ First, the polynomial itself and its table of feedback terms.  The
+ polynomial is
+ X^32+X^26+X^23+X^22+X^16+X^12+X^11+X^10+X^8+X^7+X^5+X^4+X^2+X^1+X^0
+ Note that we take it "backwards" and put the highest-order term in
+ the lowest-order bit.  The X^32 term is "implied"; the LSB is the
+ X^31 term, etc.  The X^0 term (usually shown as "+1") results in
+ the MSB being 1.
+
+ Note that the usual hardware shift register implementation, which
+ is what we're using (we're merely optimizing it by doing eight-bit
+ chunks at a time) shifts bits into the lowest-order term.  In our
+ implementation, that means shifting towards the right.  Why do we
+ do it this way?  Because the calculated CRC must be transmitted in
+ order from highest-order term to lowest-order term.  UARTs transmit
+ characters in order from LSB to MSB.  By storing the CRC this way,
+ we hand it to the UART in the order low-byte to high-byte; the UART
+ sends each low-bit to hight-bit; and the result is transmission bit
+ by bit from highest- to lowest-order term without requiring any bit
+ shuffling on our part.  Reception works similarly.
+
+ The feedback terms table consists of 256, 32-bit entries.  Notes:
+
+  1. The table can be generated at runtime if desired; code to do so
+     is shown later.  It might not be obvious, but the feedback
+     terms simply represent the results of eight shift/xor opera-
+     tions for all combinations of data and CRC register values.
+
+  2. The CRC accumulation logic is the same for all CRC polynomials,
+     be they sixteen or thirty-two bits wide.  You simply choose the
+     appropriate table.  Alternatively, because the table can be
+     generated at runtime, you can start by generating the table for
+     the polynomial in question and use exactly the same "updcrc",
+     if your application needn't simultaneously handle two CRC
+     polynomials.  (Note, however, that XMODEM is strange.)
+
+  3. For 16-bit CRCs, the table entries need be only 16 bits wide;
+     of course, 32-bit entries work OK if the high 16 bits are zero.
+
+  4. The values must be right-shifted by eight bits by the "updcrc"
+     logic; the shift must be unsigned (bring in zeroes).  On some
+     hardware you could probably optimize the shift in assembler by
+     using byte-swap instructions.
+********************************************************************/
+
+==============================================================================
+Notice 16
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  a2126c62c4c1c036f21be9e27adaf0eddc891e1260aa80376ef5848092fae9ab  Modules/sha3module.c
+==============================================================================
+
+/* SHA3 module
+ *
+ * This module provides an interface to the SHA3 algorithm
+ *
+ * See below for information about the original code this module was
+ * based upon. Additional work performed by:
+ *
+ *  Andrew Kuchling (amk@amk.ca)
+ *  Greg Stein (gstein@lyra.org)
+ *  Trevor Perrin (trevp@trevp.net)
+ *  Gregory P. Smith (greg@krypto.org)
+ *
+ * Copyright (C) 2012-2022  Christian Heimes (christian@python.org)
+ * Licensed to PSF under a Contributor Agreement.
+ *
+ */
+
+==============================================================================
+Notice 17
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  dc17d5346a9bc9736dc982c0475b513260d5ece4b3094f0a90636019cbd20b45  Modules/syslogmodule.c
+==============================================================================
+
+/***********************************************************
+Copyright 1994 by Lance Ellinghouse,
+Cathedral City, California Republic, United States of America.
+
+                        All Rights Reserved
+
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appear in all copies and that
+both that copyright notice and this permission notice appear in
+supporting documentation, and that the name of Lance Ellinghouse
+not be used in advertising or publicity pertaining to distribution
+of the software without specific, written prior permission.
+
+LANCE ELLINGHOUSE DISCLAIMS ALL WARRANTIES WITH REGARD TO
+THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS, IN NO EVENT SHALL LANCE ELLINGHOUSE BE LIABLE FOR ANY SPECIAL,
+INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING
+FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION
+WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+******************************************************************/
+
+==============================================================================
+Notice 18
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  9aa4a27d22b23a82e752135ca10d0b0b9b6a0e5ba3c1efe7ae07038a0277018a  Objects/unicodeobject.c
+==============================================================================
+
+/*
+
+Unicode implementation based on original code by Fredrik Lundh,
+modified by Marc-Andre Lemburg <mal@lemburg.com>.
+
+Major speed upgrades to the method implementations at the Reykjavik
+NeedForSpeed sprint, by Fredrik Lundh and Andrew Dalke.
+
+Copyright (c) Corporation for National Research Initiatives.
+
+--------------------------------------------------------------------
+The original string type implementation is:
+
+  Copyright (c) 1999 by Secret Labs AB
+  Copyright (c) 1999 by Fredrik Lundh
+
+By obtaining, using, and/or copying this software and/or its
+associated documentation, you agree that you have read, understood,
+and will comply with the following terms and conditions:
+
+Permission to use, copy, modify, and distribute this software and its
+associated documentation for any purpose and without fee is hereby
+granted, provided that the above copyright notice appears in all
+copies, and that both that copyright notice and this permission notice
+appear in supporting documentation, and that the name of Secret Labs
+AB or the author not be used in advertising or publicity pertaining to
+distribution of the software without specific, written prior
+permission.
+
+SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO
+THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS.  IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
+OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+--------------------------------------------------------------------
+
+*/
+
+==============================================================================
+Notice 19
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  a738cbdcc475ad3edf8e1d9dea2b0d81b57c5c923104c0b1fdb3048e0d8c0663  Python/dynamic_annotations.c
+==============================================================================
+
+/* Copyright (c) 2008-2009, Google Inc.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ *     * Redistributions of source code must retain the above copyright
+ * notice, this list of conditions and the following disclaimer.
+ *     * Neither the name of Google Inc. nor the names of its
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * ---
+ * Author: Kostya Serebryany
+ */
+
+==============================================================================
+Notice 20
+From CPython 3.14.11
+  https://github.com/python/cpython/tree/v3.14.11
+  e8f00fa3048bb8936bddff9f2472a85dc3f9ad20ef1f67ac9eecfeec1b3dfc15  Python/getopt.c
+==============================================================================
+
+/*---------------------------------------------------------------------------*
+ * <RCS keywords>
+ *
+ * C++ Library
+ *
+ * Copyright 1992-1994, David Gottner
+ *
+ *                    All Rights Reserved
+ *
+ * Permission to use, copy, modify, and distribute this software and its
+ * documentation for any purpose and without fee is hereby granted,
+ * provided that the above copyright notice, this permission notice and
+ * the following disclaimer notice appear unmodified in all copies.
+ *
+ * I DISCLAIM ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING ALL
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.  IN NO EVENT SHALL I
+ * BE LIABLE FOR ANY SPECIAL, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY
+ * DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA, OR PROFITS, WHETHER
+ * IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
+ * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ *---------------------------------------------------------------------------*/
+
+==============================================================================
+Notice 21
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  b9bc9ba5a2160dccee62ccbb4371c90c5d1c654d55b8ae08f33fa29c58876050  src/crypto/internal/fips140/edwards25519/scalar.go
+==============================================================================
+
+// The field implementation in scalar_fiat.go is generated by the fiat-crypto
+// project (https://github.com/mit-plv/fiat-crypto) at version v0.0.9 (23d2dbc)
+// from a formally verified model.
+//
+// fiat-crypto code comes under the following license.
+//
+//     Copyright (c) 2015-2020 The fiat-crypto Authors. All rights reserved.
+//
+//     Redistribution and use in source and binary forms, with or without
+//     modification, are permitted provided that the following conditions are
+//     met:
+//
+//         1. Redistributions of source code must retain the above copyright
+//         notice, this list of conditions and the following disclaimer.
+//
+//     THIS SOFTWARE IS PROVIDED BY the fiat-crypto authors "AS IS"
+//     AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+//     THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+//     PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL Berkeley Software Design,
+//     Inc. BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+//     EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+//     PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+//     PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+//     LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+//     NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+//     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+==============================================================================
+Notice 22
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  777b61ebf72d42b754004fe6a5e9a4ac7fb85fb95cd5e6fef396540ce6c42ee1  src/math/atan.go
+  1660975b05851b22747bffa9e1e8990c73f86a558e364c46b6b3054fdfc596a4  src/math/cmplx/exp.go
+  913640c10f5093e8cdaafa1ebebbf5175b5a156bdc0fa89d77350dd4dad3be9b  src/math/sin.go
+==============================================================================
+
+// The original C code, the long comment, and the constants below were
+// from http://netlib.sandia.gov/cephes/cmath/atan.c, available from
+// http://www.netlib.org/cephes/cmath.tgz.
+// The go code is a version of the original C.
+//
+// atan.c
+// Inverse circular tangent (arctangent)
+//
+// SYNOPSIS:
+// double x, y, atan();
+// y = atan( x );
+//
+// DESCRIPTION:
+// Returns radian angle between -pi/2 and +pi/2 whose tangent is x.
+//
+// Range reduction is from three intervals into the interval from zero to 0.66.
+// The approximant uses a rational function of degree 4/5 of the form
+// x + x**3 P(x)/Q(x).
+//
+// ACCURACY:
+//                      Relative error:
+// arithmetic   domain    # trials  peak     rms
+//    DEC       -10, 10   50000     2.4e-17  8.3e-18
+//    IEEE      -10, 10   10^6      1.8e-16  5.0e-17
+//
+// Cephes Math Library Release 2.8:  June, 2000
+// Copyright 1984, 1987, 1989, 1992, 2000 by Stephen L. Moshier
+//
+// The readme file at http://netlib.sandia.gov/cephes/ says:
+//    Some software in this archive may be from the book _Methods and
+// Programs for Mathematical Functions_ (Prentice-Hall or Simon & Schuster
+// International, 1989) or from the Cephes Mathematical Library, a
+// commercial product. In either event, it is copyrighted by the author.
+// What you see here may be used freely but it comes with no support or
+// guarantee.
+//
+//   The two known misprints in the book are repaired here in the
+// source listings for the gamma function and the incomplete beta
+// integral.
+//
+//   Stephen L. Moshier
+//   moshier@na-net.ornl.gov
+
+==============================================================================
+Notice 23
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  de08f8225477bd143bd5318c5f46b7e26bdb008db8e4d174c6130e751e66e335  src/math/cbrt.go
+==============================================================================
+
+// The go code is a modified version of the original C code from
+// http://www.netlib.org/fdlibm/s_cbrt.c and came with this notice.
+//
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunSoft, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+==============================================================================
+Notice 24
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  d8675d3d9c665ec0db5cc15478c03efb244301bfa1268d02ae1861bf6f2812ab  src/math/log.go
+==============================================================================
+
+// The original C code, the long comment, and the constants
+// below are from FreeBSD's /usr/src/lib/msun/src/e_log.c
+// and came with this notice. The go code is a simpler
+// version of the original C.
+//
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// __ieee754_log(x)
+// Return the logarithm of x
+//
+// Method :
+//   1. Argument Reduction: find k and f such that
+//			x = 2**k * (1+f),
+//	   where  sqrt(2)/2 < 1+f < sqrt(2) .
+//
+//   2. Approximation of log(1+f).
+//	Let s = f/(2+f) ; based on log(1+f) = log(1+s) - log(1-s)
+//		 = 2s + 2/3 s**3 + 2/5 s**5 + .....,
+//	     	 = 2s + s*R
+//      We use a special Reme algorithm on [0,0.1716] to generate
+//	a polynomial of degree 14 to approximate R.  The maximum error
+//	of this polynomial approximation is bounded by 2**-58.45. In
+//	other words,
+//		        2      4      6      8      10      12      14
+//	    R(z) ~ L1*s +L2*s +L3*s +L4*s +L5*s  +L6*s  +L7*s
+//	(the values of L1 to L7 are listed in the program) and
+//	    |      2          14          |     -58.45
+//	    | L1*s +...+L7*s    -  R(z) | <= 2
+//	    |                             |
+//	Note that 2s = f - s*f = f - hfsq + s*hfsq, where hfsq = f*f/2.
+//	In order to guarantee error in log below 1ulp, we compute log by
+//		log(1+f) = f - s*(f - R)		(if f is not too large)
+//		log(1+f) = f - (hfsq - s*(hfsq+R)).	(better accuracy)
+//
+//	3. Finally,  log(x) = k*Ln2 + log(1+f).
+//			    = k*Ln2_hi+(f-(hfsq-(s*(hfsq+R)+k*Ln2_lo)))
+//	   Here Ln2 is split into two floating point number:
+//			Ln2_hi + Ln2_lo,
+//	   where n*Ln2_hi is always exact for |n| < 2000.
+//
+// Special cases:
+//	log(x) is NaN with signal if x < 0 (including -INF) ;
+//	log(+INF) is +INF; log(0) is -INF with signal;
+//	log(NaN) is that NaN with no signal.
+//
+// Accuracy:
+//	according to an error analysis, the error is always less than
+//	1 ulp (unit in the last place).
+//
+// Constants:
+// The hexadecimal values are the intended ones for the following
+// constants. The decimal values may be used, provided that the
+// compiler will convert from decimal to binary accurately enough
+// to produce the hexadecimal values shown.
+
+==============================================================================
+Notice 25
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  c7e036d1511bea94992014f9b8c9259e5737c385cdd5135db9092369250d4a94  src/math/sqrt.go
+==============================================================================
+
+// The original C code and the long comment below are
+// from FreeBSD's /usr/src/lib/msun/src/e_sqrt.c and
+// came with this notice. The go code is a simplified
+// version of the original C.
+//
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// __ieee754_sqrt(x)
+// Return correctly rounded sqrt.
+//           -----------------------------------------
+//           | Use the hardware sqrt if you have one |
+//           -----------------------------------------
+// Method:
+//   Bit by bit method using integer arithmetic. (Slow, but portable)
+//   1. Normalization
+//      Scale x to y in [1,4) with even powers of 2:
+//      find an integer k such that  1 <= (y=x*2**(2k)) < 4, then
+//              sqrt(x) = 2**k * sqrt(y)
+//   2. Bit by bit computation
+//      Let q  = sqrt(y) truncated to i bit after binary point (q = 1),
+//           i                                                   0
+//                                     i+1         2
+//          s  = 2*q , and      y  =  2   * ( y - q  ).          (1)
+//           i      i            i                 i
+//
+//      To compute q    from q , one checks whether
+//                  i+1       i
+//
+//                            -(i+1) 2
+//                      (q + 2      )  <= y.                     (2)
+//                        i
+//                                                            -(i+1)
+//      If (2) is false, then q   = q ; otherwise q   = q  + 2      .
+//                             i+1   i             i+1   i
+//
+//      With some algebraic manipulation, it is not difficult to see
+//      that (2) is equivalent to
+//                             -(i+1)
+//                      s  +  2       <= y                       (3)
+//                       i                i
+//
+//      The advantage of (3) is that s  and y  can be computed by
+//                                    i      i
+//      the following recurrence formula:
+//          if (3) is false
+//
+//          s     =  s  ,       y    = y   ;                     (4)
+//           i+1      i          i+1    i
+//
+//      otherwise,
+//                         -i                      -(i+1)
+//          s     =  s  + 2  ,  y    = y  -  s  - 2              (5)
+//           i+1      i          i+1    i     i
+//
+//      One may easily use induction to prove (4) and (5).
+//      Note. Since the left hand side of (3) contain only i+2 bits,
+//            it is not necessary to do a full (53-bit) comparison
+//            in (3).
+//   3. Final rounding
+//      After generating the 53 bits result, we compute one more bit.
+//      Together with the remainder, we can decide whether the
+//      result is exact, bigger than 1/2ulp, or less than 1/2ulp
+//      (it will never equal to 1/2ulp).
+//      The rounding mode can be detected by checking whether
+//      huge + tiny is equal to huge, and whether huge - tiny is
+//      equal to huge for some floating point number "huge" and "tiny".
+//
+//
+// Notes:  Rounding mode detection omitted. The constants "mask", "shift",
+// and "bias" are found in src/math/bits.go
+
+==============================================================================
+Notice 26
+From Go 1.26.10
+  https://dl.google.com/go/go1.26.10.src.tar.gz
+  1d239c1a965baf43cbdfb82a5144d33aadd95d20ff95becf8347a93ddf08985d  src/runtime/memmove_amd64.s
+==============================================================================
+
+// Derived from Inferno's libkern/memmove-386.s (adapted for amd64)
+// https://bitbucket.org/inferno-os/inferno-os/src/master/libkern/memmove-386.s
+//
+//         Copyright © 1994-1999 Lucent Technologies Inc. All rights reserved.
+//         Revisions Copyright © 2000-2007 Vita Nuova Holdings Limited (www.vitanuova.com).  All rights reserved.
+//         Portions Copyright 2009 The Go Authors. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+// THE SOFTWARE.
+
+==============================================================================
+Notice 27
+From Go module github.com/gin-contrib/sse v1.1.2
+  https://proxy.golang.org/github.com/gin-contrib/sse/@v/v1.1.2.zip
+  5d3bf2ad0cf9767c954e4dc7d7a48676688fa211de84a6e74858c951bc72907b  sse-encoder.go
+From Go module github.com/gin-gonic/gin v1.12.0
+  https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip
+  176e200c0c0ae26eff015202787285d5205ff068d475dce9339fc5dd29008cd2  binding/binding.go
+  f0fd8f3de4ffd97ed820bc183256327e9feaae5e4aaddc9d60325be4eef78cb1  binding/form.go
+  f4614e1a18dd51ee8cfa6030c4a62b55920675d74eca9b54c0891038bbf098dc  binding/form_mapping.go
+  d243c6e10cf15fb599b2251359c822604029af7d4e1cfa415a58d7b9939f9c44  binding/json.go
+  ecf334672b445c9344eee175a12fa222fbb7941153530772b28af6561fb8b828  binding/protobuf.go
+  02ada76ed4d142b4d3e1813c068c2c43e9e01c19276eda5c875039355947b18a  binding/xml.go
+  d2ef92395e01aefd21796623338c6baacaa1e6930a5bf994f62f010e4765e41b  context.go
+  b0d7cf5455f4a0f7969e39e65de131f72ad44018f51cbf9d70ede0eeecaa8737  debug.go
+  72b6893e15bb053bedaee8292166f1430991f45aa11ae5614439b71c90cf448f  deprecated.go
+  98e86f323c9bf2b960f631d85f080417394758d79d1a9bfd7a45dd0f51fb57ea  errors.go
+  7489e54df8c18c20bb60c30ff82c0aed2f72332ba7c124be000502645fc12be8  gin.go
+  ea27eff2d108922bfb0f4f669beefcfe44727b4a749dfff3e596980063a339c7  logger.go
+  ce47afda3ca06f979b1689e1340c604f72639d2d8dfca5265bec56f7bb6dfb7e  mode.go
+  02cd9e0ec287f8a7ea385ba34959f078d976843ecb042cd0cdcc5af72a9e5e51  recovery.go
+  125bc263ba1adaa1a9e8baf7768db0ba0ee6da88369b801bbf6f5b8cb8874a6b  render/data.go
+  04202d9220d5cae9665d88772d9e58a99f1a4cc7d828f4d0d66e7147b50eeaa2  render/html.go
+  fa3d00b7dcbc6af8cfab53d99eb2adf21951230109376b06d6dce263fa41fd11  render/json.go
+  d00418bf3fc3918824f30dd80254415f15a34096263371dc1d8de841d3147757  render/redirect.go
+  709fe913e78f59dff8aa42f5cc3a582ef7f0af3595cd124183f409beaab9d4e8  render/render.go
+  577425b4241128ad49c23799008966c731a1cc81392b2b5104857fbfdc311a1b  render/text.go
+  6f39fd2b0fa715c31ab97a943f0e5885b0bbd117ebe45f8f8ee995baf3d62573  render/xml.go
+  c5af9504304e2e180a1a97dbc3ff61fe1fe801d6e0ae8bc8d00ce159524829e3  render/yaml.go
+  ba31f0d43862f3f38fad4d860b31b4a37cb272a1babe1e5442a11031b530adec  response_writer.go
+  e00c81913a4f1da0406ee0a53108ad51eb3d2c3f77d177f9696b31636d4a5b7c  routergroup.go
+  fa56dc5cda7167649957f412bfb4acbd498ceb7e259ff76195ac0d256cd52e45  utils.go
+==============================================================================
+
+// Copyright 2014 Manu Martinez-Almeida.  All rights reserved.
+// Use of this source code is governed by a MIT style
+// license that can be found in the LICENSE file.
+
+==============================================================================
+Notice 28
+From Go module github.com/gin-gonic/gin v1.12.0
+  https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip
+  9f3b944f8079a616f08197adfc00e9e623fffd572e6faba3975c70406f5e6c4f  binding/bson.go
+  e5f9ca595f98cd59a4dbf2e5a69a952ccfdee0a5fe14e106bfd207d23d9d89af  codec/json/json.go
+  322a38dda80d538f01c782592f14aa2f124cd3cf5a6d5fd147718c98f9733bff  render/bson.go
+==============================================================================
+
+// Copyright 2025 Gin Core Team. All rights reserved.
+// Use of this source code is governed by a MIT style
+// license that can be found in the LICENSE file.
+
+==============================================================================
+Notice 29
+From Go module github.com/gin-gonic/gin v1.12.0
+  https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip
+  473ee61725b145280b4278f4d1e7b5d5d57534afdd5a9451672fe7799aadd32f  path.go
+==============================================================================
+
+// Copyright 2013 Julien Schmidt. All rights reserved.
+// Based on the path package, Copyright 2009 The Go Authors.
+// Use of this source code is governed by a BSD-style license that can be found
+// at https://github.com/julienschmidt/httprouter/blob/master/LICENSE.
+
+==============================================================================
+Notice 30
+From Go module github.com/gin-gonic/gin v1.12.0
+  https://proxy.golang.org/github.com/gin-gonic/gin/@v/v1.12.0.zip
+  89d06fd0d30e5b6531b04af306ce71bec079e3e7446ee0496f2260613ede0fe7  tree.go
+==============================================================================
+
+// Copyright 2013 Julien Schmidt. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be found
+// at https://github.com/julienschmidt/httprouter/blob/master/LICENSE
+
+==============================================================================
+Notice 31
+From Go module github.com/klauspost/compress v1.20.3
+  https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.3.zip
+  71683e7e1962fef7d24c04df7a71fbe7805ba8be752feaa762de7e6ee17ddff8  fse/bitreader.go
+  33a91e28f3e5f677fc25f5a7b2902f1643bbb0d7b99efb8c9a43737038860e3d  fse/bitwriter.go
+  6de39e2a6e4d3a345e8a94ea5a44d32a458c5753470cca426c993fb935a80f7e  fse/bytereader.go
+  9e422fcfb2e595e86b016830dc919f4a8129611defe1e7ad8d8c5e366bea21bb  fse/compress.go
+  3580074f1c364c539eabb07992f542f9bcc024d1d2e4e3977353d53a56efc4ff  fse/fse.go
+  1dd98d552acbc3530c9d77b14b0365f4e10485394f06fb330379b64be09a4bce  huff0/bitreader.go
+==============================================================================
+
+// Copyright 2018 Klaus Post. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+// Based on work Copyright (c) 2013, Yann Collet, released under BSD License.
+
+==============================================================================
+Notice 32
+From Go module github.com/mattn/go-sqlite3 v1.14.52
+  https://proxy.golang.org/github.com/mattn/go-sqlite3/@v/v1.14.52.zip
+  1e1ecd7e523bc587aa7bdc4119b470b61f51aff913e4cc4856075df0af3bd2f2  sqlite3.go
+  eb7d53a779df5fc73c15ad9134a28334cb4a31808f41bd28071f8f49a0c462bc  sqlite3_func_crypt.go
+  9a43a2917cc566ba6013bf5c37a1c5a5da30fb889fdaba07813a5f8b33910deb  sqlite3_opt_userauth_omit.go
+==============================================================================
+
+// Copyright (C) 2019 Yasuhiro Matsumoto <mattn.jp@gmail.com>.
+// Copyright (C) 2018 G.J.R. Timmer <gjr.timmer@gmail.com>.
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file.
+
+==============================================================================
+Notice 33
+From Go module github.com/mattn/go-sqlite3 v1.14.52
+  https://proxy.golang.org/github.com/mattn/go-sqlite3/@v/v1.14.52.zip
+  c76c95235b2ee234190f7a8c443c4e15be9111ddd597e9f8bc85a1fc8f974023  sqlite3_opt_preupdate_omit.go
+==============================================================================
+
+// Copyright (C) 2019 G.J.R. Timmer <gjr.timmer@gmail.com>.
+// Copyright (C) 2018 segment.com <friends@segment.com>
+//
+// Use of this source code is governed by an MIT-style
+// license that can be found in the LICENSE file.
+
+==============================================================================
+Notice 34
+From Go module github.com/spf13/cobra v1.7.0
+  https://proxy.golang.org/github.com/spf13/cobra/@v/v1.7.0.zip
+  fe1167ae9597e7d4777fcc86ded430ed0782d2412fe26cae1495341a58c77ea7  active_help.go
+  2ec92f1f7b1af981bedb8bcb511e0b67e4392139ab4f2a09ce7d1938597da71b  args.go
+  523714c1f42f3504a86196943f8cdf5eae193f61f60289849e2b93b4a5ccbb6d  bash_completions.go
+  74b7aaa8af4be46954b04804d9afe1769fcb483f779cf0898125e2d450b37f82  bash_completionsV2.go
+  8bb56a756186bb997264f096ca1f2bfdb011a29cd4fb82e0e33b49b5addd1cb2  cobra.go
+  37732bd55bc91e73f22983963fdfb7e5683e2a439804abe8ee78f10845eb67f1  command.go
+  cec0885218791932d7088960ed735e58a21c78918124a44895497e0e5da7b98c  completions.go
+  d774df8eb723b841883cbe5fdea9161b608e507df103f9bfb3a6cf077822e207  fish_completions.go
+  27b066d66906ec7ae65f9284d46bef31bcd033baf23091bbb235f3451018a137  flag_groups.go
+  7fcd52eefcc2c1bd155acb1689ea4e7224ffd5297a973d5b8385e6ecc0f87cf1  powershell_completions.go
+  38244d5514d8de4c7bd1e03890992a9ee73885af53aab4294d8bed2d76f8938d  shell_completions.go
+  a80998389020b259308582d539cb3ae0979f83b55e8ffa68b20c46b015feae24  zsh_completions.go
+==============================================================================
+
+// Copyright 2013-2023 The Cobra Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+==============================================================================
+Notice 35
+From Go module go.mongodb.org/mongo-driver/v2 v2.9.2
+  https://proxy.golang.org/go.mongodb.org/mongo-driver/v2/@v/v2.9.2.zip
+  35635b21718c6b799944788ae4d8d362cf81e4c5af3687319d5c93bca8dcd8a5  bson/array_codec.go
+  e7c7aae1198f8f323a22f99852a72e484cee1428f02c8bbdeb534221092aa6f3  bson/bsoncodec.go
+  ff9eed1c0edf213d9e4bd9c22a7382045d7ecf5f8eb841c64e44461deb1f19f3  bson/byte_slice_codec.go
+  660cb65567141448571185e1cbac2458692197e8ee1a378a8b00c8284ce67463  bson/codec_cache.go
+  8591a2e4290b8cc61610d7eeadd0244ec179f14d439418c0ec008abddc2dddd4  bson/cond_addr_codec.go
+  78b6ae815b56a0f27d2615a9133643347c3c6026ed97c0942957ee9f42425364  bson/copier.go
+  608a6ba44dfd8e5bacb0f5a3d59095a52d5c508bad2720d3364400e60c55628b  bson/decoder.go
+  94d97c1f21a3d1e04dda8ae9ca44871f51b4a0afff04aee5e354e331a75f845d  bson/default_value_decoders.go
+  5fb5d6ccb3fac3d11a7de011cb87ea0311cc52192b955ca96380111ec9874c1e  bson/default_value_encoders.go
+  ddb18b7e6f6184eff566e8345db17a8aca3353b6de5420ee11d5ae625746d587  bson/empty_interface_codec.go
+  f3bf39a1898e4fa0cb75f6fd406e51ad095984064335c9504063b7dcb346cb21  bson/encoder.go
+  509f1d4f14ce13d6487fdc1b9ab27e078c51d1f77d101f9d6d65b17cf8967bba  bson/extjson_parser.go
+  5d2a2a0b3e1cfe8db856129669c46d0675468c91eee1cb0935b298aaf11fdcdf  bson/extjson_writer.go
+  65354d5a9f2f407c8f9f3c699e29b61deee1f53d52ae80e2f740bb2643851186  bson/map_codec.go
+  7991543aefa2b92e25b324bbeb47c008b6efc796325ff8fdadedf25beb8e6bca  bson/marshal.go
+  3e7aa01ab1cbbeb0d0d8b5268edc5f23f5f2f3136d39c3d98eb3d53ca2e11df7  bson/mgoregistry.go
+  5ecb8a3cedc1d484506c6727c79757bc3f920932310b924db6638dd62324c346  bson/mode.go
+  20e4fc404a51e9caff7499aa840405033cd6d373ceea0a3f5bd687f2ad63a599  bson/pointer_codec.go
+  bca4f112f6acedc294c450f72dbb430a082f42d68b355d1963c34a1b380a79e0  bson/primitive_codecs.go
+  8c97579d2792c08498aa3949367aeec49b2006c10c802ed54476b64ec58d825a  bson/raw.go
+  ef8a35411604c00f71fe49231b7e9de9cafe9fda5d9103937e1db946c52ba499  bson/raw_element.go
+  1890d0d75118e3cd9fc59776df8981897dec06f2f4ff0df222c406e7cff0c493  bson/raw_value.go
+  3a03611c09723eec708067bb26419c93c3ae9feff4f731801e0da4a4afc6124c  bson/registry.go
+  1ab01b437f418c097ec63c7f260123d54a3e9226d3c73938f0cc7a7aaacaad8c  bson/slice_codec.go
+  dde47ed96194242682a3c0c7295a820bacdced1e538b801a28fac386f14b1fdc  bson/string_codec.go
+  2df27fcc3a7de8aa23646b7081aeb63d7caa52ff79aa3c1ce1cbc304fbe37a65  bson/struct_codec.go
+  ed4789795c73c1c3ff1bc0e55d894f8d18557b599798945f4d3d9bed2bf0993a  bson/struct_tag_parser.go
+  92194235176e6e366cebcd25f39aff7ad5ff9a40e5f285fb3ec0bd7c44223430  bson/time_codec.go
+  175378d91c5ea9bd6898884a7f025792d725915f319cdf503a179a0d7cb7b10a  bson/types.go
+  26fe5c90a16f378d26521253667b4e56f42c8be1329bc9ca7ea8c6f3efdd355e  bson/uint_codec.go
+  22dac89d4e4c3f800d5fa3e3c009e458a54c7f5c5f7e6dd28080eb65b673b7e0  bson/unmarshal.go
+  ac27cba362a03e7993ce6985f2d94f6b9e97d8eeefb6d62ee2034fdf3b27f00a  bson/value_reader.go
+  8423de38f8474b1d7e3d0f9d298c1e93d6d4950559c6d666691009c7f66167c9  bson/value_writer.go
+  7d87380620c3c322359b1012c9dec811b04a9efb0978897b54f04790bd6d73b5  bson/writer.go
+  fa1fa87c80fcb9c892fe6e8ad4e0490016b8f8d371b55e1a43b701d20f7ddcc8  internal/decimal128/decimal128.go
+  580afd76b1e204574de93be06efe38bc46289cfbf02213190948cdeb64b025ab  x/bsonx/bsoncore/array.go
+  7f8277f8f59778844cb7b09d7ab348c9066cbcaf653920c8534f4a0267ecdb79  x/bsonx/bsoncore/bsoncore.go
+  afdfd03c01142dfc5bd7d390ba79bef23691278910beb28755dc20d19b0052ed  x/bsonx/bsoncore/document.go
+  ab35b43edf136453c015ed0423c922c7f4db77f199af48d8e9c499d7d147d850  x/bsonx/bsoncore/element.go
+  3c429e36597e1629afd9adece68c7e0a780e4257ec84078e6916e916504cbf5b  x/bsonx/bsoncore/type.go
+  26f61d2b22714539b5977b37997beac14bd14c72542cb04e50bcb43d25ed54bb  x/bsonx/bsoncore/value.go
+==============================================================================
+
+// Copyright (C) MongoDB, Inc. 2017-present.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may
+// not use this file except in compliance with the License. You may obtain
+// a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+==============================================================================
+Notice 36
+From Go module go.mongodb.org/mongo-driver/v2 v2.9.2
+  https://proxy.golang.org/go.mongodb.org/mongo-driver/v2/@v/v2.9.2.zip
+  9926524d1384cca40425a696f3704bed27b9a2d7bb41971ce243acc4c89c79dc  bson/decimal.go
+  f3ac25c032aaf4008e1550ba7cabd723121c8837e55401e7b7438010431c0f3c  bson/objectid.go
+  9c3fd2a3f61e3f4c4b8bd03edc6baa590744e2ed4e5a3feb74216476e1250ac1  bson/primitive.go
+==============================================================================
+
+// Copyright (C) MongoDB, Inc. 2017-present.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may
+// not use this file except in compliance with the License. You may obtain
+// a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+//
+// Based on gopkg.in/mgo.v2/bson by Gustavo Niemeyer
+// See THIRD-PARTY-NOTICES for original license terms.
+
+==============================================================================
+Notice 37
+From Ollama v0.40.12
+  https://github.com/ollama/ollama/tree/v0.40.12
+  738d2dab033d98ca6b65492eb7550d39093b8204aa20f9352aba6fe87ade8898  mlxrunner/model/phonon/normalize.go
+==============================================================================
+
+// The text normalization in this file and rewrite.go is ported from xn-ptts
+// (https://github.com/gradium-ai/xn-ptts) under its MIT license:
+//
+// Permission is hereby granted, free of charge, to any
+// person obtaining a copy of this software and associated
+// documentation files (the "Software"), to deal in the
+// Software without restriction, including without
+// limitation the rights to use, copy, modify, merge,
+// publish, distribute, sublicense, and/or sell copies of
+// the Software, and to permit persons to whom the Software
+// is furnished to do so, subject to the following
+// conditions:
+//
+// The above copyright notice and this permission notice
+// shall be included in all copies or substantial portions
+// of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+// ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+// TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+// PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+// SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+// OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+// IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+// DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+Notice 38
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  0ee11ae0cce89f3727341bb825e235736a4f666c5f04c9ac5303ba2f30fa460b  compiler-builtins/compiler-builtins/src/probestack.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  0ee11ae0cce89f3727341bb825e235736a4f666c5f04c9ac5303ba2f30fa460b  compiler-builtins/compiler-builtins/src/probestack.rs
+==============================================================================
+
+// Copyright 2017 The Rust Project Developers. See the COPYRIGHT
+// file at the top-level directory of this distribution and at
+// http://rust-lang.org/COPYRIGHT.
+//
+// Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+// http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+// <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+// option. This file may not be copied, modified, or distributed
+// except according to those terms.
+
+==============================================================================
+Notice 39
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  efd83a6138061209867f06421c6a756b8ca3aab5c6c0a85c4aba31bedb299da5  compiler-builtins/libm/src/math/acos.rs
+  9693a7cb61674ec6fe22be9db8fe20276729c48b1562fd86d5421e372a0a12e4  compiler-builtins/libm/src/math/asin.rs
+  bb042e1e1b9f080bba1c7b29947f6c4ec9413807fae95000df2c4b50ab97650b  compiler-builtins/libm/src/math/atan2.rs
+  1cb991f0151a626744ad1832d4aedfaca681bcfcecc797de5ac5e9baf2342006  compiler-builtins/libm/src/math/j0.rs
+  e0a10746fd11a458d55ee61e758d9f016ff0f2203a07eb9907b5aca709a40469  compiler-builtins/libm/src/math/j1.rs
+  ba36d25d4bbada83aadb3b2986879b7d88b91adb7b502061d21bf96ff3942194  compiler-builtins/libm/src/math/jn.rs
+  d4867527877c846aa8e2a0b43cf06f03e2d94c321a548acaf8d5171c09ff4057  compiler-builtins/libm/src/math/k_cos.rs
+  dfe6524cb2d530ec51eb1a2ab233aeb65b3f12177c1fb2f50f044ea41170f5d8  compiler-builtins/libm/src/math/k_sin.rs
+  46d8850ccb72445128e5fd1c15235730298cd1a5e0726abd946f6d0d3605a12d  compiler-builtins/libm/src/math/lgamma_r.rs
+  df5f4d1325e89621bfcd9cf7788d0d7e20a6ef7f429110fe35b370b3c9362615  compiler-builtins/libm/src/math/log.rs
+  4a96dd2b6a2a505497f2bb7ea956a50491d068dab1b6055a573aec1724a52e40  compiler-builtins/libm/src/math/log10.rs
+  1ec0cdd94bf4435ff0402d209089b1bdbcb1ba9a4cd5f77807f9c84cf534f980  compiler-builtins/libm/src/math/log2.rs
+  494513e8a741239b0e783c5dbf3399ad770e9c8646163ee8694372049b94099a  compiler-builtins/libm/src/math/rem_pio2_large.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  efd83a6138061209867f06421c6a756b8ca3aab5c6c0a85c4aba31bedb299da5  compiler-builtins/libm/src/math/acos.rs
+  9693a7cb61674ec6fe22be9db8fe20276729c48b1562fd86d5421e372a0a12e4  compiler-builtins/libm/src/math/asin.rs
+  bb042e1e1b9f080bba1c7b29947f6c4ec9413807fae95000df2c4b50ab97650b  compiler-builtins/libm/src/math/atan2.rs
+  1cb991f0151a626744ad1832d4aedfaca681bcfcecc797de5ac5e9baf2342006  compiler-builtins/libm/src/math/j0.rs
+  e0a10746fd11a458d55ee61e758d9f016ff0f2203a07eb9907b5aca709a40469  compiler-builtins/libm/src/math/j1.rs
+  ba36d25d4bbada83aadb3b2986879b7d88b91adb7b502061d21bf96ff3942194  compiler-builtins/libm/src/math/jn.rs
+  d4867527877c846aa8e2a0b43cf06f03e2d94c321a548acaf8d5171c09ff4057  compiler-builtins/libm/src/math/k_cos.rs
+  dfe6524cb2d530ec51eb1a2ab233aeb65b3f12177c1fb2f50f044ea41170f5d8  compiler-builtins/libm/src/math/k_sin.rs
+  46d8850ccb72445128e5fd1c15235730298cd1a5e0726abd946f6d0d3605a12d  compiler-builtins/libm/src/math/lgamma_r.rs
+  df5f4d1325e89621bfcd9cf7788d0d7e20a6ef7f429110fe35b370b3c9362615  compiler-builtins/libm/src/math/log.rs
+  4a96dd2b6a2a505497f2bb7ea956a50491d068dab1b6055a573aec1724a52e40  compiler-builtins/libm/src/math/log10.rs
+  1ec0cdd94bf4435ff0402d209089b1bdbcb1ba9a4cd5f77807f9c84cf534f980  compiler-builtins/libm/src/math/log2.rs
+  494513e8a741239b0e783c5dbf3399ad770e9c8646163ee8694372049b94099a  compiler-builtins/libm/src/math/rem_pio2_large.rs
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+==============================================================================
+Notice 40
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  c5c9c74d267725bbe5f9319e6f4a396af6ce46c890b601d3f963a5d74d12e4c3  compiler-builtins/libm/src/math/acosf.rs
+  25f6b7bbf46fc5aac4ebdd9e00118239747dcd28a79b90b858ddc4633d773d65  compiler-builtins/libm/src/math/asinf.rs
+  54181dbddf4f77b90b32b9f6819ac989da570dc02b791f3685d20a23d51324be  compiler-builtins/libm/src/math/atan.rs
+  bb042e1e1b9f080bba1c7b29947f6c4ec9413807fae95000df2c4b50ab97650b  compiler-builtins/libm/src/math/atan2.rs
+  b9497b5adb75e2788c404fd121aa64dcfa0e9357b67af3b3e7e6d4624dae1ca1  compiler-builtins/libm/src/math/atan2f.rs
+  197762f16ed5951236e17d0869c529e857acc329cc287df019ff69e5401f3b4d  compiler-builtins/libm/src/math/atanf.rs
+  7a2b4f190e8618c52cb23b47c040a4b4eacca739c68393cf14fb3f5d73988127  compiler-builtins/libm/src/math/cbrtf.rs
+  6e81752899c471bd42d04bdf08e0b22bc10a29f92fa2a343281b995fd342f035  compiler-builtins/libm/src/math/cos.rs
+  f48aa954f199fe4f54fd73b4e7886a75f2c08afba7fc31c6a36db5b5f90ced69  compiler-builtins/libm/src/math/cosf.rs
+  5a69f440d5ca88a5c4a45119837c45b14238836a036675230e10fec41d293a3b  compiler-builtins/libm/src/math/erf.rs
+  62c30876390e532d7dc9ac1f1f1c1f654065fba2b2e534e531964d79e1766196  compiler-builtins/libm/src/math/erff.rs
+  f48970e2b92d4cc0e997abcd9d54bfaf6b8dd689a8b62916ff1fcc396f6ef700  compiler-builtins/libm/src/math/exp.rs
+  983bf3922bed804ec889890a0e7d31641fd7098588645dad47920915c2753950  compiler-builtins/libm/src/math/expf.rs
+  6cc612ca7cf1384dc15f541b301a1f176efbc79536aff1293408b3121cc30ad3  compiler-builtins/libm/src/math/expm1.rs
+  2b517f1bcb6279c906aad737f08c83ac30d7871e3beff266ea50a01fa18ccc81  compiler-builtins/libm/src/math/expm1f.rs
+  de97374b6a0019fd8b3d1f553be1708018546491d3b4a5fc650ee2dcdfc9620e  compiler-builtins/libm/src/math/j0f.rs
+  b747ee287cdddd6d0d0d3f65a186e6605fe6b79bc9c55ffbd27a9205b7a3d07c  compiler-builtins/libm/src/math/j1f.rs
+  b3861e19644ae669fe17db81d91aeaee9c9f9051b59957ab674017684c98fe32  compiler-builtins/libm/src/math/jnf.rs
+  d4867527877c846aa8e2a0b43cf06f03e2d94c321a548acaf8d5171c09ff4057  compiler-builtins/libm/src/math/k_cos.rs
+  8f76089d014e217b96c9eca520271e64d467dc0d6542bf313dd70eb96c040f7f  compiler-builtins/libm/src/math/k_cosf.rs
+  dfe6524cb2d530ec51eb1a2ab233aeb65b3f12177c1fb2f50f044ea41170f5d8  compiler-builtins/libm/src/math/k_sin.rs
+  cf0e8bbe8d73a6704b7f1f710f5b9d31f190f1c633e894d4f69c4e3bc359eba3  compiler-builtins/libm/src/math/k_sinf.rs
+  dc3f8ece9187bbd65792a7d1068e676092e9c2a0886f28c80579f9bd94d744b7  compiler-builtins/libm/src/math/k_tan.rs
+  3381d2d4865bfc98e87aadb96bd8986f7691a389569a58fb1cb8db74fb5d9c20  compiler-builtins/libm/src/math/k_tanf.rs
+  46d8850ccb72445128e5fd1c15235730298cd1a5e0726abd946f6d0d3605a12d  compiler-builtins/libm/src/math/lgamma_r.rs
+  48804d0ad849a89fba7214c8d74f6038e8fe6a4166904a94062a77c4b63f136b  compiler-builtins/libm/src/math/lgammaf_r.rs
+  784a576dd4a4071f4f67c670eb9b221cb03014818c4b2d71afbcbd2211431caf  compiler-builtins/libm/src/math/log10f.rs
+  bb8ce741e54d8f001d9c12450a14a663bd413014da2ade9ba1f5fbc9ff0c9a88  compiler-builtins/libm/src/math/log1p.rs
+  8736222a9b9004b061f1339bb819c63c6b54414d4a01ef79d5f5a5f0a70677b5  compiler-builtins/libm/src/math/log1pf.rs
+  7b3b17ba08df6b5a57dacf6f945bfe1a3c088bee0eb11e201ac5affc7f65925a  compiler-builtins/libm/src/math/log2f.rs
+  c7dfa5e89fcca0411624fdc594f64c62d5dfa3b91f061fcb7ac3aea18414f238  compiler-builtins/libm/src/math/logf.rs
+  581efb544966f82f440137757bbbdec99d873c3121efde0294493c4a9fc9d259  compiler-builtins/libm/src/math/pow.rs
+  819971cb8e927d80113aded3cfe90dcd501c031e0eb1c562b58842fddd1751be  compiler-builtins/libm/src/math/powf.rs
+  e0716d71239538ef8cfa59292bb807d72d43a039a63822b18bd6c2f9a4027116  compiler-builtins/libm/src/math/rem_pio2f.rs
+  2d8591e93a722fccb2475e7b26cb6743a1dcef8bc1c8a1437c84774e6f4f68d8  compiler-builtins/libm/src/math/sin.rs
+  a9c414e828c2e78b6bce4d5e4237b1baa93e81d78421aed5cedeab43df64067f  compiler-builtins/libm/src/math/sincos.rs
+  af8b801067bc05f25763c2c6530330540bc5cb2d6014f400ec41c2706d62c537  compiler-builtins/libm/src/math/sincosf.rs
+  b17db34d5da39a0f336d831abcb700fab69402c915321823870f1845e66c03d2  compiler-builtins/libm/src/math/sinf.rs
+  2ea87ca18526753db6d149635ed6c895c8fbafd1e0fa7a9c04f7dc44b4eae986  compiler-builtins/libm/src/math/tan.rs
+  f7140c4193a57709acde5d290c8f83435562da42924c54cab0aa3a4f26095190  compiler-builtins/libm/src/math/tanf.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  c5c9c74d267725bbe5f9319e6f4a396af6ce46c890b601d3f963a5d74d12e4c3  compiler-builtins/libm/src/math/acosf.rs
+  25f6b7bbf46fc5aac4ebdd9e00118239747dcd28a79b90b858ddc4633d773d65  compiler-builtins/libm/src/math/asinf.rs
+  54181dbddf4f77b90b32b9f6819ac989da570dc02b791f3685d20a23d51324be  compiler-builtins/libm/src/math/atan.rs
+  bb042e1e1b9f080bba1c7b29947f6c4ec9413807fae95000df2c4b50ab97650b  compiler-builtins/libm/src/math/atan2.rs
+  b9497b5adb75e2788c404fd121aa64dcfa0e9357b67af3b3e7e6d4624dae1ca1  compiler-builtins/libm/src/math/atan2f.rs
+  197762f16ed5951236e17d0869c529e857acc329cc287df019ff69e5401f3b4d  compiler-builtins/libm/src/math/atanf.rs
+  7a2b4f190e8618c52cb23b47c040a4b4eacca739c68393cf14fb3f5d73988127  compiler-builtins/libm/src/math/cbrtf.rs
+  6e81752899c471bd42d04bdf08e0b22bc10a29f92fa2a343281b995fd342f035  compiler-builtins/libm/src/math/cos.rs
+  f48aa954f199fe4f54fd73b4e7886a75f2c08afba7fc31c6a36db5b5f90ced69  compiler-builtins/libm/src/math/cosf.rs
+  5a69f440d5ca88a5c4a45119837c45b14238836a036675230e10fec41d293a3b  compiler-builtins/libm/src/math/erf.rs
+  62c30876390e532d7dc9ac1f1f1c1f654065fba2b2e534e531964d79e1766196  compiler-builtins/libm/src/math/erff.rs
+  f48970e2b92d4cc0e997abcd9d54bfaf6b8dd689a8b62916ff1fcc396f6ef700  compiler-builtins/libm/src/math/exp.rs
+  983bf3922bed804ec889890a0e7d31641fd7098588645dad47920915c2753950  compiler-builtins/libm/src/math/expf.rs
+  6cc612ca7cf1384dc15f541b301a1f176efbc79536aff1293408b3121cc30ad3  compiler-builtins/libm/src/math/expm1.rs
+  2b517f1bcb6279c906aad737f08c83ac30d7871e3beff266ea50a01fa18ccc81  compiler-builtins/libm/src/math/expm1f.rs
+  de97374b6a0019fd8b3d1f553be1708018546491d3b4a5fc650ee2dcdfc9620e  compiler-builtins/libm/src/math/j0f.rs
+  b747ee287cdddd6d0d0d3f65a186e6605fe6b79bc9c55ffbd27a9205b7a3d07c  compiler-builtins/libm/src/math/j1f.rs
+  b3861e19644ae669fe17db81d91aeaee9c9f9051b59957ab674017684c98fe32  compiler-builtins/libm/src/math/jnf.rs
+  d4867527877c846aa8e2a0b43cf06f03e2d94c321a548acaf8d5171c09ff4057  compiler-builtins/libm/src/math/k_cos.rs
+  8f76089d014e217b96c9eca520271e64d467dc0d6542bf313dd70eb96c040f7f  compiler-builtins/libm/src/math/k_cosf.rs
+  dfe6524cb2d530ec51eb1a2ab233aeb65b3f12177c1fb2f50f044ea41170f5d8  compiler-builtins/libm/src/math/k_sin.rs
+  cf0e8bbe8d73a6704b7f1f710f5b9d31f190f1c633e894d4f69c4e3bc359eba3  compiler-builtins/libm/src/math/k_sinf.rs
+  dc3f8ece9187bbd65792a7d1068e676092e9c2a0886f28c80579f9bd94d744b7  compiler-builtins/libm/src/math/k_tan.rs
+  3381d2d4865bfc98e87aadb96bd8986f7691a389569a58fb1cb8db74fb5d9c20  compiler-builtins/libm/src/math/k_tanf.rs
+  46d8850ccb72445128e5fd1c15235730298cd1a5e0726abd946f6d0d3605a12d  compiler-builtins/libm/src/math/lgamma_r.rs
+  c77d6d8a3c9e6f306bfdad3930fb7d96d57fca8fa8c1b666fc65f4db18e190f4  compiler-builtins/libm/src/math/lgammaf_r.rs
+  784a576dd4a4071f4f67c670eb9b221cb03014818c4b2d71afbcbd2211431caf  compiler-builtins/libm/src/math/log10f.rs
+  bb8ce741e54d8f001d9c12450a14a663bd413014da2ade9ba1f5fbc9ff0c9a88  compiler-builtins/libm/src/math/log1p.rs
+  8736222a9b9004b061f1339bb819c63c6b54414d4a01ef79d5f5a5f0a70677b5  compiler-builtins/libm/src/math/log1pf.rs
+  7b3b17ba08df6b5a57dacf6f945bfe1a3c088bee0eb11e201ac5affc7f65925a  compiler-builtins/libm/src/math/log2f.rs
+  c7dfa5e89fcca0411624fdc594f64c62d5dfa3b91f061fcb7ac3aea18414f238  compiler-builtins/libm/src/math/logf.rs
+  581efb544966f82f440137757bbbdec99d873c3121efde0294493c4a9fc9d259  compiler-builtins/libm/src/math/pow.rs
+  819971cb8e927d80113aded3cfe90dcd501c031e0eb1c562b58842fddd1751be  compiler-builtins/libm/src/math/powf.rs
+  e0716d71239538ef8cfa59292bb807d72d43a039a63822b18bd6c2f9a4027116  compiler-builtins/libm/src/math/rem_pio2f.rs
+  9a3779d0b2a59cbafcfba0cf1c07ef42747f145b1e149c7d4ad3beb2bbda3fa0  compiler-builtins/libm/src/math/sin.rs
+  a9c414e828c2e78b6bce4d5e4237b1baa93e81d78421aed5cedeab43df64067f  compiler-builtins/libm/src/math/sincos.rs
+  af8b801067bc05f25763c2c6530330540bc5cb2d6014f400ec41c2706d62c537  compiler-builtins/libm/src/math/sincosf.rs
+  b17db34d5da39a0f336d831abcb700fab69402c915321823870f1845e66c03d2  compiler-builtins/libm/src/math/sinf.rs
+  2ea87ca18526753db6d149635ed6c895c8fbafd1e0fa7a9c04f7dc44b4eae986  compiler-builtins/libm/src/math/tan.rs
+  f7140c4193a57709acde5d290c8f83435562da42924c54cab0aa3a4f26095190  compiler-builtins/libm/src/math/tanf.rs
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+==============================================================================
+Notice 41
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  7e73d7528d1407670d123a17a207242e98eb2f829a9b0dc91071200379adf63c  compiler-builtins/libm/src/math/exp2.rs
+  1c0f02200a85a01e37b4657076963e0c6670f8f3d9dd1db80a64cec268d40027  compiler-builtins/libm/src/math/exp2f.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  7e73d7528d1407670d123a17a207242e98eb2f829a9b0dc91071200379adf63c  compiler-builtins/libm/src/math/exp2.rs
+  1c0f02200a85a01e37b4657076963e0c6670f8f3d9dd1db80a64cec268d40027  compiler-builtins/libm/src/math/exp2f.rs
+==============================================================================
+
+// origin: FreeBSD /usr/src/lib/msun/src/s_exp2.c */
+//-
+// Copyright (c) 2005 David Schultz <das@FreeBSD.ORG>
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+// ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+// FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+// DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+// OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+// HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+// LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+// OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+// SUCH DAMAGE.
+
+==============================================================================
+Notice 42
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  1c0f02200a85a01e37b4657076963e0c6670f8f3d9dd1db80a64cec268d40027  compiler-builtins/libm/src/math/exp2f.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  1c0f02200a85a01e37b4657076963e0c6670f8f3d9dd1db80a64cec268d40027  compiler-builtins/libm/src/math/exp2f.rs
+==============================================================================
+
+// origin: FreeBSD /usr/src/lib/msun/src/s_exp2f.c
+//-
+// Copyright (c) 2005 David Schultz <das@FreeBSD.ORG>
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions
+// are met:
+// 1. Redistributions of source code must retain the above copyright
+//    notice, this list of conditions and the following disclaimer.
+// 2. Redistributions in binary form must reproduce the above copyright
+//    notice, this list of conditions and the following disclaimer in the
+//    documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+// ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+// IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+// ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+// FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+// DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+// OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+// HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+// LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+// OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+// SUCH DAMAGE.
+
+==============================================================================
+Notice 43
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  9fe0c6983bd0ab90984b40ff7905d17caee6423a772264846e6ae54e2e8f4403  compiler-builtins/libm/src/math/hypot.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  9fe0c6983bd0ab90984b40ff7905d17caee6423a772264846e6ae54e2e8f4403  compiler-builtins/libm/src/math/hypot.rs
+==============================================================================
+
+/* origin: core-math/src/binary64/hypot/hypot.c
+ * Copyright (c) 2022 Alexei Sibidanov.
+ * Ported to Rust in 2025, TG
+ * Approximate CORE-MATH commit: 8ea8ea35c518
+ */
+
+==============================================================================
+Notice 44
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  dc3f8ece9187bbd65792a7d1068e676092e9c2a0886f28c80579f9bd94d744b7  compiler-builtins/libm/src/math/k_tan.rs
+  3381d2d4865bfc98e87aadb96bd8986f7691a389569a58fb1cb8db74fb5d9c20  compiler-builtins/libm/src/math/k_tanf.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  dc3f8ece9187bbd65792a7d1068e676092e9c2a0886f28c80579f9bd94d744b7  compiler-builtins/libm/src/math/k_tan.rs
+  3381d2d4865bfc98e87aadb96bd8986f7691a389569a58fb1cb8db74fb5d9c20  compiler-builtins/libm/src/math/k_tanf.rs
+==============================================================================
+
+// origin: FreeBSD /usr/src/lib/msun/src/k_tan.c */
+//
+// ====================================================
+// Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+//
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+
+==============================================================================
+Notice 45
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  7344cf87169de41ffcf2f94d356603cf5093353e7e9b52bfbfb3c34206d5264e  compiler-builtins/libm/src/math/relaxed/cbrtf64.rs
+  931b9b421bc9c485893d5ab1b8c19c67c263ad5e1adab507a00abda5c773336d  compiler-builtins/libm/src/math/rem_pio2.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  7344cf87169de41ffcf2f94d356603cf5093353e7e9b52bfbfb3c34206d5264e  compiler-builtins/libm/src/math/approx/cbrtf64.rs
+  931b9b421bc9c485893d5ab1b8c19c67c263ad5e1adab507a00abda5c773336d  compiler-builtins/libm/src/math/rem_pio2.rs
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ *
+ * Optimized by Bruce D. Evans.
+ */
+
+==============================================================================
+Notice 46
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  931b9b421bc9c485893d5ab1b8c19c67c263ad5e1adab507a00abda5c773336d  compiler-builtins/libm/src/math/rem_pio2.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  931b9b421bc9c485893d5ab1b8c19c67c263ad5e1adab507a00abda5c773336d  compiler-builtins/libm/src/math/rem_pio2.rs
+==============================================================================
+
+// origin: FreeBSD /usr/src/lib/msun/src/e_rem_pio2.c
+//
+// ====================================================
+// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+//
+// Developed at SunPro, a Sun Microsystems, Inc. business.
+// Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice
+// is preserved.
+// ====================================================
+//
+// Optimized by Bruce D. Evans. */
+
+==============================================================================
+Notice 47
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  f18cfa48aa5cc6ecb054ec030df382de33677f9af374df4ff16f11192ff54f93  core/src/slice/memchr.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  f18cfa48aa5cc6ecb054ec030df382de33677f9af374df4ff16f11192ff54f93  core/src/slice/memchr.rs
+==============================================================================
+
+// Original implementation taken from rust-memchr.
+// Copyright 2015 Andrew Gallant, bluss and Nicolas Koch
+
+==============================================================================
+Notice 48
+From Rust 1.100.0 standard library
+  https://static.rust-lang.org/dist/2026-11-12/rust-src-1.100.0.tar.xz
+  383d777aa423236fc42af44687962fb80774df0b0232922462d3c6eabf0d39be  vendor/gimli-0.34.0/src/constants.rs
+From Rust 1.99.1 standard library
+  https://static.rust-lang.org/dist/2026-10-15/rust-src-1.99.1.tar.xz
+  383d777aa423236fc42af44687962fb80774df0b0232922462d3c6eabf0d39be  vendor/gimli-0.34.0/src/constants.rs
+==============================================================================
+
+// This file originally from https://github.com/philipc/rust-dwarf/ and
+// distributed under either MIT or Apache 2.0 licenses.
+//
+// Copyright 2016 The rust-dwarf Developers
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+==============================================================================
+Notice 49
+From crate arrayvec 0.7.8
+  https://static.crates.io/crates/arrayvec/arrayvec-0.7.8.crate
+  1de50e1d6045af2b3496426492315ba774986f9bc8301ffa391de861a08cc9cb  src/char.rs
+==============================================================================
+
+// Copyright 2012-2016 The Rust Project Developers. See the COPYRIGHT
+// file at the top-level directory of this distribution and at
+// http://rust-lang.org/COPYRIGHT.
+//
+// Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+// http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+// <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+// option. This file may not be copied, modified, or distributed
+// except according to those terms.
+//
+// Original authors: alexchrichton, bluss
+
+==============================================================================
+Notice 50
+From crate lexical-parse-float 1.0.6
+  https://static.crates.io/crates/lexical-parse-float/lexical-parse-float-1.0.6.crate
+  c20f93ff5506032ba75c301c60c115734e07b90f5dbf753cd8b63b37a676c385  src/libm.rs
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunPro, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+==============================================================================
+Notice 51
+From crate lexical-util 1.0.7
+  https://static.crates.io/crates/lexical-util/lexical-util-1.0.7.crate
+  b3a0a2c05c85ed62bbb80eb055c31b4f6ca4c39994b113e8a801dc5147751ec2  src/libm.rs
+==============================================================================
+
+/*
+ * ====================================================
+ * Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+ *
+ * Developed at SunSoft, a Sun Microsystems, Inc. business.
+ * Permission to use, copy, modify, and distribute this
+ * software is freely granted, provided that this notice
+ * is preserved.
+ * ====================================================
+ */
+
+==============================================================================
+Notice 52
+From crate bitflags 2.9.1
+  https://static.crates.io/crates/bitflags/bitflags-2.9.1.crate
+  3bb672a47aab056ba32ebfbcfeea65c753044e0d3d641456704e3df4fead3dd1  src/lib.rs
+From crate bumpalo 3.19.0
+  https://static.crates.io/crates/bumpalo/bumpalo-3.19.0.crate
+  3a9645d9e8db1f2a8549ee928cafa5263a828f25c88ce4d2b07996ecc14bfa81  src/alloc.rs
+  c045b13f3ac191f1c597f87a7385f59078a3d091f7888d8449d65b9e6f67e315  src/collections/raw_vec.rs
+From crate icu_provider 1.5.0
+  https://static.crates.io/crates/icu_provider/icu_provider-1.5.0.crate
+  038d25ec6242c7fcd91a788d86ec26b5347e3eb291032fe8604d5b326c3f9e87  src/key.rs
+From crate log 0.4.27
+  https://static.crates.io/crates/log/log-0.4.27.crate
+  2d9c6ea3acfeb610f05ab65c33467a66f45a251a3b8decd28b66402c81b02371  src/lib.rs
+From crate num-bigint 0.4.6
+  https://static.crates.io/crates/num-bigint/num-bigint-0.4.6.crate
+  70493e8293b769076d6a16df962a4913b74aa1925fe8bd448865da097ee2dbe1  src/lib.rs
+From crate num-bigint 0.4.8
+  https://static.crates.io/crates/num-bigint/num-bigint-0.4.8.crate
+  b84dc7141ad821273b49cfa2608d40d520143dcd66f23c2f056af077d0391c43  src/lib.rs
+From crate num-integer 0.1.46
+  https://static.crates.io/crates/num-integer/num-integer-0.1.46.crate
+  e521b425767463a9d96fbeb69872013f0c8a19f8887f6bdcf04cf221419210a5  src/lib.rs
+From crate num-integer 0.1.47
+  https://static.crates.io/crates/num-integer/num-integer-0.1.47.crate
+  d4485e6d50208695aa575427ef7309500973192839ca8f7bd8506d77c1b88e9a  src/lib.rs
+From crate num-traits 0.2.19
+  https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate
+  00973c9c52fd607d6e4b1da4ce4d5caa7d1bc39c8cd6f5d64878075766c8ad33  src/lib.rs
+==============================================================================
+
+// Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
+// file at the top-level directory of this distribution and at
+// http://rust-lang.org/COPYRIGHT.
+//
+// Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+// http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+// <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+// option. This file may not be copied, modified, or distributed
+// except according to those terms.
+
+==============================================================================
+Notice 53
+From crate pyo3 0.30.1
+  https://static.crates.io/crates/pyo3/pyo3-0.30.1.crate
+  c40854a8543a0784a25ac168b539df87c426f5dee685befd70912c162f57d7d9  src/buffer.rs
+==============================================================================
+
+// Copyright (c) 2017 Daniel Grunwald
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this
+// software and associated documentation files (the "Software"), to deal in the Software
+// without restriction, including without limitation the rights to use, copy, modify, merge,
+// publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+// to whom the Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or
+// substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+// PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+// FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+// DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+Notice 54
+From crate uuid 1.23.4
+  https://static.crates.io/crates/uuid/uuid-1.23.4.crate
+  d332dbf9380bd6275f8c416758a8971db875ce2a661440c8e476cc6f827736c9  src/builder.rs
+  4f7520d0644076efde703cc1fa163168545aad90f8d0d98975624e6cf567cb82  src/external/serde_support.rs
+  8ba03d4b6c8b37dd8e3d08f47b254ca68ffa6f4a29a2c98dd277dbafdcb810dc  src/external/slog_support.rs
+  1fc8aa8b0679d4514d4056b68fd27020e3bee8772c927509da6ce5b3d72dd832  src/fmt.rs
+  1e63eea2bb3423acc4a2cbb21f99140bcbf555e3f1fc0e6000aab854091e647c  src/lib.rs
+  d25fbc9c4a8c47fa35fd93e6c066cd2d9be2e4c81f271472ffc71131f008f9fc  src/parser.rs
+==============================================================================
+
+// Copyright 2013-2014 The Rust Project Developers.
+// Copyright 2018 The Uuid Project Developers.
+//
+// See the COPYRIGHT file at the top-level directory of this distribution.
+//
+// Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+// http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+// <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+// option. This file may not be copied, modified, or distributed
+// except according to those terms.
+
+==============================================================================
+Notice 55
+From crate uuid 1.23.4
+  https://static.crates.io/crates/uuid/uuid-1.23.4.crate
+  0025abde1ac4171b96fff8d137bb4cdc56b41387d426ab23797c30c97eb10444  src/rng.rs
+==============================================================================
+
+/*
+        This module preserves the stabilized behavior of `uuid` that requires the
+        `js` feature to enable rng on `wasm32-unknown-unknown`, which it inherited
+        from `getrandom` `0.2`.
+
+        Vendored from `getrandom`: https://github.com/rust-random/getrandom/blob/ce3b017fdee0233c6ecd61e68b96a84bf6f911bf/src/backends/wasm_js.rs
+
+        Copyright (c) 2018-2024 The rust-random Project Developers
+        Copyright (c) 2014 The Rust Project Developers
+
+        Permission is hereby granted, free of charge, to any
+        person obtaining a copy of this software and associated
+        documentation files (the "Software"), to deal in the
+        Software without restriction, including without
+        limitation the rights to use, copy, modify, merge,
+        publish, distribute, sublicense, and/or sell copies of
+        the Software, and to permit persons to whom the Software
+        is furnished to do so, subject to the following
+        conditions:
+
+        The above copyright notice and this permission notice
+        shall be included in all copies or substantial portions
+        of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+        ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+        TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+        PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+        SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+        CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+        OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+        IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+        DEALINGS IN THE SOFTWARE.
+        */
+
+==============================================================================
+Notice 56
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  a1b6469ec6c4add68ee6e50254288f7e6e818025fe4deabdc2ead4f9b2033894  ggml/src/ggml-cpu/ops.cpp
+==============================================================================
+
+// YaRN algorithm based on LlamaYaRNScaledRotaryEmbedding.py from https://github.com/jquesnelle/yarn
+// MIT licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
+
+==============================================================================
+Notice 57
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  a595e3f0d864e1606f9455ed4a8738de66fc8ef4abf7164e6570fe0e0393080b  vendor/cpp-httplib/httplib.h
+==============================================================================
+
+//
+//  httplib.h
+//
+//  Copyright (c) 2026 Yuji Hirose. All rights reserved.
+//  MIT License
+//
+
+==============================================================================
+Notice 58
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  ac7af4de748b7e26b777f37e01cee313a308a7296a3eb080e2906b320cc55c89  vendor/miniaudio/miniaudio.h
+==============================================================================
+
+/*
+This software is available as a choice of the following licenses. Choose
+whichever you prefer.
+
+===============================================================================
+ALTERNATIVE 1 - Public Domain (www.unlicense.org)
+===============================================================================
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute this
+software, either in source code form or as a compiled binary, for any purpose,
+commercial or non-commercial, and by any means.
+
+In jurisdictions that recognize copyright laws, the author or authors of this
+software dedicate any and all copyright interest in the software to the public
+domain. We make this dedication for the benefit of the public at large and to
+the detriment of our heirs and successors. We intend this dedication to be an
+overt act of relinquishment in perpetuity of all present and future rights to
+this software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+
+===============================================================================
+ALTERNATIVE 2 - MIT No Attribution
+===============================================================================
+Copyright 2026 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+==============================================================================
+Notice 59
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+  fb6aa70cbece087f37ab4685c182b287c53be54f785f981b9db9d30d2d028b37  vendor/nlohmann/json_fwd.hpp
+==============================================================================
+
+//     __ _____ _____ _____
+//  __|  |   __|     |   | |  JSON for Modern C++
+// |  |  |__   |  |  | | | |  version 3.12.0
+// |_____|_____|_____|_|___|  https://github.com/nlohmann/json
+//
+// SPDX-FileCopyrightText: 2013 - 2025 Niels Lohmann <https://nlohmann.me>
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+Notice 60
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+==============================================================================
+
+//     __ _____ _____ _____
+//  __|  |   __|     |   | |  JSON for Modern C++
+// |  |  |__   |  |  | | | |  version 3.12.0
+// |_____|_____|_____|_|___|  https://github.com/nlohmann/json
+//
+// SPDX-FileCopyrightText: 2013 - 2025 Niels Lohmann <https://nlohmann.me>
+// SPDX-FileCopyrightText: 2016 - 2021 Evan Nemerson <evan@nemerson.com>
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+Notice 61
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+==============================================================================
+
+// #include <nlohmann/detail/meta/cpp_future.hpp>
+//     __ _____ _____ _____
+//  __|  |   __|     |   | |  JSON for Modern C++
+// |  |  |__   |  |  | | | |  version 3.12.0
+// |_____|_____|_____|_|___|  https://github.com/nlohmann/json
+//
+// SPDX-FileCopyrightText: 2013 - 2025 Niels Lohmann <https://nlohmann.me>
+// SPDX-FileCopyrightText: 2018 The Abseil Authors
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+Notice 62
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+==============================================================================
+
+// #include <nlohmann/detail/output/serializer.hpp>
+//     __ _____ _____ _____
+//  __|  |   __|     |   | |  JSON for Modern C++
+// |  |  |__   |  |  | | | |  version 3.12.0
+// |_____|_____|_____|_|___|  https://github.com/nlohmann/json
+//
+// SPDX-FileCopyrightText: 2008 - 2009 Björn Hoehrmann <bjoern@hoehrmann.de>
+// SPDX-FileCopyrightText: 2013 - 2025 Niels Lohmann <https://nlohmann.me>
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+Notice 63
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+==============================================================================
+
+// #include <nlohmann/detail/conversions/to_chars.hpp>
+//     __ _____ _____ _____
+//  __|  |   __|     |   | |  JSON for Modern C++
+// |  |  |__   |  |  | | | |  version 3.12.0
+// |_____|_____|_____|_|___|  https://github.com/nlohmann/json
+//
+// SPDX-FileCopyrightText: 2009 Florian Loitsch <https://florian.loitsch.com/>
+// SPDX-FileCopyrightText: 2013 - 2025 Niels Lohmann <https://nlohmann.me>
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+Notice 64
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  08f19bbcc66ff3082f5caf58867b1232987dba98d82e2b29d870722fce42776b  vendor/nlohmann/json.hpp
+==============================================================================
+
+/*!
+    @brief check whether a string is UTF-8 encoded
+
+    The function checks each byte of a string whether it is UTF-8 encoded. The
+    result of the check is stored in the @a state parameter. The function must
+    be called initially with state 0 (accept). State 1 means the string must
+    be rejected, because the current byte is not allowed. If the string is
+    completely processed, but the state is non-zero, the string ended
+    prematurely; that is, the last byte indicated more bytes should have
+    followed.
+
+    @param[in,out] state  the state of the decoding
+    @param[in,out] codep  codepoint (valid only if resulting state is UTF8_ACCEPT)
+    @param[in] byte       next byte to decode
+    @return               new state
+
+    @note The function has been edited: a std::array is used.
+
+    @copyright Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>
+    @sa http://bjoern.hoehrmann.de/utf-8/decoder/dfa/
+    */
+
+==============================================================================
+Notice 65
+From llama.cpp b11901
+  https://github.com/ggml-org/llama.cpp/tree/b11901
+  594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3  vendor/stb/stb_image.h
+==============================================================================
+
+/*
+------------------------------------------------------------------------------
+This software is available under 2 licenses -- choose whichever you prefer.
+------------------------------------------------------------------------------
+ALTERNATIVE A - MIT License
+Copyright (c) 2017 Sean Barrett
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+------------------------------------------------------------------------------
+ALTERNATIVE B - Public Domain (www.unlicense.org)
+This is free and unencumbered software released into the public domain.
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute this
+software, either in source code form or as a compiled binary, for any purpose,
+commercial or non-commercial, and by any means.
+In jurisdictions that recognize copyright laws, the author or authors of this
+software dedicate any and all copyright interest in the software to the public
+domain. We make this dedication for the benefit of the public at large and to
+the detriment of our heirs and successors. We intend this dedication to be an
+overt act of relinquishment in perpetuity of all present and future rights to
+this software under copyright law.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+------------------------------------------------------------------------------
+*/
+
+==============================================================================
+Copyright lines in CPython 3.14.11's copy of expat (Modules/expat/)
+They are under the MIT License in cpython/expat-COPYING.
+==============================================================================
+
+Copyright (c) 2000      Clark Cooper <coopercc@users.sourceforge.net>
+Copyright (c) 2001-2002 Greg Stein <gstein@users.sourceforge.net>
+Copyright (c) 2002      Fred L. Drake, Jr. <fdrake@users.sourceforge.net>
+Copyright (c) 2005-2006 ActiveState Software Inc.
+Copyright (c) 2005-2009 Steven Solie <steven@solie.ca>
+Copyright (c) 2007      Karl Waclawek <karl@waclawek.net>
+Copyright (c) 2016      Cristian Rodríguez <crrodriguez@opensuse.org>
+Copyright (c) 2016      Don Lewis <truckman@apache.org>
+Copyright (c) 2016      Ed Schouten <ed@nuxi.nl>
+Copyright (c) 2016      Eric Rahm <erahm@mozilla.com>
+Copyright (c) 2016      Gaurav <g.gupta@samsung.com>
+Copyright (c) 2016      Gustavo Grieco <gustavo.grieco@imag.fr>
+Copyright (c) 2016      Pascal Cuoq <cuoq@trust-in-soft.com>
+Copyright (c) 2016      Thomas Beutlich <tc@tbeu.de>
+Copyright (c) 2017      Alexander Bluhm <alexander.bluhm@gmx.net>
+Copyright (c) 2017      Benbuck Nason <bnason@netflix.com>
+Copyright (c) 2017      Chanho Park <chanho61.park@samsung.com>
+Copyright (c) 2017      Hans Wennborg <hans@chromium.org>
+Copyright (c) 2017      José Gutiérrez de la Concha <jose@zeroc.com>
+Copyright (c) 2017      Rhodri James <rhodri@wildebeest.org.uk>
+Copyright (c) 2017      Rolf Eike Beer <eike@sf-mail.de>
+Copyright (c) 2017      Viktor Szakats <commit@vsz.me>
+Copyright (c) 2017      Václav Slavík <vaclav@slavik.io>
+Copyright (c) 2017-2026 Sebastian Pipping <sebastian@pipping.org>
+Copyright (c) 2018      Anton Maklakov <antmak.pub@gmail.com>
+Copyright (c) 2018      Benjamin Peterson <benjamin@python.org>
+Copyright (c) 2018      Marco Maggi <marco.maggi-ipsu@poste.it>
+Copyright (c) 2018      Mariusz Zaborski <oshogbo@vexillium.org>
+Copyright (c) 2018      Yury Gribov <tetra2005@gmail.com>
+Copyright (c) 2019      David Loffredo <loffredo@steptools.com>
+Copyright (c) 2019      Vadim Zeitlin <vadim@zeitlins.org>
+Copyright (c) 2019-2020 Ben Wagner <bungeman@chromium.org>
+Copyright (c) 2020      Boris Kolpackov <boris@codesynthesis.com>
+Copyright (c) 2021      Donghee Na <donghee.na@python.org>
+Copyright (c) 2022      Jann Horn <jannh@google.com>
+Copyright (c) 2022      Jeffrey Walton <noloader@gmail.com>
+Copyright (c) 2022      Martin Ettl <ettl.martin78@googlemail.com>
+Copyright (c) 2022      Samanta Navarro <ferivoz@riseup.net>
+Copyright (c) 2022      Sean McBride <sean@rogue-research.com>
+Copyright (c) 2022      Thijs Schreijer <thijs@thijsschreijer.nl>
+Copyright (c) 2023      Hanno Böck <hanno@gentoo.org>
+Copyright (c) 2023      Orgad Shaneh <orgad.shaneh@audiocodes.com>
+Copyright (c) 2023      Owain Davies <owaind@bath.edu>
+Copyright (c) 2023      Sony Corporation / Snild Dolkow <snild@sony.com>
+Copyright (c) 2024      Taichi Haradaguchi <20001722@ymail.ne.jp>
+Copyright (c) 2024-2025 Berkay Eren Ürün <berkay.ueruen@siemens.com>
+Copyright (c) 2025      Alfonso Gregory <gfunni234@gmail.com>
+Copyright (c) 2025      Atrem Borovik <polzovatellllk@gmail.com>
+Copyright (c) 2025      Matthew Fernandez <matthew.fernandez@gmail.com>
+Copyright (c) 2026      Afonso Januário <afonso-januario@hotmail.com>
+Copyright (c) 2026      Alberto Maschietto <albertomaschietto9@gmail.com>
+Copyright (c) 2026      Braian Plaku <braianplaku@gmail.com>
+Copyright (c) 2026      Brooks Davis <brooks@one-eyed-alien.net>
+Copyright (c) 2026      Christian Ng <christianrng@berkeley.edu>
+Copyright (c) 2026      Darren Carreras <carrerasdarren@gmail.com>
+Copyright (c) 2026      Evgeny Kotkov <kotkov@apache.org>
+Copyright (c) 2026      Filippo Tedeschi <filippotedeschi98@gmail.com>
+Copyright (c) 2026      Florian Schmaus <florian.schmaus@codasip.com>
+Copyright (c) 2026      Francesco Bertolaccini
+Copyright (c) 2026      Haris Hussain <hextheshadow0x@gmail.com>
+Copyright (c) 2026      Junki Lee <junkilee80@gmail.com>
+Copyright (c) 2026      Kartik Kenchi <netliomax25@gmail.com>
+Copyright (c) 2026      Matthew Wozniczka <mattheww@simba.com>
+Copyright (c) 2026      Pu Cheng <geekshampoo@qq.com>
+Copyright (c) 2026      Rosen Penev <rosenp@gmail.com>
+Copyright (c) 2026      Shani Yosef <shani.yosef@echo.ai>
+Copyright (c) 2026      Stan Ulbrych <stan@python.org>
+Copyright (c) 2026      Xisco Fauli <xiscofauli@libreoffice.org>
+Copyright (c) 2026      Zeyou Liu <zeyouliu@tencent.com>
+Copyright (c) 2026 Nick Begg <nick@stunttruck.net>
+
+==============================================================================
+License of httprouter, copied into gin's path.go and tree.go
+From https://raw.githubusercontent.com/julienschmidt/httprouter/21a0ca1f7c060b1e886398e1cba0ebd595750cd5/LICENSE
+  SHA-256 of the source: 162ce11ad71338d0a0c6ebaf5c48af72c6ae237b468859d3656fe2d9ed3f3a85
+==============================================================================
+
+BSD 3-Clause License
+
+Copyright (c) 2013, Julien Schmidt
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+License of FiniteStateEntropy, the base of klauspost/compress's fse and huff0
+From https://raw.githubusercontent.com/Cyan4973/FiniteStateEntropy/f7a8382d07c097059f5c83bd7fcd3a38f43054ca/LICENSE
+  SHA-256 of the source: c676df0814357087a875943355095d0eaf24e28c4ef6c0523a2c2c1b23712f66
+==============================================================================
+
+Copyright (c) 2013, Yann Collet
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this
+  list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+License of YaRN, the base of llama.cpp's rope_yarn
+From https://raw.githubusercontent.com/jquesnelle/yarn/a18e54988639030e706f6ff9db224cf74e08a65a/LICENSE
+  SHA-256 of the source: c3ec00ded224ebaaa673373961babc2d79f3081914897f3325cb7927a76234c1
+==============================================================================
+
+MIT License
+
+Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+License of xn-ptts, ported in Ollama's phonon package
+From https://raw.githubusercontent.com/gradium-ai/xn-ptts/7d2d22e7af30ece1fbccc2840c54365d446ca131/LICENSE-MIT
+  SHA-256 of the source: 23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3
+==============================================================================
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+License of CORE-MATH's hypot, ported in Rust's libm
+From https://gitlab.inria.fr/core-math/core-math/-/raw/8ea8ea35c518/src/binary64/hypot/hypot.c
+  SHA-256 of the source: b9792102af6f34da138bcf38781d123c9ce921523c3bc514c0bc13e8169bafdc
+==============================================================================
+
+/* Correctly-rounded Euclidean distance function (hypot) for binary64 values.
+
+Copyright (c) 2022-2025 Alexei Sibidanov.
+
+This file is part of the CORE-MATH project
+(https://core-math.gitlabpages.inria.fr/).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+==============================================================================
+License of CORE-MATH's cbrt, ported in Rust's libm
+From https://gitlab.inria.fr/core-math/core-math/-/raw/8ea8ea35c518/src/binary64/cbrt/cbrt.c
+  SHA-256 of the source: da41902be86ff76d602a2b0d3e842eb1f93ef1794119f6a11ec16be68ca13459
+==============================================================================
+
+/* Correctly-rounded cubic root of binary64 value.
+
+Copyright (c) 2021-2022 Alexei Sibidanov.
+
+This file is part of the CORE-MATH project
+(https://core-math.gitlabpages.inria.fr/).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+==============================================================================
+License of Bjoern Hoehrmann's UTF-8 decoder, in nlohmann/json
+From https://bjoern.hoehrmann.de/utf-8/decoder/dfa/
+  SHA-256 of the source: 314f61c15c71dfda867404df5100f3d5416f0e9aed87a691ba91650d7a62db53
+==============================================================================
+
+Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+License of Florian Loitsch's Grisu2, in nlohmann/json
+The notice above names the MIT License and gives no text, so this is that
+license's standard text under the copyright line the notice gives.
+==============================================================================
+
+Copyright (c) 2009 Florian Loitsch
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

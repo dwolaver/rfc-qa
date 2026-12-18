@@ -18,11 +18,15 @@ from pathlib import Path
 
 import pytest
 
+from scripts import rust_notices
 from tests.conftest import REPO_ROOT
 
 IMAGE = os.environ.get("RFC_QA_IMAGE", "")
 pytestmark = pytest.mark.skipif(not IMAGE, reason="set RFC_QA_IMAGE to an image built from the Dockerfile")
 
+LICENCES = Path(REPO_ROOT) / "docker" / "licenses"
+# A file the licences' README lists with the SHA-256 of the file itself.
+LISTED = re.compile(r"^\| `([^`]+)` \|.*\| `([0-9a-f]{64})` \|$", re.M)
 FAKE_ANTHROPIC = Path(REPO_ROOT) / "tests" / "fake_anthropic.py"
 # The browser test's image: built here from docker/browser/, whose Dockerfile pins it, and never pushed.
 BROWSER_DIR = Path(REPO_ROOT) / "docker" / "browser"
@@ -683,3 +687,94 @@ def test_the_base_images_copyright_files_are_kept():
     ).stdout.split()
     assert expected
     assert set(expected) <= set(python_in_image(listing).split())
+
+
+def test_ollamas_copy_of_libgomp_is_left_out_and_a_question_still_embeds(network, running):
+    found = python_in_image(
+        "import glob; print('\\n'.join(glob.glob('/usr/local/lib/ollama/**/*gomp*', recursive=True)))"
+    ).split()
+    assert found == []
+    # An answer with sources needs the question embedded.
+    body = ask(network, running)["body"]
+    assert isinstance(body, dict)
+    assert body["citations"], body
+
+
+def test_each_compiled_in_notice_is_in_the_image_at_its_recorded_hash():
+    readme = (LICENCES / "README.md").read_text()
+    listed = dict(LISTED.findall(readme.split("## What's compiled in", 1)[1]))
+    assert listed
+    unlisted = [
+        name
+        for path in LICENCES.rglob("*")
+        if path.is_file() and (name := str(path.relative_to(LICENCES)).removesuffix(".gz")) != "README.md"
+        if f"`{name}`" not in readme
+    ]
+    assert unlisted == []
+    # Read as the image's own user, so this is also that they're readable.
+    found = json.loads(
+        python_in_image(
+            "import hashlib, json, os, sys\n"
+            "paths = {n: os.path.join('/usr/share/licenses/rfc-qa', n) for n in sys.argv[1:]}\n"
+            "print(json.dumps({n: hashlib.sha256(open(p, 'rb').read()).hexdigest()\n"
+            "                  for n, p in paths.items() if os.path.isfile(p)}))\n",
+            *listed,
+        )
+    )
+    assert found == listed
+
+
+def test_ollamas_go_modules_are_the_ones_whose_notices_were_reviewed():
+    found = python_in_image(
+        "data = open('/usr/local/bin/ollama', 'rb').read()\n"
+        "start = data.index(b'path\\tgithub.com/ollama/ollama\\n')\n"
+        "for line in data[start:data.index(b'build\\t', start)].decode().splitlines():\n"
+        "    if line.startswith(('dep\\t', '=>')):\n"
+        "        print(' '.join(line.split('\\t')[1:4]))\n"
+    ).splitlines()
+    recorded = (LICENCES / "ollama" / "go-modules.txt").read_text().splitlines()
+    assert found == recorded, sorted(set(found) ^ set(recorded))
+
+
+@pytest.fixture(scope="module")
+def rust_in_image() -> dict[str, object]:
+    return rust_notices.read_image(IMAGE)
+
+
+def test_the_rust_crates_are_the_ones_whose_notices_ship(rust_in_image):
+    found = {(c.name, c.version, c.sha256) for c in rust_notices.required_crates(rust_in_image["sboms"])}
+    recorded = json.loads((LICENCES / "rust" / "crates.json").read_text())["crates"]
+    expected = {(c["name"], c["version"], c["sha256"]) for c in recorded}
+    assert found == expected, sorted(found ^ expected)
+
+
+def test_the_rust_toolchains_are_the_ones_whose_notices_ship(rust_in_image):
+    found = {(t.version, t.commit) for t in rust_notices.toolchains(rust_in_image["modules"])}
+    recorded = json.loads((LICENCES / "rust" / "crates.json").read_text())["toolchains"]
+    expected = {(t["version"], t["commit"]) for t in recorded}
+    assert found == expected, sorted(found ^ expected)
+
+
+# What the header review read: CPython, the packages with native code, and Ollama's binary and its Go.
+PARTS = r"""
+import hashlib, platform, re
+from importlib import metadata
+
+print("cpython", platform.python_version())
+with open("/usr/local/bin/ollama", "rb") as file:
+    data = file.read()
+start = data.index(b"\xff Go buildinf:") + 32
+print("go", data[start + 1 : start + 1 + data[start]].decode())
+print("ollama sha256:" + hashlib.sha256(data).hexdigest())
+packages = set()
+for dist in metadata.distributions():
+    if any(re.search(r"\.so(\.[0-9.]+)?$", path.name) for path in dist.files or []):
+        packages.add(re.sub(r"[-_.]+", "-", dist.metadata["Name"]).lower() + " " + dist.version)
+print("\n".join(sorted(packages)))
+"""
+
+
+def test_the_compiled_in_parts_are_the_ones_the_header_review_read():
+    found = python_in_image(PARTS).splitlines()
+    recorded = (LICENCES / "reviewed-parts.txt").read_text().splitlines()
+    assert found == recorded, sorted(set(found) ^ set(recorded))

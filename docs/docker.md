@@ -3,13 +3,23 @@
 [Back to README](../README.md)
 
 The `Dockerfile` builds one `linux/amd64` image that answers questions on a CPU, with only the answer
-model outside it. It's private: it isn't published anywhere the public can pull it, and it mustn't be
-pushed to a public registry.
+model outside it. It's private, and so are its index and its RFC files:
 
-An image with the project's real index is built only on the owner's machine, to score it. None is
-pushed to any registry, private ones included, until step 8's second change records the decision
-about the RFCs' terms, as the [roadmap](roadmap.md#step-8-cloud--cd) describes. The commands below
-use an index of the test fixtures, which is all CI builds.
+- **Where they may go.** The image, the index and the RFC files are pushed or uploaded only to
+  registries and buckets in the owner's accounts. A fixture image is no exception.
+- **Who may read them there.** Only four readers: the owner, the owner's deploy workflow, the
+  runtimes running the image for the owner, and the providers' service agents for those registries
+  and runtimes.
+- **Before a push or upload,** every grant that allows reading the place is checked, default and
+  inherited ones included. While anyone else can read it, nothing goes there: not a public group,
+  another person or organization, any other service account, or a provider's agent for another
+  service, such as scanning or builds.
+- **Never a public registry,** or anywhere else the public can pull it.
+- **No copy for anyone else** until the corresponding source of its GPL and LGPL parts can be given
+  with it.
+
+All 59 RFCs stay in the index and the image, and the owner accepts the small risk of RFC 793, which
+carries no notice. The commands below use an index of the test fixtures, which is all CI builds.
 
 ## What's inside
 
@@ -21,7 +31,8 @@ use an index of the test fixtures, which is all CI builds.
   them, from [`docker/rfcs/README.md`](../docker/rfcs/README.md), credits them to the IETF and says
   each stays under the notice it carries.
 - **Ollama** v0.40.12 for the CPU, from its release archive without the CUDA and Vulkan libraries,
-  and **EmbeddingGemma's weights**, at the digest the index records.
+  and **EmbeddingGemma's weights**, at the digest the index records. The archive's copy of GCC's
+  `libgomp` is left out: it's GPL, comes without its licence, and nothing in the image uses it.
 - **A supervisor**, `scripts/container_entrypoint.py`. It starts Ollama on `127.0.0.1`, checks that
   Ollama reports the index's digest, embeds once, and only then starts `rfc-serve` on port 8000. On a
   stop it lets the server finish the questions in flight, for up to 35 seconds, then stops Ollama.
@@ -30,6 +41,14 @@ use an index of the test fixtures, which is all CI builds.
   Use, its Prohibited Use Policy and its Notice, and the licences of Ollama and `sqlite-vec`.
   [`docker/licenses/README.md`](../docker/licenses/README.md) says where each came from. The licence
   files of the base image, Ollama's libraries and the Python packages stay where they're installed.
+  The same directory has the notices of what's compiled into those parts and didn't come with them:
+  - `cpython/license.rst` and `cpython/expat-COPYING`, for the software incorporated in CPython.
+  - `mongo-driver/THIRD-PARTY-NOTICES`, for a Go module linked into Ollama.
+  - `rust/`, for the Rust linked into `pydantic_core` and `jiter`: each crate's licence files, and
+    the notices of each toolchain's standard library.
+  - `source-notices.txt`, for notices that are only in source files' headers. It holds what one
+    recorded review found, and it doesn't show that no other notice exists: the README there gives
+    the review's method and what it couldn't see.
 
 The project treats a service built on the image as a hosted service under the Gemma Terms of Use,
 which count one as distribution. Making the image private doesn't settle those terms.
@@ -169,18 +188,41 @@ moving Ollama or the weights, score the golden set again, as in [Evaluation](eva
 trusting the image.
 
 - **A base image:** replace the digest after `python:3.14-slim@` or `node:26-slim@`, from
-  `docker buildx imagetools inspect python:3.14-slim`.
+  `docker buildx imagetools inspect python:3.14-slim`. For a new Python, copy that version's
+  `Doc/license.rst` and `Modules/expat/COPYING` again to `docker/licenses/cpython/`, and update
+  their rows in [`docker/licenses/README.md`](../docker/licenses/README.md).
 - **Ollama:** change the version in the archive's URL and its SHA-256, from the release's
   `sha256sum.txt`. Check that `lib/ollama` still has only GPU folders under it, compare the licence
   files with `OLLAMA_LICENCES` in `tests/test_image.py`, and copy the release's `LICENSE` to
-  `docker/licenses/ollama/`.
+  `docker/licenses/ollama/`. The build fails if a file it keeps needs `libgomp`, and the image's
+  tests embed a question without it. If either fails, the library's licence and source have to be
+  settled before it's put back.
+
+  For a new Ollama, copy `mongo-driver`'s `THIRD-PARTY-NOTICES` again at its linked version. If the
+  image's tests say the linked Go modules changed, compare each changed module's licence and notice
+  files with the new `GO_LICENSE`, add what it lacks, and only then update
+  `docker/licenses/ollama/go-modules.txt` and the README's hashes.
+- **Any part the header review read:** the image's tests compare CPython, each package with native
+  code, and Ollama's binary and its Go with `docker/licenses/reviewed-parts.txt`. When one moves,
+  repeat the review as [`docker/licenses/README.md`](../docker/licenses/README.md) describes it,
+  add what it finds to `source-notices.txt`, and only then update the record and the hashes.
 - **The weights:** a new manifest has a new digest, so the index must be rebuilt with them. Copy the
   manifest byte for byte to `docker/embeddinggemma-manifest.json`, take the four files' SHA-256s from
   it, and replace the digest wherever the `Dockerfile` and `tests/test_image.py` give it. Then score
   the new index and list it in `docker/index.sha256`, with its RFCs in `docker/rfcs.sha256`.
 - **The Python or npm packages:** update `requirements.txt` or `web/package-lock.json` as
   [CONTRIBUTING.md](../CONTRIBUTING.md) describes. The wheel's setuptools version is pinned in the
-  `wheel` stage.
+  `wheel` stage. When a package with Rust in it moves, or the image's tests say its crates or
+  toolchain changed, write the Rust notices again from the built `base` stage. This downloads
+  about 150 MB, and checks each archive's hash:
+
+  ```
+  docker build --platform linux/amd64 --target base --tag rfc-qa:base .
+  python -m scripts.rust_notices rfc-qa:base
+  ```
+
+  Then update the `rust/` rows' hashes in `docker/licenses/README.md`. A library page's hash is of
+  the expanded file, which is `library_html_sha256` in `crates.json`.
 - **The browser test's image:** move its three parts together, since the `playwright` package only
   finds the browser build its own version expects. Replace the tag and digest in
   `docker/browser/Dockerfile`, from
