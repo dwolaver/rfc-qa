@@ -60,16 +60,23 @@ Headers of individual source files inside dependencies weren't scanned.
 
 ### 1. A private push is inside the owner's boundary
 
-The boundary is the spec's: the owner's accounts, read by the owner, the owner's deploy workflow and
-the runtimes acting for the owner. A push inside it is treated as not distributing the image to
-others. GPL-3 defines conveying as what "enables other parties to make or receive copies", and GPL-2
-doesn't address hosts, so this is a reading and not a certainty. It doesn't rest on GPL-3's allowance
-for hosts in section 2, which has its own condition for material whose copyright one doesn't hold.
+The boundary is the spec's: the owner's accounts, and four readers: the owner, the owner's deploy
+workflow, the runtimes acting for the owner, and the providers' service agents for those registries
+and runtimes. The agents can't be left out. Cloud Run [pulls with its service agent][ar-access],
+which Google manages, and that agent's [role][run-roles] can also read the project's buckets, so
+they can't be limited to pulling either. An agent for any other service, such as scanning or builds,
+is outside, and so is a default service account that reads through a project-wide role.
+
+A push inside the boundary is treated as not distributing the image to others. GPL-3 defines
+conveying as what "enables other parties to make or receive copies", and GPL-2 doesn't address
+hosts, so this is a reading and not a certainty. It doesn't rest on GPL-3's allowance for hosts in
+section 2, which has its own condition for material whose copyright one doesn't hold.
 
 If anyone else is to get the image, the corresponding source comes first. The package versions it
 would need are in each image's dpkg status.
 
-Considered: archiving source beside each digest, which costs a release step, storage and upkeep for
+Considered: allowing any agent of the provider, which would admit services the deploy doesn't use;
+archiving source beside each digest, which costs a release step, storage and upkeep for
 a copy nobody else receives; and a smaller base, which redoes step 7's measurements and still leaves
 some GPL parts.
 
@@ -144,8 +151,8 @@ None downloads anything, so CI needs no new network access.
 
 - [The reading of "private" is wrong] → Every notice ships anyway, the boundary is narrow, and
   source can be gathered from the recorded versions.
-- [A grant widens the boundary later] → Changes 3 and 5 check the grants when they create and use
-  them.
+- [A grant widens the boundary, by default or later] → Changes 3 and 5 check every grant that allows
+  reading, inherited ones included, when they create and use the registries and buckets.
 - [An SBOM omits something linked] → The standard library was such a case and is covered by the
   recorded toolchain. Others wouldn't be seen by these tests.
 - [A wheel with Rust arrives with no SBOM] → The toolchain test fails on its rustc commit.
@@ -160,6 +167,8 @@ None downloads anything, so CI needs no new network access.
 None to run. The next build picks the notices up. Merging allows private pushes, and the first is
 change 3's. Reverting the change restores the ban.
 
+[ar-access]: https://cloud.google.com/artifact-registry/docs/access-control
+[run-roles]: https://cloud.google.com/iam/docs/roles-permissions/run
 [tlp]: https://www.ietf-ipm.org/tlp/
 [tlp6]: https://www.ietf-ipm.org/uploads/IETF-IPMC-IETF-Technical-License-Provisions-6.0-DRAFT-JULY-19-2026-clean.pdf
 [minutes]: https://www.ietf-ipm.org/uploads/2026-11-11-board-minutes.pdf

@@ -48,10 +48,10 @@ packages and Ollama's Go modules require and didn't bring. It SHALL NOT hold Oll
 ### Requirement: Keep the image private
 
 The image, its index and its RFC files SHALL be pushed or uploaded only to registries and buckets in
-the owner's accounts that only the owner, the owner's deploy workflow and the runtimes running the
-image for the owner can read. The image SHALL NOT be given to anyone else unless the source its GPL
-and LGPL parts require is given with it, and SHALL NOT be published where the public can pull it.
-The documentation SHALL say all of this.
+the owner's accounts, readable only by the owner, the owner's deploy workflow, the runtimes running
+the image for the owner and the providers' service agents for those registries and runtimes. The
+image SHALL NOT be published where the public can pull it, or given to anyone else without the
+source its GPL and LGPL parts require. The documentation SHALL say all of this.
 
 #### Scenario: Building from the guide
 
@@ -61,7 +61,12 @@ The documentation SHALL say all of this.
 #### Scenario: A place to push
 
 - **WHEN** a registry or bucket is to receive the image, its index or its RFC files, a fixture image included
-- **THEN** it's used only if it's in the owner's account and grants read to no public group and to no other person or organization, apart from the provider's own agents acting for the owner
+- **THEN** it's used only if it's in the owner's account and every grant that allows reading it, default and inherited ones included, is to one of those four readers
+
+#### Scenario: Another identity can read
+
+- **WHEN** a public group, another person or organization, a service account other than the deploy workflow's and the runtimes', or a provider's agent for any other service can read that registry or bucket
+- **THEN** nothing is pushed or uploaded there until that access is removed
 
 #### Scenario: Someone else asks for a copy
 

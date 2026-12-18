@@ -44,13 +44,13 @@
 ## 4. Record the decisions and lift the ban
 
 - [ ] 4.1 Replace `docs/docker.md`'s opening push ban with the spec's "Keep the image private": the
-  boundary for images, indexes and RFC files, no copy to anyone else until source can be given, no
-  public registry, and all 59 RFCs kept with RFC 793's risk accepted. Verify it against that
-  requirement's three scenarios, and that the docs tests pass.
+  boundary and its four readers for images, indexes and RFC files, no copy to anyone else until
+  source can be given, no public registry, and all 59 RFCs kept with RFC 793's risk accepted. Verify
+  it against that requirement's four scenarios, and that the docs tests pass.
 - [ ] 4.2 Update `docs/roadmap.md`: the Terms bullet with the boundary and without the ban, change 2
-  as done with what the review found, the check of registry and bucket grants in changes 3 and 5,
-  and the check of TLP 6.0's status in change 7. Verify that no text there still says the private
-  push waits, apart from step 7's history.
+  as done with what the review found, the check of every read grant on a registry or bucket,
+  inherited ones included, in changes 3 and 5, and the check of TLP 6.0's status in change 7. Verify
+  that no text there still says the private push waits, apart from step 7's history.
 - [ ] 4.3 Update `ARCHITECTURE.md` following sections 4 and 5 of the update-architecture skill: the
   filter and the new stage, `docker/licenses/` and the script, and a `New` key decision for the
   private boundary and the notices that enforce it, linking this change's design. Verify that no

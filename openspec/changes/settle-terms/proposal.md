@@ -18,9 +18,10 @@ is allowed for the first private deploy.
   license, and that nothing in the image was found to use.
 - **Tests fail when a pin moves past its notices.**
 - **"Private" gets a definition.** The image, the index and the RFC files may go only to registries
-  and buckets in the owner's accounts, readable only by the owner, the owner's deploy workflow and
-  the runtimes that run the image for the owner. Nobody else is given a copy of the image until the
-  source that its GPL and LGPL parts require can be given with it.
+  and buckets in the owner's accounts, readable only by the owner, the owner's deploy workflow, the
+  runtimes that run the image for the owner and the providers' service agents for those registries
+  and runtimes. Nobody else is given a copy of the image until the source that its GPL and LGPL
+  parts require can be given with it.
 - **The decision on the RFCs is recorded:** all 59 stay, the index ships with the whole files, and
   the owner accepts RFC 793's small risk. TLP 6.0 wasn't published as final on 2026-12-18. Its draft
   applies only to later documents, so it isn't waited for.
