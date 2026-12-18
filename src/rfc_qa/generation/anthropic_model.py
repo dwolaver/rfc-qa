@@ -58,11 +58,6 @@ def strict_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return {**schema, "additionalProperties": False}
 
 
-def redact(text: str, api_key: str) -> str:
-    """``text`` with the key taken out, in case the provider repeats it."""
-    return text.replace(api_key, "***") if api_key else text
-
-
 def wait_asked(headers: Mapping[str, str]) -> float:
     """The longest wait a reply's headers ask for, in seconds: 0 when they ask for none that can be
     read, and infinity for a date too large to convert, which the SDK can't handle."""
@@ -209,8 +204,8 @@ class AnthropicModel:
 
     def clean(self, text: object) -> str:
         """``text`` fit to show, as :func:`~rfc_qa.provider_text.provider_text` makes it, and without
-        the key."""
-        return provider_text(redact(str(text), self._api_key))
+        the key, in case the provider repeats it."""
+        return provider_text(text, self._api_key)
 
     def _failure(self, exc: Exception) -> ModelUnavailableError | None:
         """The failure ``exc`` means, or ``None`` when it isn't Anthropic's, which is then raised as is."""

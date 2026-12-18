@@ -24,9 +24,9 @@ from rfc_qa.generation.anthropic_model import (
     MAX_RETRIES,
     AnthropicModel,
     AnthropicSettings,
-    redact,
     strict_schema,
 )
+from rfc_qa.provider_text import PLACEHOLDER, redacting
 from scripts import answer_models
 from tests.fake_providers import anthropic_error, anthropic_message, serve_replies
 from tests.test_query import CHUNKS
@@ -292,9 +292,36 @@ def test_the_key_is_not_in_the_printed_form(monkeypatch):
     assert repr(model) == "AnthropicModel('claude-haiku-5-5')"
 
 
-def test_redact():
-    assert redact(f"bad {KEY} key", KEY) == "bad *** key"
-    assert redact("no key here", "") == "no key here"
+def test_clean_takes_the_key_out(monkeypatch):
+    model, _ = _model(monkeypatch)
+    assert model.clean(f"bad {KEY} key") == "bad *** key"
+    assert model.clean("no key here") == "no key here"
+
+
+@pytest.mark.parametrize(
+    ("question", "said", "shown"),
+    [
+        (f"visitor {KEY} text", f"bad: visitor {KEY} text.", f"bad: {PLACEHOLDER}."),
+        ("ant", f"bad: {KEY}.", "bad: ***."),
+        (KEY, f"bad: {KEY}.", "bad: ***."),
+        ("0123456789 text", f"bad: {KEY} text.", "bad: ***."),
+        ("visitor sk-ant", f"bad: visitor {KEY}.", f"bad: {PLACEHOLDER}."),
+        ("ant", f"ant, {KEY}, ant", f"{PLACEHOLDER}, ***, {PLACEHOLDER}"),
+    ],
+    ids=["key in question", "question in key", "the same", "over its end", "over its start", "apart"],
+)
+def test_a_quote_that_overlaps_the_key_from_the_scenario(monkeypatch, question, said, shown):
+    model, _ = _model(monkeypatch)
+    with redacting(question):
+        assert model.clean(said) == shown
+
+
+@pytest.mark.parametrize("question", [None, "ant"])
+def test_a_key_across_the_cut(monkeypatch, question):
+    model, _ = _model(monkeypatch)
+    with redacting(question):
+        shown = model.clean("x" * 280 + " " + KEY)
+    assert shown == "x" * 280 + " ***"
 
 
 # --- The SDK's retries, over a mock HTTP transport ---

@@ -167,6 +167,10 @@ Cleaning `error_detail` isn't enough, because asyncio and uvicorn log exceptions
 would leave no record at all, now that nothing else prints it. Each writes a late line. The
 readiness checks are shared, so only the probe that started them writes theirs.
 
+*Found in review:* each probe that waited for those checks also wrote a line for the same bug. Now
+the checks' end writes the only one, as the probe that started them: a 500, or a late 503 if that
+probe had timed out. Each probe still waiting gets its 500.
+
 ### 6. Redact a provider's message where it's made
 
 A provider's message is cut to 300 characters before the app sees it, so replacing the question
@@ -181,6 +185,11 @@ one-word question doesn't garble other words.
 
 *Found in apply:* an error from Ollama's chat that isn't text is written as JSON, where it was
 written as Python shows it, so that a quote in it is escaped in a way the pattern recognizes.
+
+*Found in review:* taking the key out first hid a quote of a question that holds the key. The other
+order is worse: a question that's a word of the key would split it, so that it's no longer found,
+and the cut could leave part of it. So `provider_text()` takes the key too, finds both in the text
+as it came, and replaces overlapping matches as one, before the whitespace and the cut.
 
 *Alternative:* passing the question through `query()` and each model's interface for a logging
 concern.

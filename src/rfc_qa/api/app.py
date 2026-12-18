@@ -1122,9 +1122,11 @@ def create_app(
 
             def finished(task: "asyncio.Task[_Ended[None]]") -> None:
                 server.running.discard(task)
-                # Only the probe that started the checks logs a bug that nobody was told of.
-                if timed_out and not task.cancelled() and (bug := task.result().bug) is not None:
-                    log_bug(server.log, request_id, request.scope, 503, bug, late=True)
+                # The bug's one line, however many probes share the checks. It's the line of the probe
+                # that started them, and late when that one had already had its 503.
+                if not task.cancelled() and (bug := task.result().bug) is not None:
+                    status = 503 if timed_out else 500
+                    log_bug(server.log, request_id, request.scope, status, bug, late=timed_out)
 
             work = _contained(server.log, lambda: _readiness(server, results))
             server.readiness = asyncio.ensure_future(run_in_threadpool(work))
@@ -1139,8 +1141,7 @@ def create_app(
             if not task.done():
                 timed_out = True
                 logger.warning("Not ready: the checks took longer than %g s", server.timeout_seconds)
-        if not timed_out and (bug := task.result().bug) is not None:
-            log_bug(server.log, request_id, request.scope, 500, bug)
+        if not timed_out and task.result().bug is not None:
             return bug_response(request_id, request.scope)
         done = dict(results)
         checks = {name: done.get(name, "timed_out") for name in READINESS_CHECKS}

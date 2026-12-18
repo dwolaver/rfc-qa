@@ -515,8 +515,9 @@ sequenceDiagram
    any check that hadn't finished as `timed_out`. Only one set of checks runs at a time: a probe
    that comes while one runs awaits the same task. The checks read the index as a question does,
    including `obsolete_rfcs`, and test the prompt budget with `budget_error`; capacity is read once
-   they end. A bug in them is a 500 with a log line, or a late line when the probe that started
-   them had timed out, and `GET /api/corpus` handles one in its read the same way. `health` runs on
+   they end. A bug in them is a 500 to each probe still waiting and one log line, that of the probe
+   that started them, marked late if it had timed out. `GET /api/corpus` logs a bug in its read,
+   late too if it had timed out. `health` runs on
    the event loop and needs no thread.
 
 `rfc-serve`'s `main` in `rfc_qa/api/command.py` parses its flags, removes `ANTHROPIC_LOG` from its
@@ -1752,9 +1753,10 @@ The one place a provider's error text is made fit to show.
 - `redacting(question)`: a context manager. Inside it, in that thread, `provider_text` replaces the
   question quoted exactly: as sent, trimmed, with its whitespace collapsed, or escaped as JSON.
   `None` replaces nothing.
-- `provider_text(text) -> str`: the text with the question replaced, then its whitespace collapsed,
-  then cut, in that order, so the cut can't split a quote before it's replaced.
-- `MESSAGE_LIMIT` (300) and `PLACEHOLDER` (`(question)`).
+- `provider_text(text, secret="") -> str`: the text with the question and the secret replaced, then
+  its whitespace collapsed, then cut, in that order, so the cut can't split either before it's
+  replaced. Both are found in the text as it came, and one placeholder replaces an overlap.
+- `MESSAGE_LIMIT` (300), `PLACEHOLDER` (`(question)`) and `SECRET_PLACEHOLDER` (`***`).
 
 ### `rfc_qa.embedding`
 
@@ -1976,10 +1978,10 @@ query never load it.
   after the SDK's retries, says it didn't answer, after how many tries it really made, and the wait
   Anthropic asked for when that was too long; any other status says
   the request was refused. Each is raised `from None`, so the SDK's exception and its request aren't
-  chained, and each provider message is passed through `redact` and `provider_text`.
+  chained, and each provider message is passed through `provider_text` with the key as its secret.
 - `wait_asked(headers) -> float`: the longest wait a reply's `retry-after-ms` or `Retry-After` asks
   for, in seconds, 0 for none, and infinity for a date too large to convert.
-- `strict_schema(schema)`, `redact(text, api_key)`, `ANTHROPIC_API_KEY_ENV`, `EFFORTS` (`low`,
+- `strict_schema(schema)`, `ANTHROPIC_API_KEY_ENV`, `EFFORTS` (`low`,
   `medium`, `high`, the levels at which Haiku 5.5 accepts thinking off), `MAX_RETRIES` and
   `MAX_RETRY_WAIT_SECONDS`.
 

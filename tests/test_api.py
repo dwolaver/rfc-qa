@@ -1488,6 +1488,47 @@ def test_a_bug_outside_a_question_in_a_thread(make_client, monkeypatch, request_
     assert MARKER not in line["error_detail"]
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["all in time", "the first timed out"])
+def test_a_bug_in_shared_readiness_checks_has_one_line(site, monkeypatch, request_log, late):
+    from rfc_qa.api import app as app_module
+
+    release = threading.Event()
+    calls: list[None] = []
+
+    def broken(*args: Any) -> None:
+        calls.append(None)
+        release.wait(5)
+        raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(app_module, "_readiness", broken)
+    app = create_app(
+        config_dir=site.config_dir,
+        data_dir=site.data_dir,
+        answer_model=site.model,
+        timeout_seconds=1.0 if late else 5.0,
+    )
+
+    async def probes() -> list[int]:
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            first = asyncio.create_task(client.get("/ready"))
+            await asyncio.sleep(0.6 if late else 0.1)
+            joined = [asyncio.create_task(client.get("/ready")) for _ in range(3)]
+            if late:
+                await first
+            else:
+                await asyncio.sleep(0.2)
+            release.set()
+            return [response.status_code for response in await asyncio.gather(first, *joined)]
+
+    assert asyncio.run(probes()) == [503 if late else 500, 500, 500, 500]
+    assert len(calls) == 1
+    (line,) = request_log()
+    assert (line["status"], line["late"]) == ((503, True) if late else (500, False))
+    assert line["error_code"] == "INTERNAL_ERROR"
+    assert MARKER not in line["error_detail"]
+
+
 def test_a_bug_after_the_deadline_is_logged_late(make_client, site, request_log):
     client = make_client(timeout_seconds=0.3)
     site.model.replies[QUESTION] = RuntimeError("a bug after the deadline")

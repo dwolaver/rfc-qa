@@ -433,7 +433,9 @@ figures, so adding up the log counts each paid call once. Only the request that 
 a late line.
 
 A bug gets one line wherever it's met, outside `/api` too, where the path is `(unknown)`. The line
-is the bug's only record: the web server and the event loop print no traceback of it.
+is the bug's only record: the web server and the event loop print no traceback of it. Probes of
+`/ready` that share one run of the checks share its line too, with the first probe's ID, and `late`
+true if that probe had timed out.
 
 A timed-out question gets a second line with `late` true when its work finishes, with the outcome it
 would have had, so the log shows how long the hang lasted. When the work ends in a bug, that line

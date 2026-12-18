@@ -48,7 +48,8 @@ without replacement. It SHALL be off by default.
 
 A message from Anthropic or Ollama in a failure's detail SHALL be at most 300 characters. Unless
 questions are logged, the question SHALL first be replaced wherever the message quotes it exactly as
-whole words: as sent, trimmed, with its whitespace collapsed or escaped as JSON.
+whole words: as sent, trimmed, with its whitespace collapsed or escaped as JSON. Where a quote and
+Anthropic's key overlap, both SHALL be replaced whole.
 
 #### Scenario: Question quoted
 
@@ -59,6 +60,11 @@ whole words: as sent, trimmed, with its whitespace collapsed or escaped as JSON.
 
 - **WHEN** a provider's error quotes the question from before its 300th character to after it
 - **THEN** no part of the quote is in the log
+
+#### Scenario: Quote overlapping the key
+
+- **WHEN** Anthropic's error quotes a question that holds the key, or repeats the key and the question is part of it
+- **THEN** the log has no part of that quote and no part of that key
 
 #### Scenario: Short question
 
@@ -100,7 +106,8 @@ and otherwise `(other)`. This SHALL hold whether or not questions are logged.
 
 A bug met while serving any request SHALL be recorded by one request log line with outcome `failed`
 and code `INTERNAL_ERROR`, outside `/api` too, and by no traceback from the web server or the event
-loop. If the response hasn't started, it SHALL have status 500.
+loop. If the response hasn't started, it SHALL have status 500. A bug in readiness checks that
+probes share SHALL have one line for all of them, that of the probe that started the checks.
 
 #### Scenario: Bug outside the question's work
 
@@ -116,6 +123,11 @@ loop. If the response hasn't started, it SHALL have status 500.
 
 - **WHEN** serving `/health` or a file of the page raises an exception
 - **THEN** the request log has one line for it, with path `(unknown)` and a `null` question
+
+#### Scenario: Bug in shared readiness checks
+
+- **WHEN** several probes share readiness checks that end in a bug
+- **THEN** each probe still waiting gets status 500, and the request log has one line, with the first probe's ID, marked late with status 503 if that probe had timed out
 
 #### Scenario: Response already started
 
