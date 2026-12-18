@@ -1,0 +1,55 @@
+# Proposal
+
+## Why
+
+Step 8's scope (the archived `scope-cloud-cd` change) allows no image, index or RFC file in any
+registry or bucket until this change records the decision on the RFCs and reviews the notices of
+what Ollama compiles in. The review found that Ollama's archive already carries nearly all its Go
+notices, and that other compiled-in parts of the image lack theirs, so those are fixed before a push
+is allowed for the first private deploy.
+
+## What Changes
+
+- **The image carries the notices of compiled-in parts that didn't bring their own:**
+  - the Rust crates linked into `pydantic_core` and `jiter`, and each one's Rust standard library;
+  - the software incorporated in CPython;
+  - the third-party code in `mongo-driver`, a Go module linked into Ollama.
+- **The image stops shipping `libgomp`,** a GPL library that Ollama's archive holds without its
+  license, and that nothing in the image was found to use.
+- **Tests fail when a pin moves past its notices.**
+- **"Private" gets a definition.** The image, the index and the RFC files may go only to registries
+  and buckets in the owner's accounts, readable only by the owner, the owner's deploy workflow and
+  the runtimes that run the image for the owner. Nobody else is given a copy of the image until the
+  source that its GPL and LGPL parts require can be given with it.
+- **The decision on the RFCs is recorded:** all 59 stay, the index ships with the whole files, and
+  the owner accepts RFC 793's small risk. TLP 6.0 wasn't published as final on 2026-12-18. Its draft
+  applies only to later documents, so it isn't waited for.
+- **The ban on pushing to a private registry ends** when this change merges. A public registry stays
+  forbidden.
+- **Two statements are corrected:** Ollama's archive does include Ollama's license, inside
+  `GO_LICENSE`, and its Go modules' notices weren't all missing.
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `container-image`: "Carry the licences and terms of its parts" covers compiled-in parts and leaves
+  out `libgomp`, and "Keep the image private" replaces the ban on every push with the definition of
+  private.
+
+## Impact
+
+- **Changed:** `Dockerfile`, `docker/licenses/`, `.gitattributes`, `tests/test_image.py`,
+  `docs/docker.md`, `docs/roadmap.md`, `ARCHITECTURE.md` and `CHANGELOG.md`.
+- **New:** committed notices files, and a development script that generates the Rust ones. The
+  script isn't in the image.
+- **Image size:** a few MB more of notices, and 235 KB less of `libgomp`.
+- **Not changed:** the index, retrieval, answers, the API, the page, every pin, and CI's rule that
+  its checks never push, upload or cache the image. No score moves, so no new baseline.
+- **Not in this change:** any push or upload; creating or checking registries and buckets (changes 3
+  and 5); the terms page (change 6); archiving the corresponding source of the GPL parts, which is
+  needed only before someone else is given a copy.
