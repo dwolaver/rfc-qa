@@ -68,7 +68,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/healthz": {
+  "/health": {
     parameters: {
       query?: never;
       header?: never;
@@ -76,10 +76,10 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Healthz
+     * Health
      * @description The process is up. Checks nothing else, and never needs a worker thread.
      */
-    get: operations["healthz_healthz_get"];
+    get: operations["health_health_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -88,7 +88,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/readyz": {
+  "/ready": {
     parameters: {
       query?: never;
       header?: never;
@@ -96,11 +96,11 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Readyz
+     * Ready
      * @description Whether the server can answer a question now. Never calls a paid provider, and answers
      *     within the same deadline as a question.
      */
-    get: operations["readyz_readyz_get"];
+    get: operations["ready_ready_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -530,7 +530,7 @@ export interface operations {
       };
     };
   };
-  healthz_healthz_get: {
+  health_health_get: {
     parameters: {
       query?: never;
       header?: never;
@@ -552,7 +552,7 @@ export interface operations {
       };
     };
   };
-  readyz_readyz_get: {
+  ready_ready_get: {
     parameters: {
       query?: never;
       header?: never;

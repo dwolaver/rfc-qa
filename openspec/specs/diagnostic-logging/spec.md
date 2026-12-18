@@ -23,7 +23,7 @@ their values as logging arguments rather than formatting the message first.
 #### Scenario: Detail at DEBUG
 
 - **WHEN** a configuration or data directory is selected, a stored RFC is reused instead of downloaded, a search runs, or the model reports its token counts
-- **THEN** a `DEBUG` record from an `rfc_qa` logger gives the value and, for a directory, where it was chosen
+- **THEN** a `DEBUG` record from an `rfc_qa` logger gives the value, for a directory where it was chosen, and for a search the length of its text in place of the text
 
 #### Scenario: Records filtered by logger
 
@@ -90,3 +90,29 @@ output.
 
 - **WHEN** `rfc-serve -v` runs and answers a question
 - **THEN** standard error shows the request log's line and the library's `INFO` records for that question, such as the retrieval summary
+
+### Requirement: Keep questions out of the commands' diagnostics
+
+No log record of the library, apart from the request log when questions are logged, SHALL hold a
+question's or a search's text. Unless questions are logged, `rfc-serve` SHALL also ignore
+`ANTHROPIC_LOG`, so that the SDK's own log can't print a question.
+
+#### Scenario: Verbose server
+
+- **WHEN** `rfc-serve -vv` answers a question holding a marker
+- **THEN** the marker is nowhere on standard output or standard error
+
+#### Scenario: Verbose search
+
+- **WHEN** `rfc-search -vv` searches by keyword
+- **THEN** the search's `DEBUG` record gives the text's length and not the text
+
+#### Scenario: SDK's log asked for
+
+- **WHEN** `rfc-serve` runs with `ANTHROPIC_LOG=debug` and without `--log-questions`, and answers a question
+- **THEN** the SDK writes no log and the question is nowhere on standard error
+
+#### Scenario: SDK's log allowed
+
+- **WHEN** `rfc-serve --log-questions` runs with `ANTHROPIC_LOG=debug`
+- **THEN** the variable takes effect as the SDK defines it

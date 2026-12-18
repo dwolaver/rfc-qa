@@ -317,9 +317,10 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   $2.50 and $4, and Cloud Run's cap at 50%, 80% and 100%. On abuse, the owner disables the public
   key, which stops answers and leaves the page up, or sets the service's ingress to internal, which
   takes it all offline. The runbook gives both.
-- **The server in public:** the SDK's wait between tries is capped, the request log keeps a
-  question's length only, `/docs` is off, and health checks have paths that don't end in `z`.
-  Cloud Run's 10 seconds to stop are accepted, and Azure is given 45.
+- **The server in public:** the SDK's wait between tries is capped at 8 seconds, the request log
+  keeps a question's length only, `/docs` and `/redoc` are off, and the health checks are `/health`
+  and `/ready`, paths that don't end in `z`. Cloud Run's 10 seconds to stop are accepted, and Azure
+  is given 45.
 - **Terms:** all 59 RFCs stay, and the owner accepts the small risk of RFC 793, which carries no
   notice. Images go only to private registries. Until change 2 records this and reviews the
   notices of the modules compiled into Ollama, no image, index or RFC file is pushed or uploaded.
@@ -335,11 +336,15 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
 
 Its changes are in this order, because each depends on the ones before it:
 
-1. **Harden the server:** the capped wait, the log, `/docs` and the health paths.
+1. **Harden the server:** the capped wait, the log, `/docs` and the health paths. Done.
 2. **Settle the terms:** record the decision on the RFCs, review the Go modules' notices, and
    only then allow a push to a private registry.
 3. **The first private deploy,** by hand, to learn what the platform really does: the visitor's
-   address, the paths, the CPU, the cold start and work after a timeout.
+   address, that `/health` and `/ready` reach the container from a probe and from outside, the CPU,
+   the cold start, and work after a timeout, a paid retry included, with CPU given only during
+   requests. Change 1 also left it to measure a hung or trickling model call, and whether that
+   needs a hard deadline, and the wait Anthropic really asks for at 10 requests a minute, if the
+   deploy meets one.
 4. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
    the alerts.
 5. **CD** to both providers, proven with a prerelease tag. It merges before it's archived, as a
@@ -354,7 +359,7 @@ Its changes are in this order, because each depends on the ones before it:
 These steps watch the service, then open it to MCP clients:
 
 - **Step 9, Observability**, the rest of it, beyond step 5's minimal slice. Step 8's emails warn
-  of spending, but `/readyz` still reports ready when the budget is spent or the key is disabled,
+  of spending, but `/ready` still reports ready when the budget is spent or the key is disabled,
   so step 9's monitoring has to show that the service can't answer.
 - **Step 10, MCP server**, a Model Context Protocol server that uses the RFC QA service, so that
   AI assistants and other MCP clients can get cited answers from the RFCs.

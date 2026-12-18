@@ -108,7 +108,7 @@ class Container:
         while time.monotonic() < deadline:
             if self.status() != "running":
                 raise AssertionError(f"{self.name} exited {self.exit_code()}:\n{self.logs()}")
-            probe = "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"
+            probe = "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"
             if docker("exec", self.name, "python3", "-c", probe, check=False).returncode == 0:
                 return
             time.sleep(0.5)
@@ -385,7 +385,7 @@ def test_without_a_key_its_healthy_but_not_ready(start):
     container.wait_healthy()
     code = """
 import urllib.request as u, urllib.error as e
-for path in ("/healthz", "/readyz"):
+for path in ("/health", "/ready"):
     try: print(u.urlopen("http://127.0.0.1:8000" + path).status)
     except e.HTTPError as error: print(error.code)
 """
@@ -398,6 +398,33 @@ def test_the_image_names_no_key():
     for text in (history, config):
         assert "ANTHROPIC" not in text
         assert "sk-ant" not in text
+
+
+# --- The public surface -------------------------------------------------------------------------------
+
+
+def test_the_apis_pages_are_off(running):
+    code = """
+import urllib.request as u, urllib.error as e
+for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/ready"):
+    try: print(u.urlopen("http://127.0.0.1:8000" + path).status)
+    except e.HTTPError as error: print(error.code)
+"""
+    assert running.python(code).split() == ["404"] * 3 + ["200", "200"]
+
+
+@pytest.mark.parametrize("options", [(), ("-e", "ANTHROPIC_LOG=debug")], ids=["default", "sdk debug"])
+def test_the_question_isnt_in_the_log(network, start, options):
+    container = start(*options)
+    container.wait_healthy()
+    question = f"{QUESTION} zqimagemarker"
+    assert ask(network, container, question)["status"] == 200
+    logs = container.logs()
+    assert "zqimagemarker" not in logs.lower()
+    assert "anthropic._base_client" not in logs
+    (line,) = (json.loads(line) for line in logs.splitlines() if line.startswith("{"))
+    assert (line["question"], line["question_chars"]) == (None, len(question))
+    assert (line["path"], line["outcome"]) == ("/api/query", "answered")
 
 
 # --- Threads ------------------------------------------------------------------------------------------

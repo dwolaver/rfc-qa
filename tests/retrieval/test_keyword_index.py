@@ -394,7 +394,10 @@ def test_search_is_logged(index_path, caplog, text, limit, count):
     caplog.set_level(logging.DEBUG, logger="rfc_qa")
     search(index_path, text, limit)
     assert _index_records(caplog) == [
-        (logging.DEBUG, f"Searched {index_path!r} for {text!r} (limit {limit}): {count} results")
+        (
+            logging.DEBUG,
+            f"Searched {index_path!r} for {len(text)} characters (limit {limit}): {count} results",
+        )
     ]
 
 

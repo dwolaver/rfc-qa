@@ -2,15 +2,20 @@
 
 Most tests replace the SDK client with a fake whose ``messages.create`` returns or raises. The
 retry tests use the real SDK client over a mock HTTP transport, so that the SDK's own retries are
-what is tested.
+what is tested, and the tests of the waits use the package's own client against a fake on loopback.
 """
 
+import email.utils
+import gc
 import json
+import socket
+import time
 from types import SimpleNamespace
 
 import anthropic
 import httpx2
 import pytest
+from anthropic import _base_client
 
 from rfc_qa.errors import ModelResponseError, ModelUnavailableError
 from rfc_qa.generation import anthropic_model
@@ -19,10 +24,11 @@ from rfc_qa.generation.anthropic_model import (
     MAX_RETRIES,
     AnthropicModel,
     AnthropicSettings,
-    redact,
     strict_schema,
 )
+from rfc_qa.provider_text import PLACEHOLDER, redacting
 from scripts import answer_models
+from tests.fake_providers import anthropic_error, anthropic_message, serve_replies
 from tests.test_query import CHUNKS
 
 # The real client function, before the autouse fixture replaces it.
@@ -78,8 +84,10 @@ def _model(monkeypatch, *outcomes):
     return model, client
 
 
-def _request():
-    return httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+def _request(retries=MAX_RETRIES):
+    """A request as the SDK sends it, which carries how many retries came before it."""
+    headers = {} if retries is None else {"x-stainless-retry-count": str(retries)}
+    return httpx2.Request("POST", "https://api.anthropic.com/v1/messages", headers=headers)
 
 
 def _status_error(cls, status, message):
@@ -249,6 +257,13 @@ def test_failures_are_model_unavailable(monkeypatch, error, message, plain):
     assert raised.value.__suppress_context__ is True
 
 
+def test_no_number_of_tries_when_the_sdk_recorded_none(monkeypatch):
+    model, _ = _model(monkeypatch, anthropic.APIConnectionError(request=_request(retries=None)))
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert str(raised.value).startswith("Anthropic didn't answer. The last problem: can't connect")
+
+
 def test_an_error_that_repeats_the_key_from_the_scenario(monkeypatch):
     model, _ = _model(monkeypatch, _status_error("AuthenticationError", 401, f"invalid x-api-key {KEY}"))
     with pytest.raises(ModelUnavailableError) as raised:
@@ -277,9 +292,36 @@ def test_the_key_is_not_in_the_printed_form(monkeypatch):
     assert repr(model) == "AnthropicModel('claude-haiku-5-5')"
 
 
-def test_redact():
-    assert redact(f"bad {KEY} key", KEY) == "bad *** key"
-    assert redact("no key here", "") == "no key here"
+def test_clean_takes_the_key_out(monkeypatch):
+    model, _ = _model(monkeypatch)
+    assert model.clean(f"bad {KEY} key") == "bad *** key"
+    assert model.clean("no key here") == "no key here"
+
+
+@pytest.mark.parametrize(
+    ("question", "said", "shown"),
+    [
+        (f"visitor {KEY} text", f"bad: visitor {KEY} text.", f"bad: {PLACEHOLDER}."),
+        ("ant", f"bad: {KEY}.", "bad: ***."),
+        (KEY, f"bad: {KEY}.", "bad: ***."),
+        ("0123456789 text", f"bad: {KEY} text.", "bad: ***."),
+        ("visitor sk-ant", f"bad: visitor {KEY}.", f"bad: {PLACEHOLDER}."),
+        ("ant", f"ant, {KEY}, ant", f"{PLACEHOLDER}, ***, {PLACEHOLDER}"),
+    ],
+    ids=["key in question", "question in key", "the same", "over its end", "over its start", "apart"],
+)
+def test_a_quote_that_overlaps_the_key_from_the_scenario(monkeypatch, question, said, shown):
+    model, _ = _model(monkeypatch)
+    with redacting(question):
+        assert model.clean(said) == shown
+
+
+@pytest.mark.parametrize("question", [None, "ant"])
+def test_a_key_across_the_cut(monkeypatch, question):
+    model, _ = _model(monkeypatch)
+    with redacting(question):
+        shown = model.clean("x" * 280 + " " + KEY)
+    assert shown == "x" * 280 + " ***"
 
 
 # --- The SDK's retries, over a mock HTTP transport ---
@@ -358,6 +400,168 @@ def test_a_rejected_key_is_not_retried(monkeypatch):
     with pytest.raises(ModelUnavailableError, match="refused the key"):
         model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
     assert len(sent) == 1
+
+
+# --- The longest wait, and the tries made, with the package's client on loopback ---
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits the SDK makes between tries, recorded in place of being slept through."""
+    recorded: list[float] = []
+    clock = SimpleNamespace(sleep=recorded.append, time=time.time, time_ns=time.time_ns)
+    monkeypatch.setattr(_base_client, "time", clock)
+    return recorded
+
+
+@pytest.fixture
+def loopback(monkeypatch):
+    """Make a model whose real client asks a fake on loopback, which gives ``replies`` in turn."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(anthropic_model, "_client", REAL_CLIENT)
+    servers = []
+
+    def make(*replies, timeout_seconds=60.0, delay=0.0):
+        sent = []
+
+        def respond(path, body):
+            sent.append(body)
+            time.sleep(delay)
+            return replies[min(len(sent), len(replies)) - 1]
+
+        server = serve_replies(respond)
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", server.__enter__())
+        servers.append(server)
+        settings = AnthropicSettings("claude-haiku-5-5", "low", timeout_seconds, 1.0, 100000)
+        return AnthropicModel(settings, KEY), sent
+
+    yield make
+    for server in servers:
+        server.__exit__(None, None, None)
+
+
+def _asked(headers, status=429):
+    return status, headers, anthropic_error("rate limited")
+
+
+def _answered():
+    return 200, {}, anthropic_message(ANSWER)
+
+
+def _failed(model):
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    return str(raised.value)
+
+
+def test_a_short_wait_asked_from_the_scenario(loopback, waits):
+    model, sent = loopback(_asked({"retry-after": "6"}), _answered())
+    assert model.answer(MESSAGES, _ANSWER_SCHEMA, 512).text == ANSWER
+    assert (len(sent), waits) == (2, [6.0])
+
+
+@pytest.mark.parametrize("asked", ["8", "8.0"])
+def test_a_wait_of_exactly_the_cap_is_waited(loopback, waits, asked):
+    model, sent = loopback(_asked({"retry-after": asked}), _answered())
+    assert model.answer(MESSAGES, _ANSWER_SCHEMA, 512).text == ANSWER
+    assert (len(sent), waits) == (2, [8.0])
+
+
+LONG_WAITS = {
+    "seconds": lambda: {"retry-after": "60"},
+    "just over": lambda: {"retry-after": "8.2"},
+    "milliseconds": lambda: {"retry-after-ms": "60000"},
+    "milliseconds and shorter seconds": lambda: {"retry-after-ms": "60000", "retry-after": "1"},
+    "seconds and shorter milliseconds": lambda: {"retry-after-ms": "1", "retry-after": "60"},
+    "a date": lambda: {"retry-after": email.utils.formatdate(time.time() + 90, usegmt=True)},
+    "a date too large to convert": lambda: {"retry-after": "Fri, 01 Jan 99999999999999999999 00:00:00 GMT"},
+    "inf": lambda: {"retry-after": "inf"},
+    "told to retry": lambda: {"retry-after": "60", "x-should-retry": "true"},
+}
+
+
+@pytest.mark.parametrize("status", [429, 529])
+@pytest.mark.parametrize("headers", LONG_WAITS.values(), ids=LONG_WAITS.keys())
+def test_a_long_wait_asked_from_the_scenario(loopback, waits, status, headers):
+    model, sent = loopback(_asked(headers(), status))
+    message = _failed(model)
+    assert (len(sent), waits) == (1, [])
+    assert message.startswith("Anthropic didn't answer after 1 try. It asked for a wait of ")
+    assert "more than the 8 allowed" in message
+
+
+def test_gave_up_at_once_from_the_scenario(loopback, waits):
+    model, _ = loopback(_asked({"retry-after": "60"}))
+    message = _failed(model)
+    assert message.startswith(
+        "Anthropic didn't answer after 1 try. It asked for a wait of 60 seconds, more than the 8 allowed. "
+        "The last problem: HTTP 429: "
+    )
+    assert "rate limited" in message
+
+
+def test_a_long_wait_on_a_later_try_counts_the_tries(loopback, waits):
+    model, sent = loopback(_asked({"retry-after": "2"}), _asked({"retry-after": "30"}))
+    assert _failed(model).startswith("Anthropic didn't answer after 2 tries. It asked for a wait of 30 ")
+    assert (len(sent), waits) == (2, [2.0])
+
+
+@pytest.mark.parametrize("asked", ["soon", "nan", "", "-5", "0"])
+def test_a_wait_that_cant_be_read_from_the_scenario(loopback, waits, asked):
+    model, sent = loopback(_asked({"retry-after": asked}))
+    assert "after 3 tries" in _failed(model)
+    assert len(sent) == 3
+    assert len(waits) == MAX_RETRIES
+    assert all(0 < wait <= 8 for wait in waits)
+
+
+def test_all_tries_used_from_the_scenario(loopback, waits):
+    model, sent = loopback(_asked({}, 500))
+    assert _failed(model).startswith("Anthropic didn't answer after 3 tries. The last problem: HTTP 500: ")
+    assert len(sent) == 3
+
+
+def test_all_tries_used_when_it_cant_connect_from_the_scenario(loopback, waits, monkeypatch):
+    loopback()
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))  # bound and not listening, so connecting is refused
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{closed.getsockname()[1]}")
+        message = _failed(AnthropicModel(SETTINGS, KEY))
+    assert message.startswith("Anthropic didn't answer after 3 tries. The last problem: can't connect")
+    assert len(waits) == MAX_RETRIES
+
+
+def test_all_tries_timed_out(loopback, waits):
+    model, sent = loopback(_answered(), timeout_seconds=0.2, delay=0.5)
+    assert _failed(model).startswith("Anthropic didn't answer after 3 tries. The last problem: no reply")
+    assert len(sent) == 3
+
+
+def test_told_not_to_retry_from_the_scenario(loopback, waits):
+    model, sent = loopback(_asked({"x-should-retry": "false"}, 500))
+    assert _failed(model).startswith("Anthropic didn't answer after 1 try. The last problem: HTTP 500: ")
+    assert (len(sent), waits) == (1, [])
+
+
+def test_told_to_retry_with_a_short_wait(loopback, waits):
+    model, sent = loopback(_asked({"retry-after": "3", "x-should-retry": "true"}), _answered())
+    assert model.answer(MESSAGES, _ANSWER_SCHEMA, 512).text == ANSWER
+    assert (len(sent), waits) == (2, [3.0])
+
+
+def test_the_hook_leaves_the_request_as_it_was(loopback, waits):
+    model, sent = loopback(_asked({"retry-after": "1"}), _answered())
+    model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert sent == [json.loads(json.dumps(model.request(MESSAGES, _ANSWER_SCHEMA, 512)))] * 2
+
+
+def test_the_clients_connections_close_with_it():
+    client = REAL_CLIENT(KEY, 60)
+    connections = client._client
+    del client
+    gc.collect()
+    assert connections.is_closed
 
 
 # --- Answers without the RFCs ---

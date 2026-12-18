@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,10 @@ from rfc_qa.generation.answer_generator import NOT_FOUND_ANSWER, ModelReply, Pla
 from rfc_qa.query import QueryErrorCode, load_query_config
 from rfc_qa.query import query as run_query
 from tests.conftest import build_vector_index, query_config, write_toml
+from tests.fake_providers import anthropic_error, serve_replies
+
+# The real client function, before the autouse fixture replaces it.
+REAL_CLIENT = anthropic_model._client
 
 CHUNKS = [
     Chunk(
@@ -50,6 +55,7 @@ CHUNKS = [
 ]
 
 QUESTION = "What does a 404 status code mean?"
+OTHER_QUESTION = "How does the three-way handshake establish a connection?"
 FOUND = {"found": True, "answer": "Not found means 404.", "citations": ["P1"]}
 TIMING_FIELDS = {"total_ms", "retrieval_ms", "generation_ms", "prompt_tokens", "answer_tokens"}
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
@@ -376,7 +382,7 @@ def test_a_held_question_does_not_hold_up_another(client, site, request_log):
     assert site.model.started[a_question].wait(5)
 
     b = ask(client, b_question)
-    assert client.get("/healthz").status_code == 200
+    assert client.get("/health").status_code == 200
     assert thread.is_alive(), "B was answered only after A"
     site.model.release(a_question)
     thread.join(5)
@@ -388,8 +394,9 @@ def test_a_held_question_does_not_hold_up_another(client, site, request_log):
     assert a.json()["id"] != b.json()["id"]
     assert a.json()["timings"]["total_ms"] > b.json()["timings"]["total_ms"]
     lines = {line["id"]: line for line in request_log()}
-    assert lines[a.json()["id"]]["question"] == a_question
-    assert lines[b.json()["id"]]["question"] == b_question
+    assert lines[a.json()["id"]]["question_chars"] == len(a_question)
+    assert lines[b.json()["id"]]["question_chars"] == len(b_question)
+    assert {line["question"] for line in lines.values()} == {None}
     assert {line["outcome"] for line in lines.values()} == {"answered"}
 
 
@@ -453,7 +460,7 @@ def test_a_question_past_the_cap_is_busy_at_once(make_client, site, fake_ollama)
     assert busy.headers["Retry-After"] == "5"
     assert "Question C?" not in site.model.calls
     assert not any("Question C?" in text for text in fake_ollama.embedded)
-    assert client.get("/healthz").status_code == 200
+    assert client.get("/health").status_code == 200
 
     site.model.release_all()
     for thread in threads:
@@ -481,8 +488,8 @@ def _packaged_config():
 def test_the_bound_for_the_packaged_configuration():
     config = _packaged_config()
     assert config.provider == "anthropic"
-    expected = 2 * config.ollama.timeout_seconds + 3 * config.anthropic.timeout_seconds + 0.5 + 1.0
-    assert limits.slot_bound_seconds(config) == expected
+    expected = 2 * config.ollama.timeout_seconds + 3 * config.anthropic.timeout_seconds + 2 * 8
+    assert limits.slot_bound_seconds(config) == expected == 436
 
 
 def test_the_bound_follows_the_answer_models_timeout():
@@ -495,11 +502,48 @@ def test_the_bound_follows_the_answer_models_timeout():
     assert lower == 3 * config.anthropic.timeout_seconds / 2
 
 
-def test_the_bound_line_states_its_assumption():
+def test_the_bound_line_states_its_conditions():
     line = limits.bound_line(_packaged_config())
-    assert f"{limits.slot_bound_seconds(_packaged_config()):g} s" in line
-    assert "short retry waits" in line
-    assert "\n" not in line
+    assert line == (
+        "A question holds its slot for at most 436 s, from the timeouts, tries and retry waits configured "
+        "at startup, if each call ends within its timeout. A timeout limits each wait on a connection, so "
+        "a trickling reply can take longer."
+    )
+
+
+def test_the_sdks_longest_backoff_is_within_the_cap():
+    from anthropic._constants import MAX_RETRY_DELAY
+
+    assert MAX_RETRY_DELAY <= anthropic_model.MAX_RETRY_WAIT_SECONDS == 8
+
+
+def test_a_long_wait_asked_frees_the_slot_at_once(make_client, site, tmp_path, monkeypatch, request_log):
+    """The real SDK client, a 120 second Retry-After and one slot."""
+    from anthropic import _base_client
+
+    waits: list[float] = []
+    clock = types.SimpleNamespace(sleep=waits.append, time=time.time, time_ns=time.time_ns)
+    monkeypatch.setattr(_base_client, "time", clock)
+    monkeypatch.setattr(anthropic_model, "_client", REAL_CLIENT)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-tests")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    config = tmp_path / "anthropic"
+    config.mkdir()
+    write_toml(config / "query.toml", query_config(provider="anthropic"))
+    sent: list[str] = []
+
+    def rate_limited(path: str, body: dict[str, Any]) -> Any:
+        sent.append(path)
+        return 429, {"retry-after": "120"}, anthropic_error("rate limited")
+
+    with serve_replies(rate_limited) as base_url:
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", base_url)
+        client = make_client(config_dir=str(config), answer_model=None, max_in_flight=1)
+        first, second = ask(client, QUESTION), ask(client, OTHER_QUESTION)
+    assert error_of(first)[:2] == error_of(second)[:2] == (503, "MODEL_UNAVAILABLE")
+    assert (len(sent), waits) == (2, [])
+    for line in request_log():
+        assert "after 1 try. It asked for a wait of 120 seconds" in line["error_detail"]
 
 
 # --- Invalid questions (task 2.4) ---
@@ -605,7 +649,7 @@ def test_no_failure_detail_reaches_a_response(make_client, site, tmp_path, fake_
 
 
 def readiness(client: TestClient) -> tuple[int, dict[str, str]]:
-    response = client.get("/readyz")
+    response = client.get("/ready")
     return response.status_code, response.json()["checks"]
 
 
@@ -613,7 +657,7 @@ def test_ready(client):
     status, checks = readiness(client)
     assert status == 200
     assert checks == {"index": "ok", "embedding_model": "ok", "answer_model": "ok", "capacity": "ok"}
-    assert client.get("/readyz").json()["ready"] is True
+    assert client.get("/ready").json()["ready"] is True
 
 
 def test_not_ready_without_an_index(make_client, tmp_path):
@@ -623,15 +667,15 @@ def test_not_ready_without_an_index(make_client, tmp_path):
     assert status == 503
     assert checks["index"] == "unavailable"
     assert checks["embedding_model"] == "unchecked"
-    assert str(missing) not in client.get("/readyz").text
-    assert client.get("/healthz").status_code == 200
+    assert str(missing) not in client.get("/ready").text
+    assert client.get("/health").status_code == 200
 
 
 def test_not_ready_when_ollama_is_unreachable(client, fake_ollama):
     fake_ollama.reachable = False
     status, checks = readiness(client)
     assert (status, checks["embedding_model"], checks["index"]) == (503, "unavailable", "ok")
-    text = client.get("/readyz").text
+    text = client.get("/ready").text
     assert "localhost" not in text
     assert "11434" not in text
 
@@ -688,15 +732,17 @@ def test_not_ready_when_every_slot_is_taken(make_client, site):
 
 
 def test_liveness_without_an_index(make_client, tmp_path):
-    response = make_client(data_dir=str(tmp_path / "nowhere")).get("/healthz")
+    response = make_client(data_dir=str(tmp_path / "nowhere")).get("/health")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
 
 
 # --- The request log (task 2.7) ---
 
 
-def test_each_outcome_logs_one_line(make_client, site, request_log):
-    client = make_client(timeout_seconds=0.3, max_in_flight=1)
+@pytest.mark.parametrize("log_questions", [None, False, True], ids=["default", "off", "on"])
+def test_each_outcome_logs_one_line(make_client, site, request_log, log_questions):
+    options = {} if log_questions is None else {"log_questions": log_questions}
+    client = make_client(timeout_seconds=0.3, max_in_flight=1, **options)
     site.model.replies["Declined?"] = {"found": False, "answer": "", "citations": []}
     site.model.replies["Rejected?"] = {"found": True, "answer": "Made up.", "citations": ["P9"]}
     site.model.replies["Failed?"] = ModelUnavailableError(PROVIDER_DETAIL)
@@ -720,7 +766,8 @@ def test_each_outcome_logs_one_line(make_client, site, request_log):
     }
     for question, (outcome, status) in expected.items():
         line = by_id[ids[question]]
-        assert (line["outcome"], line["status"], line["question"]) == (outcome, status, question)
+        logged = question if log_questions else None
+        assert (line["outcome"], line["status"], line["question"]) == (outcome, status, logged)
         assert line["question_chars"] == len(question)
         assert (line["method"], line["path"]) == ("POST", "/api/query")
     assert by_id[ids["Rejected?"]]["answer_rejected"] is True
@@ -745,7 +792,8 @@ def test_a_line_carries_every_timing(client, request_log):
     assert (line["prompt_tokens"], line["answer_tokens"], line["error_code"]) == (1200, 49, None)
 
 
-def test_an_invalid_question_is_logged(client, request_log):
+def test_an_invalid_question_is_logged(make_client, request_log):
+    client = make_client(log_questions=True)
     ask(client, "")
     client.post("/api/query", json={})
     lines = request_log()
@@ -757,8 +805,8 @@ def test_an_invalid_question_is_logged(client, request_log):
 
 
 def test_probes_are_not_logged(client, request_log):
-    client.get("/healthz")
-    client.get("/readyz")
+    client.get("/health")
+    client.get("/ready")
     assert request_log() == []
 
 
@@ -856,7 +904,19 @@ def test_serve_defaults(served, site):
         "max_in_flight": 8,
         "memory_answers": 0,
         "web_dir": None,
+        "log_questions": False,
+        "api_docs": True,
     }
+
+
+def test_serve_turns_the_apis_pages_off(served, site):
+    assert serve(site, "--no-docs") == 0
+    assert served["create_app"]["api_docs"] is False
+
+
+def test_serve_logs_questions_only_when_asked(served, site):
+    assert serve(site, "--log-questions") == 0
+    assert served["create_app"]["log_questions"] is True
 
 
 def test_serve_flags(served, site):
@@ -945,15 +1005,15 @@ def test_serve_with_an_invalid_configuration(served, site, capsys, tmp_path):
 def test_serve_starts_without_an_index(served, site, tmp_path):
     def on_run(app: Any) -> None:
         with TestClient(app) as client:
-            served["healthz"] = client.get("/healthz").status_code
-            served["readyz"] = client.get("/readyz").status_code
+            served["health"] = client.get("/health").status_code
+            served["ready"] = client.get("/ready").status_code
             served["question"] = error_of(ask(client, QUESTION))[:2]
 
     served["on_run"] = on_run
     from rfc_qa.api import main
 
     assert main(["--config-dir", site.config_dir, "--data-dir", str(tmp_path / "empty")]) == 0
-    assert (served["healthz"], served["readyz"], served["question"]) == (200, 503, (503, "INDEX_UNAVAILABLE"))
+    assert (served["health"], served["ready"], served["question"]) == (200, 503, (503, "INDEX_UNAVAILABLE"))
 
 
 def test_serve_reads_an_edited_configuration(served, site, fake_ollama):
@@ -966,6 +1026,39 @@ def test_serve_reads_an_edited_configuration(served, site, fake_ollama):
     served["on_run"] = on_run
     assert serve(site) == 0
     assert (served["before"], served["after"]) == (200, (500, "CONFIG_INVALID"))
+
+
+def test_an_edit_after_startup_is_outside_the_stated_bound(served, site, capsys):
+    """Configuration edited after startup: the next question takes it up, and only a restart states it."""
+    path = Path(site.config_dir) / "query.toml"
+    write_toml(path, query_config(timeout_seconds=100))
+    seen: list[float] = []
+
+    def on_run(app: Any) -> None:
+        from rfc_qa import embedding
+
+        real = embedding._get_json
+
+        def recording(url: str, timeout: float) -> Any:
+            seen.append(timeout)
+            return real(url, timeout)
+
+        embedding._get_json = recording
+        try:
+            with TestClient(app) as client:
+                write_toml(path, query_config(timeout_seconds=200))
+                assert ask(client, QUESTION).status_code == 200
+        finally:
+            embedding._get_json = real
+
+    served["on_run"] = on_run
+    assert serve(site) == 0
+    first = capsys.readouterr().err.splitlines()[0]
+    assert seen == [200]
+    assert "at most 300 s" in first
+    del served["on_run"]
+    assert serve(site) == 0
+    assert "at most 600 s" in capsys.readouterr().err.splitlines()[0]
 
 
 def _stderr_after_a_question(served: dict[str, Any], site: Site, capsys: Any, *flags: str) -> list[str]:
@@ -1045,7 +1138,7 @@ def test_the_cap_stops_reading_the_body(request_log):
     """The middleware reads no more than the cap: it stops at the chunk that crosses it."""
     import asyncio
 
-    from rfc_qa.api.app import BodyCap
+    from rfc_qa.api.app import BodyCap, LogSettings
 
     chunk = b"x" * 4096
     received: list[int] = []
@@ -1063,7 +1156,7 @@ def test_the_cap_stops_reading_the_body(request_log):
         raise AssertionError("an oversized body reached the application")
 
     scope = {"type": "http", "method": "POST", "path": "/api/query", "headers": [], "query_string": b""}
-    asyncio.run(BodyCap(app)(scope, receive, send))  # type: ignore[arg-type]
+    asyncio.run(BodyCap(app, LogSettings())(scope, receive, send))  # type: ignore[arg-type]
     assert sum(received) == limits.MAX_BODY_BYTES + len(chunk)
     assert sent[0]["status"] == 400
 
@@ -1075,7 +1168,8 @@ def test_a_body_within_the_cap_reaches_the_endpoint_whole(client):
     assert (response.status_code, response.json()["found"]) == (200, True)
 
 
-def test_the_log_keeps_at_most_the_longest_question(client, request_log):
+def test_the_log_keeps_at_most_the_longest_question(make_client, request_log):
+    client = make_client(log_questions=True)
     question = "b" * (limits.QUESTION_MAX_CHARS + 300)
     assert ask(client, question).status_code == 400
     (line,) = request_log()
@@ -1112,8 +1206,8 @@ def test_probes_share_one_readiness_check(make_client, fake_ollama, monkeypatch)
         assert len(calls) == 1, "every probe waited for the one check in progress"
     finally:
         release.set()
-    wait_until(lambda: readiness(client)[0] == 200)
-    assert len(calls) > 1, "once the check ended, the next probe started a new one"
+    # A probe can join the check that is just ending and be 200 too, so wait for a second check.
+    wait_until(lambda: readiness(client)[0] == 200 and len(calls) > 1)
 
 
 def test_not_ready_with_an_index_a_question_cannot_use(make_client, site):
@@ -1208,14 +1302,58 @@ def test_an_unknown_route_outside_the_api_keeps_fastapis_body(client, request_lo
     assert request_log() == []
 
 
-def test_a_bug_gets_an_id_and_its_traceback_is_logged(client, monkeypatch, request_log):
+@pytest.mark.parametrize("log_questions", [False, True], ids=["off", "on"])
+@pytest.mark.parametrize(
+    ("method", "path", "logged_method", "logged_path"),
+    [
+        ("GET", "/api/query", "GET", "/api/query"),
+        ("PATCH", "/api/corpus", "PATCH", "/api/corpus"),
+        ("SOMETEXT", "/api/query", "(other)", "/api/query"),
+        ("GET", "/api/" + "typed-text-" * 2728, "GET", "(unknown)"),
+        ("POST", "/api/query%3Ftyped", "POST", "(unknown)"),
+        ("POST", "/api/query%23typed", "POST", "(unknown)"),
+        ("POST", "/api/query%0A", "POST", "(unknown)"),
+        ("GET", f"/api/query/{'a' * 32}/without-rfcs", "GET", "(unknown)"),
+    ],
+)
+def test_only_known_paths_and_methods_are_logged(
+    make_client, request_log, log_questions, method, path, logged_method, logged_path
+):
+    client = make_client(log_questions=log_questions)
+    # 400 for the newline: Starlette's route matches before it, so the question is malformed.
+    assert client.request(method, path).status_code in (400, 404, 405)
+    (line,) = request_log()
+    assert (line["method"], line["path"]) == (logged_method, logged_path)
+
+
+@pytest.mark.parametrize(
+    ("query_id", "logged_path"),
+    [
+        ("a" * 32, f"/api/query/{'a' * 32}/without-rfcs"),
+        ("A" * 32, "(unknown)"),
+        ("a" * 31, "(unknown)"),
+        ("a" * 32 + "%0A", "(unknown)"),
+        ("What-is-TCP", "(unknown)"),
+    ],
+)
+def test_only_an_id_is_logged_in_a_path(comparing, request_log, query_id, logged_path):
+    assert comparing.post(f"/api/query/{query_id}/without-rfcs").status_code == 404
+    (line,) = request_log()
+    assert line["path"] == logged_path
+
+
+@pytest.mark.parametrize("log_questions", [False, True], ids=["off", "on"])
+def test_a_bug_gets_an_id_and_its_traceback_is_logged(make_client, monkeypatch, request_log, log_questions):
     from rfc_qa.api import app as app_module
 
     def broken(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("a bug in the query")
+        try:
+            raise KeyError("a bug's cause")
+        except KeyError as exc:
+            raise RuntimeError("a bug in the query") from exc
 
     monkeypatch.setattr(app_module, "query", broken)
-    response = ask(client, QUESTION)
+    response = ask(make_client(log_questions=log_questions), QUESTION)
     assert error_of(response) == (500, "INTERNAL_ERROR", "Something went wrong on the server.")
     assert "a bug" not in response.text
     (line,) = request_log()
@@ -1224,8 +1362,171 @@ def test_a_bug_gets_an_id_and_its_traceback_is_logged(client, monkeypatch, reque
         "failed",
         "INTERNAL_ERROR",
     )
-    assert "Traceback" in line["error_detail"]
-    assert "RuntimeError: a bug in the query" in line["error_detail"]
+    detail = line["error_detail"]
+    for part in ("Traceback", "KeyError", "RuntimeError", "test_api.py", "in broken", "line "):
+        assert part in detail
+    # The message only while questions are logged. Off, the source line shows, as code and not text.
+    assert ("RuntimeError: a bug in the query" in detail) is log_questions
+    assert detail.index("KeyError") < detail.rindex("RuntimeError")
+
+
+MARKER = "zqmarker"
+
+
+def test_a_bugs_chain_is_bounded_and_its_messages_are_never_read():
+    from rfc_qa.api.app import MAX_CHAINED_BUGS, LogSettings
+
+    class Unreadable(Exception):
+        def __str__(self) -> str:
+            raise AssertionError("the message was read")
+
+    error: Exception = Unreadable()
+    for _ in range(MAX_CHAINED_BUGS + 5):
+        wrapper = Unreadable()
+        wrapper.__cause__ = error
+        error = wrapper
+    assert LogSettings().bug(error).count("Unreadable") == MAX_CHAINED_BUGS
+
+
+def test_a_bug_in_a_group_is_shown_by_its_members():
+    from rfc_qa.api.app import LogSettings
+
+    detail = LogSettings().bug(ExceptionGroup(MARKER, [LookupError(MARKER)]))
+    assert "ExceptionGroup" in detail
+    assert "LookupError" in detail
+    assert MARKER not in detail
+
+
+def test_no_tasks_repr_holds_the_question_or_the_answer(make_client, site, monkeypatch):
+    question = f"What is {MARKER}?"
+    broken = f"What breaks on {MARKER}?"
+    site.model.replies[question] = {"found": True, "answer": f"About {MARKER}.", "citations": ["P1"]}
+    site.model.replies[broken] = RuntimeError(broken)
+    started: list[Any] = []
+    real = asyncio.ensure_future
+
+    def recording(work: Any) -> Any:
+        task = real(work)
+        started.append(task)
+        return task
+
+    monkeypatch.setattr(asyncio, "ensure_future", recording)
+    client = make_client(memory_answers=2)
+    query_id = found_id(client, question)
+    assert ask(client, broken).status_code == 500
+    assert compare(client, query_id).status_code == 200
+    assert client.get("/api/corpus").status_code == 200
+    ours = [task for task in started if task.done() and "run_in_threadpool" in repr(task)]
+    assert len(ours) == 4
+    for task in ours:
+        assert task.exception() is None
+        assert MARKER not in repr(task)
+
+
+def test_a_bug_serving_liveness_has_one_line(client, monkeypatch, request_log):
+    """Bug outside the API, at the liveness route: its handler raises."""
+    route = next(r for r in client.app.routes if getattr(r, "name", "") == "health")
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(MARKER)
+
+    monkeypatch.setattr("fastapi.routing.run_endpoint_function", broken)
+    response = client.get(route.path)
+    assert (response.status_code, response.json()) == (500, {"detail": "Internal Server Error"})
+    (line,) = request_log()
+    assert (line["path"], line["question"], line["outcome"], line["error_code"], line["status"]) == (
+        "(unknown)",
+        None,
+        "failed",
+        "INTERNAL_ERROR",
+        500,
+    )
+    assert MARKER not in json.dumps(line)
+
+
+def test_a_bug_making_a_response_has_one_line_and_an_id(client, monkeypatch, request_log):
+    from rfc_qa.api import app as app_module
+
+    def broken(*args: Any) -> Any:
+        raise ValueError(MARKER)
+
+    monkeypatch.setattr(app_module, "answer_response", broken)
+    response = ask(client, QUESTION)
+    assert error_of(response) == (500, "INTERNAL_ERROR", "Something went wrong on the server.")
+    assert response.headers["X-Request-ID"] == response.json()["id"]
+    (line,) = (line for line in request_log() if line["error_code"] == "INTERNAL_ERROR")
+    assert (line["id"], line["path"], line["status"]) == (response.json()["id"], "/api/query", 500)
+    assert MARKER not in line["error_detail"]
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["at once", "late"])
+@pytest.mark.parametrize("which", ["read_corpus", "_readiness"])
+def test_a_bug_outside_a_question_in_a_thread(make_client, monkeypatch, request_log, which, late):
+    from rfc_qa.api import app as app_module
+
+    ended = threading.Event()
+
+    def broken(*args: Any) -> Any:
+        if late:
+            ended.wait(5)
+        raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(app_module, which, broken)
+    client = make_client(timeout_seconds=0.2 if late else 5.0)
+    if which == "read_corpus":
+        path = "/api/corpus"
+    else:
+        path = next(r.path for r in client.app.routes if getattr(r, "name", "") == "ready")
+    status = client.get(path).status_code
+    ended.set()
+    wait_until(lambda: any(line["error_code"] == "INTERNAL_ERROR" for line in request_log()))
+    (line,) = (line for line in request_log() if line["error_code"] == "INTERNAL_ERROR")
+    expected = ({"read_corpus": 504, "_readiness": 503}[which], True) if late else (500, False)
+    assert (status, line["late"]) == expected
+    assert (line["status"], line["outcome"]) == (status, "failed")
+    assert "RuntimeError" in line["error_detail"]
+    assert MARKER not in line["error_detail"]
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["all in time", "the first timed out"])
+def test_a_bug_in_shared_readiness_checks_has_one_line(site, monkeypatch, request_log, late):
+    from rfc_qa.api import app as app_module
+
+    release = threading.Event()
+    calls: list[None] = []
+
+    def broken(*args: Any) -> None:
+        calls.append(None)
+        release.wait(5)
+        raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(app_module, "_readiness", broken)
+    app = create_app(
+        config_dir=site.config_dir,
+        data_dir=site.data_dir,
+        answer_model=site.model,
+        timeout_seconds=1.0 if late else 5.0,
+    )
+
+    async def probes() -> list[int]:
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            first = asyncio.create_task(client.get("/ready"))
+            await asyncio.sleep(0.6 if late else 0.1)
+            joined = [asyncio.create_task(client.get("/ready")) for _ in range(3)]
+            if late:
+                await first
+            else:
+                await asyncio.sleep(0.2)
+            release.set()
+            return [response.status_code for response in await asyncio.gather(first, *joined)]
+
+    assert asyncio.run(probes()) == [503 if late else 500, 500, 500, 500]
+    assert len(calls) == 1
+    (line,) = request_log()
+    assert (line["status"], line["late"]) == ((503, True) if late else (500, False))
+    assert line["error_code"] == "INTERNAL_ERROR"
+    assert MARKER not in line["error_detail"]
 
 
 def test_a_bug_after_the_deadline_is_logged_late(make_client, site, request_log):
@@ -1237,7 +1538,8 @@ def test_a_bug_after_the_deadline_is_logged_late(make_client, site, request_log)
     wait_until(lambda: len([line for line in request_log() if line["id"] == request_id]) == 2)
     late = [line for line in request_log() if line["id"] == request_id][1]
     assert (late["late"], late["outcome"], late["error_code"]) == (True, "failed", "INTERNAL_ERROR")
-    assert "RuntimeError: a bug after the deadline" in late["error_detail"]
+    assert "RuntimeError" in late["error_detail"]
+    assert "a bug after the deadline" not in late["error_detail"]
 
 
 def test_a_broken_import_is_not_reported_as_the_missing_extra(monkeypatch, site):
@@ -1584,7 +1886,8 @@ def test_a_joiner_has_its_own_deadline(make_client, site, request_log):
     wait_until(lambda: any(line["late"] for line in request_log()))
     (late,) = (line for line in request_log() if line["late"])
     assert late["id"] == starter.json()["id"]
-    assert (late["outcome"], late["status"], late["question"]) == ("answered", 504, QUESTION)
+    assert (late["outcome"], late["status"], late["question"]) == ("answered", 504, None)
+    assert late["question_chars"] == len(QUESTION)
     assert (late["prompt_tokens"], late["answer_tokens"]) == (19, 33)
 
 
@@ -1648,7 +1951,7 @@ def test_the_limit_is_reached(make_client, site):
     # A saved answer is still given, and questions are answered as usual.
     assert compare(client, ids[0]).status_code == 200
     assert ask(client, QUESTION).json()["found"] is True
-    assert client.get("/readyz").status_code == 200
+    assert client.get("/ready").status_code == 200
 
 
 @pytest.mark.parametrize("failure", [ModelUnavailableError("down"), RuntimeError("a bug")])
@@ -1747,7 +2050,8 @@ def test_a_bug_in_the_call_is_a_500(comparing, site, request_log, failure):
     line = request_log()[-1]
     assert (line["outcome"], line["error_code"], line["late"]) == ("failed", "INTERNAL_ERROR", False)
     assert "Traceback" in line["error_detail"]
-    assert f"{type(failure).__name__}: a bug" in line["error_detail"]
+    assert type(failure).__name__ in line["error_detail"]
+    assert f"{type(failure).__name__}: a bug" not in line["error_detail"]
 
 
 @pytest.mark.parametrize(
@@ -1764,27 +2068,33 @@ def test_a_late_failure_is_logged(make_client, site, request_log, failure, code)
     wait_until(lambda: any(line["late"] for line in request_log()))
     (late,) = (line for line in request_log() if line["late"])
     assert (late["outcome"], late["error_code"]) == ("failed", code)
-    assert "late" in late["error_detail"]
+    assert ("RuntimeError" if code == "INTERNAL_ERROR" else "late") in late["error_detail"]
+    assert "late bug" not in late["error_detail"]
 
 
 # The request log and the schema
 
 
-def test_each_comparison_logs_its_outcome(make_client, request_log):
-    client = make_client(memory_answers=1)
+@pytest.mark.parametrize("log_questions", [False, True], ids=["off", "on"])
+def test_each_comparison_logs_its_outcome(make_client, request_log, log_questions):
+    client = make_client(memory_answers=1, log_questions=log_questions)
+    asked, asked_other = (QUESTION, OTHER) if log_questions else (None, None)
     query_id, other = found_id(client), found_id(client, OTHER)
     responses = [compare(client, i) for i in (query_id, query_id, other, "0" * 32)]
     lines = request_log()[2:]
     assert [line["id"] for line in lines] == [response.json()["id"] for response in responses]
     answered, saved, limited, unknown = lines
     assert answered["path"] == f"/api/query/{query_id}/without-rfcs"
-    assert (answered["outcome"], answered["status"], answered["question"]) == ("answered", 200, QUESTION)
+    assert (answered["outcome"], answered["status"], answered["question"]) == ("answered", 200, asked)
+    assert answered["question_chars"] == len(QUESTION)
     assert (answered["prompt_tokens"], answered["answer_tokens"], answered["generation_ms"]) == (19, 33, 21)
     assert answered["retrieval_ms"] is None
-    assert (saved["outcome"], saved["status"], saved["question"]) == ("saved", 200, QUESTION)
+    assert (saved["outcome"], saved["status"], saved["question"]) == ("saved", 200, asked)
+    assert saved["question_chars"] == len(QUESTION)
     assert figures(saved) == NO_FIGURES
     assert (limited["outcome"], limited["error_code"]) == ("limited", "MEMORY_LIMIT_REACHED")
-    assert (limited["status"], limited["question"]) == (503, OTHER)
+    assert (limited["status"], limited["question"]) == (503, asked_other)
+    assert limited["question_chars"] == len(OTHER)
     assert (unknown["outcome"], unknown["error_code"]) == ("failed", "ANSWER_NOT_AVAILABLE")
     assert (unknown["status"], unknown["question"]) == (404, None)
 
@@ -1929,14 +2239,14 @@ def test_the_page_doesnt_change_answers(page_client, site):
 @pytest.fixture
 def shadowing_client(make_client, page_dir):
     """A page directory holding files named like the server's own routes."""
-    for name in ("healthz", "readyz", "openapi.json", "docs", "api/query", "api/nowhere"):
+    for name in ("health", "ready", "openapi.json", "docs", "api/query", "api/nowhere"):
         (page_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (page_dir / name).write_text("from the page directory")
     return make_client(web_dir=page_dir)
 
 
 def test_the_page_doesnt_replace_the_health_check(shadowing_client):
-    response = shadowing_client.get("/healthz")
+    response = shadowing_client.get("/health")
     assert (response.status_code, response.json()) == (200, {"status": "ok"})
 
 
@@ -1959,8 +2269,31 @@ def test_the_page_doesnt_replace_the_schema_or_its_page(shadowing_client):
 
 
 def test_the_page_doesnt_replace_readiness(shadowing_client):
-    response = shadowing_client.get("/readyz")
+    response = shadowing_client.get("/ready")
     assert "checks" in response.json()
+
+
+@pytest.mark.parametrize("with_page", [False, True], ids=["no page", "built page"])
+def test_the_apis_pages_off_from_the_scenarios(make_client, page_dir, with_page):
+    client = make_client(web_dir=page_dir if with_page else None, api_docs=False)
+    for path in ("/docs", "/docs/oauth2-redirect", "/redoc"):
+        assert client.get(path).status_code == 404, path
+    assert client.get("/openapi.json").json()["info"]["title"] == "rfc-qa"
+
+
+def test_the_apis_pages_on_from_the_scenario(client):
+    assert [client.get(path).status_code for path in ("/docs", "/redoc")] == [200, 200]
+
+
+def test_the_schema_is_the_same_with_the_pages_off(make_client):
+    off, on = make_client(api_docs=False), make_client(api_docs=True)
+    assert off.get("/openapi.json").json() == on.get("/openapi.json").json()
+
+
+def test_the_page_is_still_served_with_the_pages_off(make_client, page_dir):
+    client = make_client(web_dir=page_dir, api_docs=False)
+    assert client.get("/").text == PAGE_INDEX
+    assert client.get("/assets/index-abc123.js").text == PAGE_SCRIPT
 
 
 @pytest.mark.parametrize(
