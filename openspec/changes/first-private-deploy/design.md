@@ -69,9 +69,13 @@ agent, and an agent for any other service mustn't read the registry. So:
   project. The image is built on the owner's machine and pushed, and `gcloud run deploy --source`
   isn't used.
 - **Container Scanning stays off.** Its agent reads every image pushed.
+- **The whole list of turned-on services is checked** against an allowed list: the three, and each
+  service Google turns on with them, recorded by name. Checking only for the two above would miss
+  any other service's agent.
 - **The grants are checked after the last service is turned on,** just before the first push: the
-  organization's, the project's and the repository's IAM policies, and the service agents that
-  exist.
+  repository's IAM policy, the policy of every ancestor that `gcloud projects get-ancestors` lists
+  (the project, any folder and the organization), and the service agents that exist. Policy Analyzer
+  would show effective access in one step, but it needs the Cloud Asset API, a fourth service.
 
 *Alternative:* the account's existing default project, which came with about 20 services turned on,
 each with an agent to rule out.
@@ -84,7 +88,9 @@ secret. If the default account exists, the grants check lists it too.
 
 ### 5. Private by IAM, reached through the proxy
 
-The service requires an identity token, and only the owner has the invoker role.
+The service requires an identity token, and only the owner has the invoker role. A refused request
+without a token doesn't show who else could invoke it, so the service's IAM policy and its
+ancestors' are read too, for `allUsers`, `allAuthenticatedUsers`, groups and other accounts.
 `gcloud run services proxy` signs the owner's requests and serves the service on `localhost`, so
 the page works in a browser too.
 
@@ -115,9 +121,11 @@ at most one instance with CPU only during requests. It's deleted when the measur
 ### 7. A second service for fault runs
 
 Fault runs use a service of their own, `rfc-qa-faults`, from the same image, with
-`ANTHROPIC_BASE_URL` pointing at the probe and a dummy key in a plain variable. `rfc-qa` keeps the
-smoke key and Anthropic's address throughout. No command switches one service between the two, so
-no revision can send the real key to the probe.
+`ANTHROPIC_BASE_URL` pointing at the probe and a dummy key in a plain variable. It runs as a second
+runtime account with no grants, so it can't read the key's secret either: under `rfc-qa`'s account,
+the dummy variable would keep the key out of its settings but not out of its reach. `rfc-qa` keeps
+the smoke key and Anthropic's address throughout. No command switches one service between the two,
+so no revision can send the real key to the probe.
 
 *Alternative:* one service, with revisions switched between the two. Each switch would be a chance
 to send the key to a public service.
@@ -175,8 +183,9 @@ Filled in during apply.
   turned on, just before the first push, and again before the guide is finished.
 - [The probe is public] → It holds nothing private and makes no paid call. It runs one instance at
   most, under the spend cap, and is deleted at the end.
-- [The real key reaches the probe] → Fault runs have their own service with a dummy key, and the
-  spec forbids a real key wherever `ANTHROPIC_BASE_URL` isn't Anthropic's.
+- [The real key reaches the probe] → Fault runs have their own service with a dummy key, as an
+  account that can't read the secret, and the spec forbids a real key wherever `ANTHROPIC_BASE_URL`
+  isn't Anthropic's.
 - [A fake behaves unlike Anthropic] → It reproduces what's on the wire: status, headers and timing.
   The retries are the SDK's own. The one real path is checked with the smoke key.
 - [Throttled CPU makes timings noisy] → The timings are repeated and reported as a range.

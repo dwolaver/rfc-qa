@@ -18,7 +18,7 @@ Scanning SHALL stay off.
 #### Scenario: The project's services are listed
 
 - **WHEN** the services turned on in the project are listed
-- **THEN** Cloud Run, Artifact Registry and Secret Manager are among them, and Cloud Build and Container Scanning aren't
+- **THEN** each is Cloud Run, Artifact Registry, Secret Manager or a service recorded as turned on with them, so neither Cloud Build nor Container Scanning is among them
 
 #### Scenario: Building the image for a push
 
@@ -35,6 +35,11 @@ on it, and only the owner SHALL have that role.
 - **WHEN** someone requests the service's address without an identity token
 - **THEN** Cloud Run refuses the request, and it never reaches the container
 
+#### Scenario: Reading who may invoke it
+
+- **WHEN** the service's IAM policy and the policy of each of its project's ancestors are read
+- **THEN** only the owner holds a role that can invoke the service, and no public group, other person, group or service account does
+
 #### Scenario: The owner asks a question
 
 - **WHEN** the owner reaches the service through `gcloud run services proxy` and asks a question
@@ -47,7 +52,7 @@ reading the answer model's key.
 
 #### Scenario: The runtime account's grants
 
-- **WHEN** the project's and the organization's IAM policies and the key's secret are read
+- **WHEN** the key's secret's IAM policy and the policy of each of the project's ancestors, any folder and the organization included, are read
 - **THEN** the runtime account appears only as a reader of the key's secret
 
 ### Requirement: Give the key from Secret Manager when the container runs
@@ -65,7 +70,7 @@ guide.
 #### Scenario: A revision that calls a stand-in
 
 - **WHEN** a revision's `ANTHROPIC_BASE_URL` points anywhere other than Anthropic's API
-- **THEN** that revision is given a dummy key, never a real one
+- **THEN** that revision is given a dummy key, never a real one, and runs as an account that can't read the key's secret
 
 ### Requirement: Bound the instances and the CPU
 
@@ -115,7 +120,7 @@ tear it all down. It SHALL say what the deploy found Cloud Run does.
 #### Scenario: Before a push
 
 - **WHEN** the guide reaches the push
-- **THEN** it first lists the grants that allow reading the registry, the project's and the organization's included, and says to stop unless each is to a reader the image's boundary allows
+- **THEN** it first lists the grants that allow reading the registry, those of the project and every ancestor included, and says to stop unless each is to a reader the image's boundary allows
 
 #### Scenario: Reading what the platform does
 

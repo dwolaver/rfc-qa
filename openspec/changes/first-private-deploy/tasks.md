@@ -25,18 +25,20 @@ the repository.
 ## 3. The project and its grants
 
 - [ ] 3.1 Create the project with `gcloud` in the owner's organization, link billing, and turn on
-  only Cloud Run, Artifact Registry and Secret Manager. Verify with the list of turned-on services
-  that Cloud Build and Container Scanning are off.
+  only Cloud Run, Artifact Registry and Secret Manager. Record by name each service Google turns on
+  with them. Verify that the whole list of turned-on services matches that allowed list, with
+  nothing else, and so with neither Cloud Build nor Container Scanning.
 - [ ] 3.2 The owner moves the existing spend cap to Cloud Run in this project at $10, or makes a new
   one if it can't be moved. Verify in the console. Record the cap's launch stage.
 - [ ] 3.3 Create a Docker repository in `us-central1`, the runtime service account, and the key's
   secret, with the key entered by the owner at a prompt (`--data-file=-`). Grant the runtime account
-  access to the secret only. Verify with the secret's IAM policy that only the owner and the runtime
-  account can read it.
-- [ ] 3.4 Check every grant that allows reading the repository: the organization's, the project's and
-  the repository's IAM policies, and the service agents and default service accounts that exist.
-  Verify that each grant is to one of the image's four allowed readers, and record what was found.
-  Stop if any isn't.
+  access to the secret only. Verify, from the secret's IAM policy and the policy of each ancestor
+  that `gcloud projects get-ancestors` lists, that no grant lets anyone but the owner and the runtime
+  account read it, a service agent included.
+- [ ] 3.4 Check every grant that allows reading the repository: the repository's IAM policy, the
+  policy of each ancestor that `gcloud projects get-ancestors` lists (the project, any folder and the
+  organization), and the service agents and default service accounts that exist. Verify that each
+  grant is to one of the image's four allowed readers, and record what was found. Stop if any isn't.
 - [ ] 3.5 Start `docs/cloud-run.md`: what it's for, then the commands of 3.1 to 3.4, with the
   project ID as a variable. Link it from the README and from `docs/docker.md`. Verify that the docs
   tests pass.
@@ -48,13 +50,17 @@ the repository.
   both. Verify that the repository lists both by digest.
 - [ ] 4.2 Deploy `rfc-qa` as the spec says: IAM only, at most one instance, CPU only during
   requests, second-generation environment, 2 vCPU and 2 GiB, port 8000, a startup check on
-  `/health`, the runtime account, and the key from the secret. Verify that a request without a
+  `/health`, the runtime account, and the key from the secret. Verify, from the service's IAM policy
+  and each ancestor's, that only the owner holds a role that can invoke it, with no
+  `allUsers`, `allAuthenticatedUsers`, group or other account. Verify that a request without a
   token is refused, and that `/health` and `/ready` return 200 through `gcloud run services proxy`.
 - [ ] 4.3 With the owner's approval, ask one question through the proxy. Verify that it's answered
   with a source, and record the time.
-- [ ] 4.4 Deploy the probe publicly and `rfc-qa-faults` privately, with the probe's address and a
-  dummy key, as design decision 7 says. Verify that `rfc-qa-faults` gives the fake's answer, and
-  that neither service's configuration holds the real key.
+- [ ] 4.4 Create a second runtime account, for `rfc-qa-faults`, with no grants. Deploy the probe
+  publicly and `rfc-qa-faults` privately as that account, with the probe's address and a dummy key,
+  as design decision 7 says. Verify that `rfc-qa-faults` gives the fake's answer, that neither
+  service's configuration holds the real key, and, from the policies read in 3.3, that the second
+  account can't read the key's secret.
 - [ ] 4.5 Add 4.1 to 4.4 to the guide: the push, the deploy, reaching the service, and the warning
   about the key and stand-ins. Verify that the docs tests pass.
 
