@@ -9,21 +9,31 @@
   checked as a positive finite number like the other timeouts. Verify with tests that a missing,
   zero, negative, infinite or non-numeric value fails with the configuration error code naming it,
   before any model is called.
-- [ ] 1.3 Describe the deadline and the 15 s try in `docs/configuration.md`. Verify that the docs
+- [ ] 1.3 Add the setting to every test configuration and constructor: `tests/conftest.py`'s
+  `query_config`, the tests that build `AnthropicSettings` directly, such as
+  `tests/generation/test_anthropic_model.py`, and any other test that writes `[llm.anthropic]`.
+  Verify that the whole suite passes, Ollama's tests included, before the call changes.
+- [ ] 1.4 Describe the deadline and the 15 s try in `docs/configuration.md`. Verify that the docs
   tests pass.
 
 ## 2. The deadline on the call
 
 - [ ] 2.1 Make `_client()` build the SDK's async client, with its response hook as a coroutine and a
-  request hook that counts the tries. Make `_send` run `messages.create` with `asyncio.run()` under
-  `asyncio.wait_for(..., deadline_seconds)`, closing the client when it ends, as design decisions 1
-  and 2 describe. Verify that the unit tests of requests, replies, retries and failures pass against
-  async fakes of `_client()`.
-- [ ] 2.2 At the deadline, fail with `ModelUnavailableError`, naming `llm.anthropic.deadline_seconds`
+  request hook that counts the tries, and call it only inside each call's coroutine, never when the
+  model is built. Make `_send` run `messages.create` with `asyncio.run()` under
+  `asyncio.wait_for(..., deadline_seconds)`, with the client opened by `async with` so that it's
+  closed however the call ends, as design decisions 1 and 2 describe. Update the autouse guard in
+  `tests/conftest.py` that refuses a real client to the new `_client()`. Verify that the unit tests
+  of requests, replies, retries and failures pass against async fakes of `_client()`, that the fake
+  is closed after an answer and after an error, and that building the model, as the readiness check
+  does, makes no client.
+- [ ] 2.2 Catch the `TimeoutError` that `asyncio.wait_for` raises at the deadline, which isn't one of
+  the SDK's exceptions, and raise `ModelUnavailableError`, naming `llm.anthropic.deadline_seconds`
   and its value, and the tries counted, or no number when none was sent, as design decision 4
   describes. Verify with unit tests, using a deadline of a fraction of a second: a fake that never
-  answers fails on time; one that hangs once and then answers succeeds; the message gives the
-  count; and an answer without the RFCs gets the same deadline.
+  answers fails on time with `MODEL_UNAVAILABLE`, not a bug, and is closed; one that hangs once and
+  then answers succeeds; the message gives the count; and an answer without the RFCs gets the same
+  deadline.
 - [ ] 2.3 Add a wire test that runs the real SDK against `tests/fake_anthropic.py` on this machine,
   with a short trickle and a short deadline. Verify that the query fails at the deadline, and that
   the fake's `/count` drops to zero soon after, which shows the connection was closed.

@@ -9,8 +9,9 @@ See proposal.md for why. The facts that shape the approach:
   the 30 s deadline, but not the work. A thread can't be stopped from outside, so the slot is freed
   only when the call inside it returns.
 - **The call is the SDK's blocking `messages.create`,** made by `AnthropicModel._send` on a client
-  that `_client()` builds for each question. `_client()` is the one way to Anthropic, and 14 tests
-  replace it.
+  that `_client()` builds when the model is built, once for each question. `_client()` is the one
+  way to Anthropic, and 14 tests replace it. The readiness check also builds the model, to check
+  the key, and discards it without calling it.
 - **Neither the SDK nor its HTTP library, `httpx2`, has a timeout for the whole call.** The SDK's
   `timeout` becomes an `httpx2.Timeout`, whose connect, read, write and pool limits each apply to
   one operation. A reply that sends a byte before each read times out never trips any of them.
@@ -47,9 +48,15 @@ See proposal.md for why. The facts that shape the approach:
 `_send` runs the call as a coroutine on the SDK's async client, with `asyncio.run()`, and waits for
 it with `asyncio.wait_for(..., deadline)`. When the deadline passes, the task is cancelled. That
 cancels the read in progress and closes the connection, since `httpx2` closes a response's stream on
-cancellation, and leaving the client's `async with` closes the pool. The rest of the pipeline stays
-synchronous. `asyncio.run()` is safe here because the worker thread, like the CLI's main thread,
-has no event loop of its own.
+cancellation. The rest of the pipeline stays synchronous. `asyncio.run()` is safe here because the
+worker thread, like the CLI's main thread, has no event loop of its own.
+
+**The client is built inside each call, never when the model is built.** An async client belongs to
+the event loop it's used in, and `asyncio.run()` makes a new loop for each call. So `_client()` is
+called inside the coroutine, and the client is opened with `async with`, which closes its pool
+however the call ends: with an answer, an error, or cancellation at the deadline. The model holds
+only its settings and key. Building it, as the readiness check does, makes no client and leaves
+nothing to close, and the sync client's `weakref.finalize` clean-up goes away.
 
 Alternatives considered:
 
@@ -85,10 +92,12 @@ longer than a try's timeout: if it's shorter, the deadline simply ends the first
 
 ### 4. The failure names the setting and the tries made
 
-At the deadline, the query fails with `MODEL_UNAVAILABLE` and a message such as "Anthropic didn't
-answer within 30 seconds (llm.anthropic.deadline_seconds), after 2 tries." A cancelled call raises
-no SDK exception that carries its request, so the tries are counted by a request hook on the
-client, beside the response hook that refuses long waits. Both hooks become coroutines, as the async
+At the deadline, `asyncio.wait_for` raises Python's own `TimeoutError`, not one of the SDK's
+exceptions, so `_failure()` wouldn't recognise it. `_send` catches it and raises
+`ModelUnavailableError` itself, and the query fails with `MODEL_UNAVAILABLE` and a message such as
+"Anthropic didn't answer within 30 seconds (llm.anthropic.deadline_seconds), after 2 tries." A
+cancelled call raises no SDK exception that carries its request, so the tries are counted by a
+request hook on the client, beside the response hook that refuses long waits. Both hooks become coroutines, as the async
 client requires. When no request was sent, the message gives no number, which the "Report the
 tries really made" requirement allows.
 
@@ -100,9 +109,15 @@ model's timeout. The startup line's caveat names Ollama's calls only.
 
 ### 6. Testing
 
+- **The fixtures come first.** Every test configuration needs the new setting, since both
+  providers' settings are always checked: `tests/conftest.py`'s `query_config`, the tests that build
+  `AnthropicSettings` directly, and the autouse guard that refuses a real client, which follows
+  `_client()`'s signature.
 - **Unit tests** replace `_client()` with an async fake, as the existing tests replace the sync one.
   A fake that never answers, with a deadline of a fraction of a second, shows that the query fails
-  on time, with the message and the count.
+  on time, with the message and the count. The fake records whether it was closed, so the tests
+  check that the client is closed after an answer, an error and the deadline, and that building the
+  model makes no client.
 - **A wire test** runs the real SDK against `tests/fake_anthropic.py` on this machine, with a short
   trickle and a short deadline. It checks that the query fails at the deadline and that the fake's
   `/count` drops to zero, which shows that the connection was closed.
