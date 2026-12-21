@@ -146,8 +146,8 @@ and gives the commands that refresh it.
 
 ### Requirement: Limit each visitor's questions
 
-When started with its flag for limits, `rfc-serve` SHALL let each visitor have at most 5 questions
-in any 60 seconds and 30 in any 24 hours. A question SHALL count when it takes a slot, whatever its
+When started with its flag for limits, `rfc-serve` SHALL let each visitor ask `POST /api/query` at
+most 5 questions in any 60 seconds and 30 in any 24 hours. A question SHALL count when it takes a slot, whatever its
 outcome. A question past a limit SHALL get status 429, code `RATE_LIMITED`, the message "You've
 asked too many questions. Try again later." and a `Retry-After` header, before it takes a slot.
 
@@ -164,7 +164,7 @@ asked too many questions. Try again later." and a `Retry-After` header, before i
 #### Scenario: Retry-After
 
 - **WHEN** a question is turned away by a limit
-- **THEN** its `Retry-After` is the whole number of seconds, rounded up, until that visitor's oldest counted question in the window leaves it
+- **THEN** its `Retry-After` is the whole number of seconds, rounded up, until the visitor is under every limit again: when both the minute's and the day's limits are reached, the later of the two times a counted question leaves its window
 
 #### Scenario: Failed questions count
 
@@ -180,6 +180,11 @@ asked too many questions. Try again later." and a `Retry-After` header, before i
 
 - **WHEN** one visitor has reached a limit and another visitor asks
 - **THEN** the other visitor's question is answered
+
+#### Scenario: Answers without the RFCs
+
+- **WHEN** limits are on, answers without the RFCs are turned on too, and a visitor asks for them
+- **THEN** those requests neither count toward nor are refused by the visitor's limits, and the server's own count of those answers bounds them, as it does with limits off
 
 #### Scenario: Limits off
 

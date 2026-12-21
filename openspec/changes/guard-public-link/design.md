@@ -42,7 +42,6 @@ What constrains it today:
 - Limiting by anything but the address: no cookies, accounts or tokens.
 - Keeping counts across restarts or instances. The service runs one instance, and the limits are for
   fairness. The workspace's limits bound the spending.
-- Crediting DB-IP on the page. The terms page in change 7 does, before the link is public.
 
 ## Decisions
 
@@ -70,8 +69,10 @@ to keep consistent, measured only once.
 
 ### 2. The list: merged ranges in a gzipped text file, searched by bisection
 
-`scripts/build_country_list.py` reads DB-IP Lite's country CSV (`first,last,country` per line,
-IPv4 and IPv6 together, gzipped or not), keeps the codes it's given, here `US` and `CA`, merges
+`scripts/build_country_list.py` reads DB-IP Lite's country CSV, whose
+[format page](https://db-ip.com/db/format/ip-to-country-lite/csv.html) gives three fields per row,
+`ip_start,ip_end,country`, such as `8.8.8.0,8.8.8.255,US`, with IPv4 and IPv6 together, gzipped or
+not. It keeps the codes it's given, here `US` and `CA`, merges
 ranges that touch, and writes `docker/countries/served-ranges.txt.gz`:
 
 ```
@@ -110,15 +111,17 @@ visitors, each visitor's times of counted questions, at most 30 of them, on the 
   them first.
 - **Checking** drops the visitor's times older than 24 hours. The visitor is over a limit with 5
   times in the last 60 seconds or 30 in the last 24 hours. `Retry-After` is the seconds, rounded up,
-  until the time that blocks leaves its window.
+  until the visitor is under both: the later of the times at which the blocking question leaves
+  each window that's full, so a visitor over both limits isn't told to come back after a minute.
 - **Counting** appends the current time and moves the visitor to the end. A full table first drops
   its first entry, the visitor whose last question is oldest.
 - **When:** the route checks the limit, then `BUSY`, then counts and takes the slot, with no `await`
   between the check and the count. Two questions from one visitor can't both pass the fifth place.
 
 The limits are constants in `rfc_qa.api.limits`, like the other server limits, with no flag to
-change them. The memory route isn't limited: it's off in the image, and it has its own count for
-the whole server.
+change them. They apply to `POST /api/query` only, as the owner decided. The memory route isn't
+limited: it's off in the image, and `--memory-answers N` already bounds its calls for the whole
+server run, whoever asks.
 
 *Alternatives:* a token bucket allows bursts the windows don't, and its `Retry-After` is less
 obvious to explain. Fixed calendar windows reset all at once at midnight, which invites a burst
@@ -182,13 +185,20 @@ too.
   `--region-list /srv/rfc-qa/countries/served-ranges.txt.gz` and `--visitor-limits`. Unset, empty or
   `0` adds none. Anything else exits nonzero before Ollama starts, so a typo such as `true` can't
   leave a public service unguarded.
-- **The Dockerfile** copies `docker/countries/` read-only to `/srv/rfc-qa/countries/`. CI builds
+- **The Dockerfile** copies `docker/countries/` read-only to `/srv/rfc-qa/countries/`, and
+  `.dockerignore`, an allowlist, gains `!docker/countries/` so the build context holds it. CI builds
   the same list, so the image tests run the real one.
 - **The image tests** take their addresses from the list itself: the first address of its first
   IPv4 and IPv6 ranges is served, and an address in a gap between two ranges isn't. A refresh can't
   break them.
 - **Licences:** `docker/licenses/dbip/` holds DB-IP's attribution and a link to CC BY 4.0, which
   requires a credit and a link to the licence rather than its text.
+- **The page's credit:** DB-IP asks web applications for a link back "on pages that display or use
+  results from the database". The question page shows the refusal, so it carries the link "IP
+  Geolocation by DB-IP", the wording DB-IP offers, beside its credit to the IETF. The terms page in
+  change 7 credits DB-IP again.
+- **The download:** DB-IP's download page asks for agreement to its licence terms, so the owner
+  downloads the CSV, and the script builds the list from that file.
 
 ### 10. The public workspace
 

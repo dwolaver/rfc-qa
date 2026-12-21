@@ -27,7 +27,8 @@ both, before CD (change 6) deploys the public service.
   `RATE_LIMITED` with `Retry-After`. The counts are kept in memory only, for at most 10,000
   visitors.
 - **The schema:** `REGION_NOT_SERVED` and `RATE_LIMITED` join the API's error codes for good,
-  whether the guards are on or off. The page shows their messages as it shows any error's.
+  whether the guards are on or off. The page shows their messages as it shows any error's, and
+  links "IP Geolocation by DB-IP" beside its credit to the IETF, as DB-IP's licence asks.
 - **One switch in the image:** `RFC_QA_PUBLIC=1` turns on all three guards at once, with the
   list the image holds. Without it they're off, as for the smoke service and the Azure proof.
   `/ready` and the startup log say whether they're on.
@@ -56,6 +57,8 @@ shapes change 3 measured on Cloud Run, forged entries included. CD proves them o
 - `container-image`: the switch that turns the guards on, and the list with its credit.
 - `cloud-deployment`: the public key's workspace, with its limits and spending emails, and the
   guide's section on it.
+- `web-page`: a link crediting DB-IP beside the credit to the IETF, which DB-IP's licence asks of a
+  page that uses its data.
 
 ## Impact
 
@@ -65,7 +68,8 @@ shapes change 3 measured on Cloud Run, forged entries included. CD proves them o
 - **Image:** `Dockerfile` copies the committed list and its note; its licence files credit DB-IP.
 - **Data:** the list and its note, committed. DB-IP Lite is CC BY 4.0, which allows that with a
   credit.
-- **Page:** the committed copy of the schema and the types generated from it gain the two codes.
+- **Page:** the committed copy of the schema and the types generated from it gain the two codes,
+  and the page gains the link crediting DB-IP.
 - **Tests:** unit tests of the address, the list and the limits; API tests of each guard; image
   tests with the switch on and off.
 - **Docs:** `docs/api.md`, `docs/docker.md`, `docs/cloud-run.md`, `ARCHITECTURE.md`,

@@ -22,7 +22,8 @@
   families into sorted arrays, and finds an address by bisection, and refuses an empty list or a
   bad line. Verify with unit tests of the first, last and next address of a range in each family,
   private and loopback addresses, a gzipped list, and each bad list.
-- [ ] 2.3 Download this month's DB-IP Lite country CSV, build
+- [ ] 2.3 The owner downloads this month's DB-IP Lite country CSV, agreeing to its licence terms;
+  then build
   `docker/countries/served-ranges.txt.gz` with the script for `US` and `CA`, and add
   `docker/countries/README.md`, crediting DB-IP, linking CC BY 4.0, naming the month and giving the
   refresh commands. Verify that the list has US and Canadian ranges in both families and none for
@@ -57,7 +58,11 @@
   types with `npm run gen:api`, and add page tests that a 403 `REGION_NOT_SERVED` and a 429
   `RATE_LIMITED` show their messages and request IDs. Verify that the schema lists both codes with
   the guards off and that `npm run check` passes.
-- [ ] 4.4 Document the three flags, the two codes, the order of checks, the readiness field and the
+- [ ] 4.4 Add the link "IP Geolocation by DB-IP" to `https://db-ip.com` beside the page's credit
+  to the IETF, opening in a new tab without access to the page, as "Credit DB-IP for where visitors
+  are placed" gives. Verify with a page test of its text, target and `rel`, that the browser test
+  still sees no request to another origin, and that `npm run check` passes.
+- [ ] 4.5 Document the three flags, the two codes, the order of checks, the readiness field and the
   request log's outcomes in `docs/api.md`. Verify that the docs tests pass.
 
 ## 5. The image
@@ -65,8 +70,9 @@
 - [ ] 5.1 Make `scripts/container_entrypoint.py` read `RFC_QA_PUBLIC` as design decision 9 gives.
   Verify with unit tests that `1` adds the three flags with the image's list, that unset, empty and
   `0` add none, and that any other value exits nonzero naming the variable before Ollama starts.
-- [ ] 5.2 Make the `Dockerfile` copy `docker/countries/` read-only to `/srv/rfc-qa/countries/`, and
-  add DB-IP's credit and the licence's link to `docker/licenses/`. Verify that the image holds the
+- [ ] 5.2 Make the `Dockerfile` copy `docker/countries/` read-only to `/srv/rfc-qa/countries/`, add
+  `!docker/countries/` to the `.dockerignore` allowlist, and add DB-IP's credit and the licence's
+  link to `docker/licenses/`. Verify that the image holds the
   committed list unchanged and that its licence files credit DB-IP.
 - [ ] 5.3 Add image tests with `RFC_QA_PUBLIC=1`, taking their addresses from the committed list as
   design decision 9 gives: a question whose `X-Forwarded-For` ends in a served address is answered;
