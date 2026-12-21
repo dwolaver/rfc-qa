@@ -139,6 +139,9 @@ The supervisor gives Ollama as many threads as the container's CPU limit, by `--
 `--cpuset-cpus`, when that's below the machine's CPUs. Its log says how many. Two CPUs answer
 comfortably: an embedding took about 50 ms. Ollama with the model loaded uses about 700 MB of memory.
 
+[Cloud Run](cloud-run.md) runs the image on Google Cloud instead, privately, with the key from
+Secret Manager.
+
 ## Health checks
 
 The image declares no `HEALTHCHECK`, since each platform sets its own. Use the API's:

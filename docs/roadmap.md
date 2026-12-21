@@ -349,15 +349,38 @@ Its changes are in this order, because each depends on the ones before it:
    the cold start, and work after a timeout, a paid retry included, with CPU given only during
    requests. Change 1 also left it to measure a hung or trickling model call, and whether that
    needs a hard deadline, and the wait Anthropic really asks for at 10 requests a minute, if the
-   deploy meets one.
-4. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
+   deploy meets one. Done, with the fixture image in a project of its own, and
+   [the Cloud Run guide](cloud-run.md) gives what it found:
+   - **The address:** Cloud Run appends the visitor's address as the last entry of
+     `X-Forwarded-For` and `Forwarded`, and only that entry can be trusted. Change 5 relies on it.
+   - **The health paths:** the startup check on `/health` works, and both `/health` and `/ready`
+     reach the container from outside.
+   - **Work after a 504:** an idle instance keeps working, and a hung call freed its slot after
+     182 s. A trickling reply held it for 624 s, so change 4 was added.
+   - **The cold start:** 38 to 53 s from an idle service to an answer, most of it in the first
+     readiness check, so a visitor's first question after 15 quiet minutes may time out. Startup
+     CPU boost didn't help, and is off. Ollama gets 3 threads at 2 vCPU, and uses under 0.8 GiB.
+   - **Idle cost:** none. Nothing probes an idle instance, and an idle hour billed 2 s.
+   - **The request log:** Cloud Run logs every visitor's address and user agent, which the server
+     can't turn off, and keeps them 30 days. The terms page in change 7 says so.
+   - **The spend cap:** the console shows no launch stage. Free usage seems to count toward it.
+     Set below the month's spend, it stopped the service about 5 minutes later, and every visitor
+     got Google's bare 503 page until the cap was lifted, about 6 minutes after the owner asked.
+     Usage that only reached the cap stopped nothing for 20 minutes, since billing data lags.
+   - **Anthropic's wait:** no call met a 429.
+4. **A hard deadline on a model call.** Change 3 found that a reply from Anthropic that trickles
+   holds a question's slot for as long as it trickles, because the SDK's timeout limits each wait
+   on the connection, not the call. On Cloud Run, with the instance idle, a reply trickled over
+   600 s held its slot for 624 s, past the 436 s bound the server states. The fix bounds the whole
+   call, so that every slot is freed within a known time before the link is public.
+5. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
    the alerts.
-5. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
+6. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
    ones included, on the registries and buckets it uses. It merges before it's archived, as a
    deploy can only be proven after merge.
-6. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
+7. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
    runbook for abuse and teardown.
-7. **A release,** v0.8.0, deployed by CD. It checks again whether TLP 6.0, the IETF's draft terms,
+8. **A release,** v0.8.0, deployed by CD. It checks again whether TLP 6.0, the IETF's draft terms,
    is final and still applies only to later documents. Once its guardrails are proven there,
    public access is opened and the link goes in the README.
 
