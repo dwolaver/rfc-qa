@@ -21,19 +21,19 @@
 - [x] 2.1 Make `_client()` build the SDK's async client, with its response hook as a coroutine and a
   request hook that counts the tries, and call it only inside each call's coroutine, never when the
   model is built. Make `_send` run `messages.create` with `asyncio.run()` under
-  `asyncio.timeout(deadline_seconds)`, with the client opened by `async with` so that it's
+  a deadline timed from the start of `_send`, with the client opened by `async with` so that it's
   closed however the call ends, as design decisions 1 and 2 describe. Update the autouse guard in
   `tests/conftest.py` that refuses a real client to the new `_client()`. Verify that the unit tests
   of requests, replies, retries and failures pass against async fakes of `_client()`, that the fake
   is closed after an answer and after an error, and that building the model, as the readiness check
   does, makes no client.
-- [x] 2.2 Catch the `TimeoutError` that `asyncio.timeout` raises at the deadline, which isn't one of
-  the SDK's exceptions, and raise `ModelUnavailableError`, naming `llm.anthropic.deadline_seconds`
-  and its value, and the tries counted, or no number when none was sent, as design decision 4
-  describes. Verify with unit tests, using a deadline of a fraction of a second: a fake that never
-  answers fails on time with `MODEL_UNAVAILABLE`, not a bug, and is closed; one that hangs once and
-  then answers succeeds; the message gives the count; and an answer without the RFCs gets the same
-  deadline.
+- [x] 2.2 Catch the `TimeoutError` that `asyncio.timeout_at` raises at the deadline, which isn't one
+  of the SDK's exceptions, and raise `ModelUnavailableError`, naming
+  `llm.anthropic.deadline_seconds` and its value, and the tries counted, or no number when none was
+  sent, as design decision 4 describes. Verify with unit tests, using a deadline of a fraction of a
+  second: a fake that never answers fails on time with `MODEL_UNAVAILABLE`, not a bug, and is
+  closed; one that hangs once and then answers succeeds; the message gives the count; and an answer
+  without the RFCs gets the same deadline.
 - [x] 2.3 Add a wire test that runs the real SDK against `tests/fake_anthropic.py` on this machine,
   with a short trickle and a short deadline. Verify that the query fails at the deadline, and that
   the fake's `/count` drops to zero soon after, which shows the connection was closed.

@@ -658,6 +658,26 @@ def test_no_try_counted_gives_no_number(monkeypatch):
     assert str(raised.value) == "Anthropic didn't answer within 0.2 seconds (llm.anthropic.deadline_seconds)."
 
 
+def test_building_the_client_counts_toward_the_deadline(monkeypatch):
+    """A build as slow as the SDK's first import uses up the deadline: a reply that would come within
+    the deadline counted from the build's end doesn't, and the client is still closed."""
+    model = AnthropicModel(SHORT_DEADLINE, KEY)
+    client = FakeClient(asyncio.sleep(SHORT / 2, result=_reply()))
+    built = []
+
+    def slow_client(api_key, timeout_seconds, tries):
+        time.sleep(SHORT * 1.5)
+        built.append(AsyncFake(client, tries))
+        return built[-1]
+
+    monkeypatch.setattr(anthropic_model, "_client", slow_client)
+    with pytest.raises(
+        ModelUnavailableError, match=r"within 0\.2 seconds \(llm\.anthropic\.deadline_seconds\)"
+    ):
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert [fake.closed for fake in built] == [True]
+
+
 def test_a_timeout_raised_inside_the_call_is_not_the_deadline(monkeypatch):
     """Only the deadline's own TimeoutError is the deadline. Another isn't Anthropic's failure either,
     so it's raised as it is, as any unknown exception is."""

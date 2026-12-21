@@ -198,10 +198,13 @@ class AnthropicModel:
 
     def _send(self, request: dict[str, Any]) -> tuple[Any, int]:
         start = time.perf_counter()
+        # The deadline counts from here, so building the client, the SDK's import included, is in it.
+        # asyncio's clock is time.monotonic().
+        deadline = time.monotonic() + self.settings.deadline_seconds
         tries = Tries()
         try:
             # Its own event loop: the worker thread a question runs in, like the CLI, has none.
-            response = asyncio.run(self._call(request, tries))
+            response = asyncio.run(self._call(request, tries, deadline))
         except _PastDeadline:
             raise self._past_deadline(tries) from None
         except Exception as exc:
@@ -212,11 +215,13 @@ class AnthropicModel:
             raise failure from None
         return response, round((time.perf_counter() - start) * 1000)
 
-    async def _call(self, request: dict[str, Any], tries: Tries) -> Any:
-        """One call, with its retries, cancelled if the deadline passes. The client is closed however
-        the call ends."""
+    async def _call(self, request: dict[str, Any], tries: Tries, deadline: float) -> Any:
+        """One call, with its retries, cancelled if ``deadline``, on asyncio's clock, passes. The
+        client is closed however the call ends, outside the deadline, so no cancellation cuts its
+        closing short. Building it can't be cut short, but its time counts: a deadline it uses up
+        ends the call at its first wait."""
         async with _client(self._api_key, self.settings.timeout_seconds, tries) as client:
-            limit = asyncio.timeout(self.settings.deadline_seconds)
+            limit = asyncio.timeout_at(deadline)
             try:
                 async with limit:
                     return await client.messages.create(**request)

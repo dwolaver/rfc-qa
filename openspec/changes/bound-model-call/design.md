@@ -43,10 +43,10 @@ See proposal.md for why. The facts that shape the approach:
 
 ## Decisions
 
-### 1. The SDK's async client, under `asyncio.timeout`, inside the worker thread
+### 1. The SDK's async client, under `asyncio.timeout_at`, inside the worker thread
 
 `_send` runs the call as a coroutine on the SDK's async client, with `asyncio.run()`, and waits for
-it inside `asyncio.timeout(deadline)`. When the deadline passes, the call is cancelled. That
+it inside `asyncio.timeout_at()`. When the deadline passes, the call is cancelled. That
 cancels the read in progress and closes the connection, since `httpx2` closes a response's stream on
 cancellation. The rest of the pipeline stays synchronous. `asyncio.run()` is safe here because the
 worker thread, like the CLI's main thread, has no event loop of its own.
@@ -57,6 +57,14 @@ called inside the coroutine, and the client is opened with `async with`, which c
 however the call ends: with an answer, an error, or cancellation at the deadline. The model holds
 only its settings and key. Building it, as the readiness check does, makes no client and leaves
 nothing to close, and the sync client's `weakref.finalize` clean-up goes away.
+
+**The deadline is timed from the start of `_send`, and the client's close is outside it.** `_send`
+takes the time before `asyncio.run()`, and the call waits under `asyncio.timeout_at()` that time
+plus the deadline, so building the client counts. That matters on a server's first question, when
+the SDK's import takes about 2 s. Entering the deadline before opening the client would count the
+build too, but would also let a deadline passing during the close cut the close short, leaving the
+connection open. A synchronous build can't be cut short, but a deadline it used up ends the call at
+its first wait.
 
 Alternatives considered:
 
@@ -92,7 +100,7 @@ longer than a try's timeout: if it's shorter, the deadline simply ends the first
 
 ### 4. The failure names the setting and the tries made
 
-At the deadline, `asyncio.timeout` raises Python's own `TimeoutError`, not one of the SDK's
+At the deadline, `asyncio.timeout_at` raises Python's own `TimeoutError`, not one of the SDK's
 exceptions, so `_failure()` wouldn't recognise it. `_send` catches it, checks with the timeout's
 `expired()` that it was the deadline's own and not one raised inside the call, and raises
 `ModelUnavailableError` itself, and the query fails with `MODEL_UNAVAILABLE` and a message such as
