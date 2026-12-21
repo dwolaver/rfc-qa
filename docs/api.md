@@ -24,7 +24,7 @@ With the index built and the answer model's key set, as in the [quick start](../
 
 ```
 $ rfc-serve
-A question holds its slot for at most 436 s, from the timeouts, tries and retry waits configured at startup, if each call ends within its timeout. A timeout limits each wait on a connection, so a trickling reply can take longer.
+A question holds its slot for at most 270 s, from the timeouts and deadline configured at startup, if each Ollama call ends within its timeout. A timeout limits each wait on a connection, so a trickling reply from Ollama can take longer.
 INFO:     Started server process [12345]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
@@ -334,15 +334,17 @@ another's. Two limits make sure every request ends:
   gets `BUSY` at once, with `Retry-After`; questions never queue.
 
 A running thread can't be stopped, so a question that times out keeps its place under the cap until
-its work really finishes. How long that can take depends on the configuration's timeouts and tries,
-and the server states it when it starts: 436 s with the packaged settings. That's two Ollama calls
-of up to 120 s each, then up to three tries at Anthropic of up to 60 s each, with two waits of up to
-8 s between them. The bound rests on two conditions:
+its work really finishes. How long that can take depends on the configuration's timeouts and
+deadline, and the server states it when it starts: 270 s with the packaged settings. That's two
+Ollama calls of up to 120 s each, then Anthropic's deadline of 30 s on the whole call, every try and
+wait between tries included. At the deadline the call is stopped and the question fails with
+`MODEL_UNAVAILABLE`. The bound rests on two conditions:
 
 - **The configuration is the one read at startup.** An edit while the server runs isn't in the stated
   bound until a restart.
-- **Each call ends within its timeout.** A timeout limits each wait on a connection rather than the
-  whole call, so a reply that trickles in can take longer.
+- **Each Ollama call ends within its timeout.** A timeout limits each wait on a connection rather
+  than the whole call, so a reply from Ollama that trickles in can take longer. Ollama runs beside
+  the server, so this isn't expected.
 
 When Anthropic asks for a wait of more than 8 seconds, in `retry-after-ms` or `Retry-After`, it
 isn't asked again: the question fails at once with `MODEL_UNAVAILABLE`, and its place is free. The

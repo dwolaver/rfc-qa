@@ -12,6 +12,7 @@ from rfc_qa.generation.answer_generator import ModelReply, PlainReply
 from rfc_qa.memory_answer import MemoryAnswer, answer_without_rfcs
 from rfc_qa.query import QueryErrorCode, query
 from tests.conftest import build_vector_index, query_config, write_toml
+from tests.fake_providers import AsyncFake
 from tests.test_query import CHUNKS
 
 QUESTION = "What does a 404 status code mean?"
@@ -78,7 +79,9 @@ def claude(monkeypatch):
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
     client = SimpleNamespace(messages=SimpleNamespace(create=create))
-    monkeypatch.setattr(anthropic_model, "_client", lambda api_key, timeout_seconds: client)
+    monkeypatch.setattr(
+        anthropic_model, "_client", lambda api_key, timeout_seconds, tries: AsyncFake(client, tries)
+    )
     return seen
 
 

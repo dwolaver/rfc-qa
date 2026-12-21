@@ -7,17 +7,20 @@ and no schema. The key comes from ``ANTHROPIC_API_KEY`` and never appears in a m
 or a ``repr``.
 
 The SDK does the retries, except that a wait of more than ``MAX_RETRY_WAIT_SECONDS`` that Anthropic
-asks for isn't waited: the question fails at once instead of holding on for it.
+asks for isn't waited: the question fails at once instead of holding on for it. Each try's timeout
+limits each wait on the connection, so a reply that trickles in never reaches it. The deadline limits
+the whole call instead, every try and wait included: the call runs on the SDK's async client, in an
+event loop of its own, and is cancelled when the deadline passes, which closes its connection.
 
 The SDK takes over a second to import, so it's imported only when a client is built. Choosing the
 Ollama provider, or searching, never loads it.
 """
 
+import asyncio
 import contextlib
 import email.utils
 import math
 import time
-import weakref
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -46,7 +49,10 @@ class AnthropicSettings:
 
     model: str
     effort: str
+    # Each try's limit on a wait for a connection or data, which a trickling reply never reaches.
     timeout_seconds: float
+    # The whole call's limit: every try, and every wait between them.
+    deadline_seconds: float
     # A bound for the prompt budget, not a measurement: every character counts as a token.
     chars_per_token: float
     # The limit the prompt budget must fit in: Haiku's input price rises above it.
@@ -84,17 +90,35 @@ def _refuse_long_wait(response: Any) -> None:
         response.headers["x-should-retry"] = "false"
 
 
-def _client(api_key: str, timeout_seconds: float) -> Any:
-    """The SDK client. This is the only way to Anthropic, so tests replace it."""
+class Tries:
+    """How many requests one call has sent, counted as each is sent."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+
+
+def _client(api_key: str, timeout_seconds: float, tries: Tries) -> Any:
+    """The SDK's async client for one call, counting each request it sends in ``tries``. It's built
+    inside the call's event loop, which it belongs to, and closing it closes its connections. This is
+    the only way to Anthropic, so tests replace it."""
     import anthropic  # imported here because it is slow to load
 
-    connections = anthropic.DefaultHttpxClient(event_hooks={"response": [_refuse_long_wait]})
-    client = anthropic.Anthropic(
+    async def count(request: Any) -> None:
+        tries.sent += 1
+
+    async def refuse_long_wait(response: Any) -> None:
+        _refuse_long_wait(response)
+
+    connections = anthropic.DefaultAsyncHttpxClient(
+        event_hooks={"request": [count], "response": [refuse_long_wait]}
+    )
+    return anthropic.AsyncAnthropic(
         api_key=api_key, max_retries=MAX_RETRIES, timeout=timeout_seconds, http_client=connections
     )
-    # A client is built for each question, and the SDK closes only the connections it made itself.
-    weakref.finalize(client, connections.close)
-    return client
+
+
+class _PastDeadline(Exception):
+    """The call's deadline passed before it ended."""
 
 
 def _after_tries(request: Any) -> str:
@@ -114,9 +138,9 @@ class AnthropicModel:
     """The configured Claude model. ``version`` is the model Anthropic last reported answering with."""
 
     def __init__(self, settings: AnthropicSettings, api_key: str) -> None:
+        # No client is built here: each call builds its own, in its own event loop.
         self.settings = settings
         self._api_key = api_key
-        self._client = _client(api_key, settings.timeout_seconds)
         self.version: str | None = None
 
     def __repr__(self) -> str:
@@ -174,8 +198,12 @@ class AnthropicModel:
 
     def _send(self, request: dict[str, Any]) -> tuple[Any, int]:
         start = time.perf_counter()
+        tries = Tries()
         try:
-            response = self._client.messages.create(**request)
+            # Its own event loop: the worker thread a question runs in, like the CLI, has none.
+            response = asyncio.run(self._call(request, tries))
+        except _PastDeadline:
+            raise self._past_deadline(tries) from None
         except Exception as exc:
             failure = self._failure(exc)
             if failure is None:
@@ -183,6 +211,27 @@ class AnthropicModel:
             # from None: the SDK's exception holds the request, so it stays out of any traceback.
             raise failure from None
         return response, round((time.perf_counter() - start) * 1000)
+
+    async def _call(self, request: dict[str, Any], tries: Tries) -> Any:
+        """One call, with its retries, cancelled if the deadline passes. The client is closed however
+        the call ends."""
+        async with _client(self._api_key, self.settings.timeout_seconds, tries) as client:
+            limit = asyncio.timeout(self.settings.deadline_seconds)
+            try:
+                async with limit:
+                    return await client.messages.create(**request)
+            except TimeoutError:
+                # Only the deadline's own: any other TimeoutError is the call's, and is raised as it is.
+                if limit.expired():
+                    raise _PastDeadline from None
+                raise
+
+    def _past_deadline(self, tries: Tries) -> ModelUnavailableError:
+        after = f", after {tries.sent} {'try' if tries.sent == 1 else 'tries'}" if tries.sent else ""
+        return ModelUnavailableError(
+            f"Anthropic didn't answer within {self.settings.deadline_seconds:g} seconds "
+            f"(llm.anthropic.deadline_seconds){after}."
+        )
 
     def _reply(self, response: Any, elapsed_ms: int) -> ModelReply:
         stop_reason = getattr(response, "stop_reason", None)

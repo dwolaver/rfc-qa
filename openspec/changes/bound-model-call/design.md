@@ -43,10 +43,10 @@ See proposal.md for why. The facts that shape the approach:
 
 ## Decisions
 
-### 1. The SDK's async client, under `asyncio.wait_for`, inside the worker thread
+### 1. The SDK's async client, under `asyncio.timeout`, inside the worker thread
 
 `_send` runs the call as a coroutine on the SDK's async client, with `asyncio.run()`, and waits for
-it with `asyncio.wait_for(..., deadline)`. When the deadline passes, the task is cancelled. That
+it inside `asyncio.timeout(deadline)`. When the deadline passes, the call is cancelled. That
 cancels the read in progress and closes the connection, since `httpx2` closes a response's stream on
 cancellation. The rest of the pipeline stays synchronous. `asyncio.run()` is safe here because the
 worker thread, like the CLI's main thread, has no event loop of its own.
@@ -92,8 +92,9 @@ longer than a try's timeout: if it's shorter, the deadline simply ends the first
 
 ### 4. The failure names the setting and the tries made
 
-At the deadline, `asyncio.wait_for` raises Python's own `TimeoutError`, not one of the SDK's
-exceptions, so `_failure()` wouldn't recognise it. `_send` catches it and raises
+At the deadline, `asyncio.timeout` raises Python's own `TimeoutError`, not one of the SDK's
+exceptions, so `_failure()` wouldn't recognise it. `_send` catches it, checks with the timeout's
+`expired()` that it was the deadline's own and not one raised inside the call, and raises
 `ModelUnavailableError` itself, and the query fails with `MODEL_UNAVAILABLE` and a message such as
 "Anthropic didn't answer within 30 seconds (llm.anthropic.deadline_seconds), after 2 tries." A
 cancelled call raises no SDK exception that carries its request, so the tries are counted by a
@@ -122,8 +123,10 @@ model's timeout. The startup line's caveat names Ollama's calls only.
   trickle and a short deadline. It checks that the query fails at the deadline and that the fake's
   `/count` drops to zero, which shows that the connection was closed.
 - **An image test** asks the image a `TRICKLE` question against the fake, as CI runs it, and checks
-  that the reply is `MODEL_UNAVAILABLE` within the deadline, plus a margin, and not after the trickle
-  ends.
+  that the call ends as `MODEL_UNAVAILABLE` within the deadline, plus a margin, and not after the
+  trickle ends. The image's visitor deadline is also 30 s and answers first, so the visitor sees
+  `TIMED_OUT`, and `MODEL_UNAVAILABLE` is the request log's late line for the question. The fake
+  is set to trickle a byte every 2 s for 120 s, so it notices the closed connection soon after.
 
 ## Risks / Trade-offs
 

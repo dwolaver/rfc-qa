@@ -53,9 +53,15 @@ max_answer_tokens = 512           # the most tokens the answer may use (an integ
 
 model             = "claude-haiku-5-5"   # Anthropic's model ID
 effort            = "low"                # "low", "medium" or "high"; thinking is always off
-timeout_seconds   = 60                   # how long to wait for each try, in seconds
+timeout_seconds   = 15                   # how long each try waits for a connection or data, in seconds
+deadline_seconds  = 30                   # how long the whole call may take, every try included
 chars_per_token   = 1.0                  # a bound, not a measurement (see below)
 max_prompt_tokens = 100000               # the limit the prompt must fit in, an integer (see below)
+
+#  timeout_seconds limits each wait on the connection, so a reply that trickles in a byte at a time
+#  never reaches it. deadline_seconds limits the whole call: every try, and every wait between tries.
+#  When it passes, the call is stopped and the question fails. The slowest answer on record took
+#  5.5 s, so a 15 s try leaves room for one retry of a hung connection within the 30 s.
 
 #  chars_per_token = 1.0 counts every character of a passage as a token. No passage of this ASCII
 #  corpus counts more, so the budget is never short. It isn't measured, because no measurement

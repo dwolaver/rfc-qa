@@ -48,6 +48,11 @@ address and timeout, and the model that answers:
   a local model through the Ollama in `[ollama]`.
 - `[llm.anthropic]` and `[llm.ollama]` hold each provider's settings. Both are checked whichever
   provider is in use, so switching is the one `provider` line.
+- In `[llm.anthropic]`, `timeout_seconds` (15) limits each wait on the connection in one try, and
+  `deadline_seconds` (30) limits the whole call to Anthropic: every try, and every wait between
+  tries. A reply that trickles in a byte at a time never reaches a try's timeout, but it can't
+  outlast the deadline. At the deadline the call is stopped and the question fails as
+  `MODEL_UNAVAILABLE`, naming `llm.anthropic.deadline_seconds`.
 
 Anthropic's key isn't in the file. A query reads it from the `ANTHROPIC_API_KEY` environment
 variable, and only when the provider is `anthropic`:

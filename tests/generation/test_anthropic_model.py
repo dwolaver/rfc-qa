@@ -5,10 +5,13 @@ retry tests use the real SDK client over a mock HTTP transport, so that the SDK'
 what is tested, and the tests of the waits use the package's own client against a fake on loopback.
 """
 
+import asyncio
+import dataclasses
 import email.utils
-import gc
+import http.server
 import json
 import socket
+import threading
 import time
 from types import SimpleNamespace
 
@@ -24,11 +27,13 @@ from rfc_qa.generation.anthropic_model import (
     MAX_RETRIES,
     AnthropicModel,
     AnthropicSettings,
+    Tries,
     strict_schema,
 )
 from rfc_qa.provider_text import PLACEHOLDER, redacting
 from scripts import answer_models
-from tests.fake_providers import anthropic_error, anthropic_message, serve_replies
+from tests.fake_providers import AsyncFake, anthropic_error, anthropic_message, serve_replies
+from tests.test_fake_anthropic import get as fake_get
 from tests.test_query import CHUNKS
 
 # The real client function, before the autouse fixture replaces it.
@@ -36,18 +41,25 @@ REAL_CLIENT = anthropic_model._client
 
 KEY = "sk-ant-test-0123456789"
 SETTINGS = AnthropicSettings(
-    model="claude-haiku-5-5", effort="low", timeout_seconds=60, chars_per_token=1.0, max_prompt_tokens=100000
+    model="claude-haiku-5-5",
+    effort="low",
+    timeout_seconds=15,
+    deadline_seconds=30,
+    chars_per_token=1.0,
+    max_prompt_tokens=100000,
 )
 ANSWER = '{"found": true, "answer": "Not found.", "citations": ["P1"]}'
 MESSAGES = build_messages("What does a 404 status code mean?", CHUNKS)
 
 
 class FakeClient:
-    """An SDK client whose one call returns or raises each of ``outcomes`` in turn, recording requests."""
+    """An SDK client whose one call returns or raises each of ``outcomes`` in turn, recording requests.
+    ``built`` holds the async clients put in front of it, one for each call, with what each was given."""
 
     def __init__(self, *outcomes):
         self.outcomes = list(outcomes)
         self.requests = []
+        self.built = []
         self.messages = SimpleNamespace(create=self._create)
 
     def _create(self, **request):
@@ -70,17 +82,18 @@ def _reply(
     )
 
 
-def _model(monkeypatch, *outcomes):
+def _model(monkeypatch, *outcomes, settings=SETTINGS):
     client = FakeClient(*outcomes)
-    built = []
 
-    def fake_client(api_key, timeout_seconds):
-        built.append((api_key, timeout_seconds))
-        return client
+    def fake_client(api_key, timeout_seconds, tries):
+        fake = AsyncFake(client, tries)
+        client.built.append((api_key, timeout_seconds, fake))
+        return fake
 
     monkeypatch.setattr(anthropic_model, "_client", fake_client)
-    model = AnthropicModel(SETTINGS, KEY)
-    assert built == [(KEY, 60)]
+    model = AnthropicModel(settings, KEY)
+    # Building the model, as the readiness check does, makes no client.
+    assert client.built == []
     return model, client
 
 
@@ -133,9 +146,25 @@ def test_messages_other_than_system_then_user_are_refused(monkeypatch):
         model.request(MESSAGES[1:], _ANSWER_SCHEMA, 512)
 
 
-def test_the_real_client_has_the_sdks_two_retries_and_the_timeout():
-    client = REAL_CLIENT(KEY, 60)
-    assert (client.max_retries, client.timeout) == (MAX_RETRIES, 60) == (2, 60)
+def test_each_call_builds_its_own_client_with_the_try_timeout_and_closes_it(monkeypatch):
+    model, client = _model(monkeypatch, _reply(), _reply())
+    model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    model.answer_plain("What is a SYN?", 64)
+    assert [(key, timeout) for key, timeout, _ in client.built] == [(KEY, 15), (KEY, 15)]
+    assert [fake.closed for _, _, fake in client.built] == [True, True]
+
+
+def test_the_client_is_closed_after_an_error(monkeypatch):
+    model, client = _model(monkeypatch, anthropic.APIConnectionError(request=_request()))
+    with pytest.raises(ModelUnavailableError):
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert [fake.closed for _, _, fake in client.built] == [True]
+
+
+def test_the_real_client_is_async_with_the_sdks_two_retries_and_the_timeout():
+    client = REAL_CLIENT(KEY, 15, Tries())
+    assert isinstance(client, anthropic.AsyncAnthropic)
+    assert (client.max_retries, client.timeout) == (MAX_RETRIES, 15) == (2, 15)
 
 
 # --- The reply ---
@@ -227,7 +256,7 @@ def test_a_reply_with_no_text(monkeypatch):
         ),
         (
             lambda: anthropic.APITimeoutError(request=_request()),
-            "Anthropic didn't answer after 3 tries. The last problem: no reply within 60 seconds "
+            "Anthropic didn't answer after 3 tries. The last problem: no reply within 15 seconds "
             "(llm.anthropic.timeout_seconds).",
         ),
         (
@@ -358,13 +387,13 @@ def _over_http(monkeypatch, *responses):
         sent.append(request)
         return queue.pop(0)
 
-    def client(api_key, timeout_seconds):
+    def client(api_key, timeout_seconds, tries):
         transport = httpx2.MockTransport(handle)
-        return anthropic.Anthropic(
+        return anthropic.AsyncAnthropic(
             api_key=api_key,
             max_retries=MAX_RETRIES,
             timeout=timeout_seconds,
-            http_client=httpx2.Client(transport=transport),
+            http_client=httpx2.AsyncClient(transport=transport),
         )
 
     monkeypatch.setattr(anthropic_model, "_client", client)
@@ -407,10 +436,13 @@ def test_a_rejected_key_is_not_retried(monkeypatch):
 
 @pytest.fixture
 def waits(monkeypatch):
-    """The waits the SDK makes between tries, recorded in place of being slept through."""
+    """The waits the SDK's async client makes between tries, recorded in place of being slept through."""
     recorded: list[float] = []
-    clock = SimpleNamespace(sleep=recorded.append, time=time.time, time_ns=time.time_ns)
-    monkeypatch.setattr(_base_client, "time", clock)
+
+    async def sleep(seconds):
+        recorded.append(seconds)
+
+    monkeypatch.setattr(_base_client, "anyio", SimpleNamespace(sleep=sleep))
     return recorded
 
 
@@ -422,18 +454,22 @@ def loopback(monkeypatch):
     monkeypatch.setattr(anthropic_model, "_client", REAL_CLIENT)
     servers = []
 
-    def make(*replies, timeout_seconds=60.0, delay=0.0):
+    def make(*replies, timeout_seconds=60.0, deadline_seconds=120.0, delay=0.0):
+        """``delay`` is how long each reply waits, or a list of the waits in turn."""
         sent = []
 
         def respond(path, body):
             sent.append(body)
-            time.sleep(delay)
+            waits = delay if isinstance(delay, list) else [delay]
+            time.sleep(waits[min(len(sent), len(waits)) - 1])
             return replies[min(len(sent), len(replies)) - 1]
 
         server = serve_replies(respond)
         monkeypatch.setenv("ANTHROPIC_BASE_URL", server.__enter__())
         servers.append(server)
-        settings = AnthropicSettings("claude-haiku-5-5", "low", timeout_seconds, 1.0, 100000)
+        settings = AnthropicSettings(
+            "claude-haiku-5-5", "low", timeout_seconds, deadline_seconds, 1.0, 100000
+        )
         return AnthropicModel(settings, KEY), sent
 
     yield make
@@ -557,11 +593,149 @@ def test_the_hook_leaves_the_request_as_it_was(loopback, waits):
 
 
 def test_the_clients_connections_close_with_it():
-    client = REAL_CLIENT(KEY, 60)
-    connections = client._client
-    del client
-    gc.collect()
-    assert connections.is_closed
+    async def use():
+        async with REAL_CLIENT(KEY, 15, Tries()) as client:
+            connections = client._client
+            assert not connections.is_closed
+        return connections
+
+    assert asyncio.run(use()).is_closed
+
+
+# --- The deadline on the whole call ---
+
+# A deadline short enough for a test, and the settings that carry it.
+SHORT = 0.2
+SHORT_DEADLINE = dataclasses.replace(SETTINGS, deadline_seconds=SHORT)
+
+
+async def _never():
+    await asyncio.sleep(3600)
+
+
+def test_a_call_that_never_answers_fails_at_the_deadline(monkeypatch):
+    model, client = _model(monkeypatch, _never(), settings=SHORT_DEADLINE)
+    start = time.perf_counter()
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert SHORT <= time.perf_counter() - start < SHORT + 1
+    assert str(raised.value) == (
+        "Anthropic didn't answer within 0.2 seconds (llm.anthropic.deadline_seconds), after 1 try."
+    )
+    assert [fake.closed for _, _, fake in client.built] == [True]
+
+
+def test_an_answer_without_the_rfcs_has_the_same_deadline(monkeypatch):
+    model, client = _model(monkeypatch, _never(), settings=SHORT_DEADLINE)
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer_plain("What is a SYN?", 64)
+    assert "within 0.2 seconds (llm.anthropic.deadline_seconds)" in str(raised.value)
+    assert [fake.closed for _, _, fake in client.built] == [True]
+
+
+def test_an_answer_within_the_deadline_is_unaffected(monkeypatch):
+    model, _ = _model(monkeypatch, _reply(), settings=SHORT_DEADLINE)
+    assert model.answer(MESSAGES, _ANSWER_SCHEMA, 512).text == ANSWER
+
+
+def test_no_try_counted_gives_no_number(monkeypatch):
+    model = AnthropicModel(SHORT_DEADLINE, KEY)
+
+    class Silent:
+        """A client that never sends, so no try is counted."""
+
+        messages = SimpleNamespace(create=lambda **request: _never())
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            pass
+
+    monkeypatch.setattr(anthropic_model, "_client", lambda api_key, timeout_seconds, tries: Silent())
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+    assert str(raised.value) == "Anthropic didn't answer within 0.2 seconds (llm.anthropic.deadline_seconds)."
+
+
+def test_a_timeout_raised_inside_the_call_is_not_the_deadline(monkeypatch):
+    """Only the deadline's own TimeoutError is the deadline. Another isn't Anthropic's failure either,
+    so it's raised as it is, as any unknown exception is."""
+    model, _ = _model(monkeypatch, TimeoutError("not the deadline"))
+    with pytest.raises(TimeoutError, match="not the deadline"):
+        model.answer(MESSAGES, _ANSWER_SCHEMA, 512)
+
+
+def test_a_hung_try_is_retried_within_the_deadline(loopback, waits):
+    """The first try gets no reply within its timeout, the second is answered: the real SDK retries."""
+    model, sent = loopback(_answered(), timeout_seconds=0.3, deadline_seconds=10.0, delay=[1.0, 0.0])
+    assert model.answer(MESSAGES, _ANSWER_SCHEMA, 512).text == ANSWER
+    assert len(sent) == 2
+
+
+def test_the_deadline_during_the_second_try_counts_two(loopback, waits):
+    model, _ = loopback(_answered(), timeout_seconds=0.3, deadline_seconds=0.5, delay=2.0)
+    start = time.perf_counter()
+    message = _failed(model)
+    assert time.perf_counter() - start < 1.5
+    assert message == (
+        "Anthropic didn't answer within 0.5 seconds (llm.anthropic.deadline_seconds), after 2 tries."
+    )
+
+
+def test_tries_past_the_deadline_are_never_started(loopback, waits):
+    """Every try hangs: the deadline ends the call before the tries run out, and none starts after."""
+    model, sent = loopback(_answered(), timeout_seconds=0.3, deadline_seconds=0.5, delay=2.0)
+    _failed(model)
+    time.sleep(1.0)
+    assert len(sent) == 2
+
+
+@pytest.fixture
+def fake_anthropic_port(monkeypatch):
+    """The fake Anthropic on a free port in this process, trickling a byte every 0.1 s for 10 s."""
+    from tests import fake_anthropic
+
+    monkeypatch.setattr(fake_anthropic, "_count", 0)
+    monkeypatch.setattr(fake_anthropic, "_in_flight", 0)
+    monkeypatch.setattr(fake_anthropic, "_tries", [])
+    monkeypatch.setattr(fake_anthropic, "TRICKLE_SECONDS", 10.0)
+    monkeypatch.setattr(fake_anthropic, "TRICKLE_INTERVAL", 0.1)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), fake_anthropic.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server.server_address[1]
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_trickling_reply_is_stopped_at_the_deadline_and_its_connection_closed(
+    fake_anthropic_port, monkeypatch
+):
+    """The real SDK against the fake Anthropic on this machine. Each byte comes well within a try's
+    timeout, so only the deadline can end the call. The fake then sees the connection close."""
+    fake = fake_anthropic_port
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{fake}")
+    monkeypatch.setattr(anthropic_model, "_client", REAL_CLIENT)
+    settings = dataclasses.replace(SETTINGS, timeout_seconds=0.5, deadline_seconds=1.0)
+    model = AnthropicModel(settings, KEY)
+    trickling = build_messages("A TRICKLE question", CHUNKS)
+
+    start = time.perf_counter()
+    with pytest.raises(ModelUnavailableError) as raised:
+        model.answer(trickling, _ANSWER_SCHEMA, 512)
+    assert 1.0 <= time.perf_counter() - start < 2.0
+    assert str(raised.value) == (
+        "Anthropic didn't answer within 1 seconds (llm.anthropic.deadline_seconds), after 1 try."
+    )
+    # The fake stops trickling once a write meets the closed connection, a byte or two later.
+    for _ in range(50):
+        if fake_get(fake, "/count") == {"count": 0, "in_flight": 0}:
+            break
+        time.sleep(0.05)
+    assert fake_get(fake, "/count") == {"count": 0, "in_flight": 0}
 
 
 # --- Answers without the RFCs ---

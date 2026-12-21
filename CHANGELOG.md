@@ -24,6 +24,10 @@ All notable changes to this project are recorded here. The format follows
   hand: the project and the only services it keeps on, the spend cap, the registry, the runtime
   account and the key's secret, checking every grant before a push, the deploy, reaching it through
   `gcloud run services proxy`, and why a service pointed at a stand-in never has the real key.
+- `llm.anthropic.deadline_seconds` in `query.toml`, 30 by default: the most the whole call to
+  Anthropic may take, every try and every wait between tries included. When it passes, the call is
+  cancelled, its connection closed, and the question fails as `MODEL_UNAVAILABLE`, naming the
+  setting. It applies to `rfc-serve`, `rfc-query`, scoring and answers without the RFCs alike.
 
 ### Changed
 
@@ -48,6 +52,10 @@ All notable changes to this project are recorded here. The format follows
 - Step 8 of the [roadmap](docs/roadmap.md#step-8-cloud--cd) has a new change 4, a hard deadline on
   a model call, since the first deploy found that a reply that trickles holds a question's slot past
   the 436 s bound. The later changes move up one.
+- **Breaking:** `llm.anthropic.timeout_seconds` is 15 by default, from 60, and limits each try's
+  wait for a connection or data, under the new deadline on the whole call. A `query.toml` without
+  `llm.anthropic.deadline_seconds` is refused: add it. The bound `rfc-serve` states at startup is
+  270 seconds with the packaged settings, from 436: two Ollama calls of 120 s and the 30 s deadline.
 
 ### Removed
 
@@ -59,6 +67,8 @@ All notable changes to this project are recorded here. The format follows
   `GO_LICENSE`.
 - A long `Retry-After` from Anthropic held a question's slot for as long as it asked, however long
   that was, and a failure claimed three tries when fewer were made.
+- A reply from Anthropic that trickled in, a byte at a time within each wait's timeout, held a
+  question's slot for as long as it trickled, past the bound `rfc-serve` states.
 - A question's text could reach the server's output other than as the log's `question`: in a typed
   path or method, a bug's message as the request log, asyncio or uvicorn printed it, a provider's
   error, a search's debug line, or the Anthropic SDK's own log. Unless `--log-questions` is given

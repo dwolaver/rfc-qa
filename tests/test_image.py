@@ -53,6 +53,10 @@ START_SECONDS = 120
 # What the supervisor allows the server after a stop, and the documented stop timeout.
 STOP_SECONDS = 40
 THREADS = re.compile(r"threadpool init, n_threads = (\d+)")
+# The fake Anthropic's trickle, and the packaged deadline on the whole call to Anthropic.
+TRICKLE_INTERVAL = 2
+TRICKLE_SECONDS = 120
+DEADLINE_SECONDS = 30
 # A source's link: the RFC Editor's page for the RFC, and the section or appendix when it has one.
 RFC_LINK = re.compile(r"https://www\.rfc-editor\.org/rfc/rfc(\d+)\.html(#(section|appendix)-[0-9A-Z.]+)?")
 # The licence files Ollama's v0.40.12 archive puts beside its libraries.
@@ -176,6 +180,12 @@ def network() -> Iterator[str]:
         "anthropic",
         "-v",
         f"{FAKE_ANTHROPIC}:/fake_anthropic.py:ro",
+        # A trickle of a byte every 2 s, well within a try's 15 s timeout, for far longer than the
+        # 30 s deadline on the whole call.
+        "-e",
+        f"FAKE_TRICKLE_INTERVAL={TRICKLE_INTERVAL}",
+        "-e",
+        f"FAKE_TRICKLE_SECONDS={TRICKLE_SECONDS}",
         "--entrypoint",
         "python3",
         IMAGE,
@@ -351,6 +361,54 @@ def test_the_log_has_a_line_for_each_question_and_none_from_ollama(network, runn
     assert len(queries) == 3, new
     # The rest are the request lines of the health checks: nothing from Ollama.
     assert all(line.startswith("{") for line in new), new
+
+
+ASK_TIMED = """
+import json, sys, time, urllib.error, urllib.request
+request = urllib.request.Request(
+    f"http://{sys.argv[1]}:8000/api/query",
+    data=json.dumps({"question": sys.argv[2]}).encode(),
+    headers={"Content-Type": "application/json"},
+)
+start = time.monotonic()
+try:
+    with urllib.request.urlopen(request, timeout=90) as response:
+        status, body = response.status, json.load(response)
+except urllib.error.HTTPError as error:
+    status, body = error.code, json.load(error)
+print(json.dumps({"status": status, "body": body, "seconds": time.monotonic() - start}))
+"""
+
+COUNT = (
+    "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8080/count', timeout=5).read().decode())"
+)
+
+
+def test_a_trickling_reply_is_stopped_at_the_deadline(network, running):
+    """The real SDK in the image, against the fake's chunked trickle: the visitor's own 30 s deadline
+    answers first, then Anthropic's deadline ends the call, long before the trickle would."""
+    before = len(running.logs().splitlines())
+    started = time.monotonic()
+    result = client(network, ASK_TIMED, running.name, f"{QUESTION} TRICKLE")
+    reply = json.loads(result.stdout)
+    assert (reply["status"], reply["body"]["error"]["code"]) == (504, "TIMED_OUT"), reply
+    late: list[dict[str, object]] = []
+    while not late and time.monotonic() - started < DEADLINE_SECONDS + 15:
+        new = running.logs().splitlines()[before:]
+        lines = [json.loads(text) for text in new if text.startswith("{")]
+        late = [line for line in lines if line.get("late")]
+        time.sleep(0.5)
+    assert late, running.logs()
+    assert (late[0]["status"], late[0]["error_code"]) == (504, "MODEL_UNAVAILABLE")
+    detail = str(late[0]["error_detail"])
+    assert f"within {DEADLINE_SECONDS} seconds (llm.anthropic.deadline_seconds)" in detail
+    # The fake notices the closed connection at its next byte, and has nothing left in flight.
+    fake = f"{network}-anthropic"
+    deadline = time.monotonic() + 3 * TRICKLE_INTERVAL
+    while json.loads(docker("exec", fake, "python3", "-c", COUNT).stdout)["in_flight"]:
+        assert time.monotonic() < deadline, "the trickling connection wasn't closed"
+        time.sleep(0.5)
+    assert time.monotonic() - started < TRICKLE_SECONDS
 
 
 # --- What runs, and as whom ----------------------------------------------------------------------------

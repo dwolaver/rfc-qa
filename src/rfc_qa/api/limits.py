@@ -36,29 +36,27 @@ RETRY_AFTER_SECONDS = 5
 
 
 def slot_bound_seconds(config: "QueryConfig") -> float:
-    """The longest a question can hold its slot, in seconds, from ``config``'s timeouts and tries.
+    """The longest a question can hold its slot, in seconds, from ``config``'s timeouts and deadline.
 
     A question makes two Ollama calls before the answer model: one lists its models, to check the
     embedding model against the index, and one embeds the question. Then the answer model is asked:
-    Anthropic up to its tries, with the longest wait the client allows between them, or the Ollama
-    answer model once. The bound assumes each call ends within its timeout, which limits each wait
-    on a connection rather than the whole call, and it is ``config``'s: a question reads the
+    Anthropic within its deadline on the whole call, every try and wait included, or the Ollama answer
+    model once. The bound assumes each Ollama call ends within its timeout, which limits each wait on
+    a connection rather than the whole call, and it is ``config``'s: a question reads the
     configuration again, so an edit can lengthen it.
     """
-    from rfc_qa.generation.anthropic_model import MAX_RETRIES, MAX_RETRY_WAIT_SECONDS
     from rfc_qa.query import ANTHROPIC
 
     embedding = 2 * config.ollama.timeout_seconds
     if config.provider != ANTHROPIC:
         return embedding + config.model.timeout_seconds
-    waits = MAX_RETRIES * MAX_RETRY_WAIT_SECONDS
-    return embedding + (MAX_RETRIES + 1) * config.anthropic.timeout_seconds + waits
+    return embedding + config.anthropic.deadline_seconds
 
 
 def bound_line(config: "QueryConfig") -> str:
     """The line rfc-serve writes at startup, stating the bound."""
     return (
-        f"A question holds its slot for at most {slot_bound_seconds(config):g} s, from the timeouts, "
-        "tries and retry waits configured at startup, if each call ends within its timeout. A timeout "
-        "limits each wait on a connection, so a trickling reply can take longer."
+        f"A question holds its slot for at most {slot_bound_seconds(config):g} s, from the timeouts and "
+        "deadline configured at startup, if each Ollama call ends within its timeout. A timeout limits "
+        "each wait on a connection, so a trickling reply from Ollama can take longer."
     )

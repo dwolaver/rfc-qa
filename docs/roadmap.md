@@ -372,7 +372,10 @@ Its changes are in this order, because each depends on the ones before it:
    holds a question's slot for as long as it trickles, because the SDK's timeout limits each wait
    on the connection, not the call. On Cloud Run, with the instance idle, a reply trickled over
    600 s held its slot for 624 s, past the 436 s bound the server states. The fix bounds the whole
-   call, so that every slot is freed within a known time before the link is public.
+   call, so that every slot is freed within a known time before the link is public. Done:
+   `llm.anthropic.deadline_seconds`, 30 s, covers every try and wait, each try's timeout is 15 s,
+   and the bound is 270 s. Ollama's calls keep their timeouts, as the public service answers
+   through Anthropic.
 5. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
    the alerts.
 6. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
