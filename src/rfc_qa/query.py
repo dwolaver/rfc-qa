@@ -259,6 +259,9 @@ def load_query_config(path: paths.ConfigFile) -> QueryConfig:
             timeout_seconds=_positive_number(
                 anthropic.get("timeout_seconds"), "llm.anthropic.timeout_seconds"
             ),
+            deadline_seconds=_positive_number(
+                anthropic.get("deadline_seconds"), "llm.anthropic.deadline_seconds"
+            ),
             chars_per_token=_positive_number(
                 anthropic.get("chars_per_token"), "llm.anthropic.chars_per_token"
             ),

@@ -346,8 +346,9 @@ A question the visitor stops waiting for, at the 30-second deadline, keeps its s
 model call ends. On Cloud Run that work goes on while the instance has no request: tries and retry
 waits came on time, so a call that hangs freed its slot after 182 seconds, three tries of 60. But
 the SDK's timeout limits each wait for data, not the whole call. A reply that trickles a byte every
-20 seconds held the slot for 624 seconds, past the 436-second bound the server logs at startup.
-Until a hard deadline on the call lands, one trickling reply can keep the server busy for that long.
+20 seconds held the slot for 624 seconds, past the 436-second bound the server then logged at
+startup. So the call to Anthropic now has a deadline of its own, 30 seconds for the whole call, and
+the bound is 270 seconds.
 
 Cloud Run's front end holds back a response with a `Content-Length` until it's complete, and passes
 a chunked one on as it comes.

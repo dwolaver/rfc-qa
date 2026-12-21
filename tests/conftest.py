@@ -46,7 +46,7 @@ def _no_anthropic_client(monkeypatch):
     """Fail any test that would build the real Anthropic client. A test that answers through
     Anthropic replaces ``anthropic_model._client`` with a fake."""
 
-    def refuse(api_key, timeout_seconds):
+    def refuse(api_key, timeout_seconds, tries):
         raise AssertionError("A test tried to build the real Anthropic client.")
 
     monkeypatch.setattr(anthropic_model, "_client", refuse)
@@ -174,7 +174,8 @@ def query_config(
             "anthropic": {
                 "model": "claude-haiku-5-5",
                 "effort": "low",
-                "timeout_seconds": 60,
+                "timeout_seconds": 15,
+                "deadline_seconds": 30,
                 "chars_per_token": 1.0,
                 "max_prompt_tokens": 100000,
             },

@@ -488,26 +488,40 @@ def _packaged_config():
 def test_the_bound_for_the_packaged_configuration():
     config = _packaged_config()
     assert config.provider == "anthropic"
-    expected = 2 * config.ollama.timeout_seconds + 3 * config.anthropic.timeout_seconds + 2 * 8
-    assert limits.slot_bound_seconds(config) == expected == 436
+    expected = 2 * config.ollama.timeout_seconds + config.anthropic.deadline_seconds
+    assert limits.slot_bound_seconds(config) == expected == 270
 
 
-def test_the_bound_follows_the_answer_models_timeout():
+def test_the_bound_follows_the_anthropic_deadline():
     config = _packaged_config()
     halved = dataclasses.replace(
         config,
-        anthropic=dataclasses.replace(config.anthropic, timeout_seconds=config.anthropic.timeout_seconds / 2),
+        anthropic=dataclasses.replace(
+            config.anthropic, deadline_seconds=config.anthropic.deadline_seconds / 2
+        ),
     )
     lower = limits.slot_bound_seconds(config) - limits.slot_bound_seconds(halved)
-    assert lower == 3 * config.anthropic.timeout_seconds / 2
+    assert lower == config.anthropic.deadline_seconds / 2
+
+
+def test_the_bound_ignores_the_try_timeout_under_the_deadline():
+    config = _packaged_config()
+    longer = dataclasses.replace(config, anthropic=dataclasses.replace(config.anthropic, timeout_seconds=600))
+    assert limits.slot_bound_seconds(longer) == limits.slot_bound_seconds(config)
+
+
+def test_the_bound_when_ollama_answers():
+    config = dataclasses.replace(_packaged_config(), provider="ollama")
+    expected = 2 * config.ollama.timeout_seconds + config.model.timeout_seconds
+    assert limits.slot_bound_seconds(config) == expected
 
 
 def test_the_bound_line_states_its_conditions():
     line = limits.bound_line(_packaged_config())
     assert line == (
-        "A question holds its slot for at most 436 s, from the timeouts, tries and retry waits configured "
-        "at startup, if each call ends within its timeout. A timeout limits each wait on a connection, so "
-        "a trickling reply can take longer."
+        "A question holds its slot for at most 270 s, from the timeouts and deadline configured at "
+        "startup, if each Ollama call ends within its timeout. A timeout limits each wait on a "
+        "connection, so a trickling reply from Ollama can take longer."
     )
 
 
@@ -522,8 +536,11 @@ def test_a_long_wait_asked_frees_the_slot_at_once(make_client, site, tmp_path, m
     from anthropic import _base_client
 
     waits: list[float] = []
-    clock = types.SimpleNamespace(sleep=waits.append, time=time.time, time_ns=time.time_ns)
-    monkeypatch.setattr(_base_client, "time", clock)
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(_base_client, "anyio", types.SimpleNamespace(sleep=sleep))
     monkeypatch.setattr(anthropic_model, "_client", REAL_CLIENT)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-tests")
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
@@ -544,6 +561,41 @@ def test_a_long_wait_asked_frees_the_slot_at_once(make_client, site, tmp_path, m
     assert (len(sent), waits) == (2, [])
     for line in request_log():
         assert "after 1 try. It asked for a wait of 120 seconds" in line["error_detail"]
+
+
+def test_the_anthropic_deadline_frees_the_slot_from_the_worker_thread(
+    make_client, site, tmp_path, monkeypatch, request_log
+):
+    """A call that never answers, through the API's worker thread: the visitor gets the 504 at its own
+    deadline, the slot stays taken until Anthropic's deadline ends the call, and is then free."""
+    from tests.fake_providers import AsyncFake
+
+    async def never(**request: Any) -> None:
+        await asyncio.sleep(3600)
+
+    hung = types.SimpleNamespace(messages=types.SimpleNamespace(create=never))
+    monkeypatch.setattr(anthropic_model, "_client", lambda api_key, timeout, tries: AsyncFake(hung, tries))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-key-for-tests")
+    config = tmp_path / "anthropic"
+    config.mkdir()
+    settings = query_config(provider="anthropic")
+    settings["llm"]["anthropic"]["deadline_seconds"] = 1.0
+    write_toml(config / "query.toml", settings)
+    client = make_client(config_dir=str(config), answer_model=None, max_in_flight=1, timeout_seconds=0.2)
+
+    start = time.monotonic()
+    assert error_of(ask(client, QUESTION))[:2] == (504, "TIMED_OUT")
+    # The work goes on in its thread, holding the one slot, while /health answers at once.
+    assert error_of(ask(client, OTHER_QUESTION))[:2] == (503, "BUSY")
+    assert client.get("/health").status_code == 200
+    while error_of(ask(client, OTHER_QUESTION))[:2] == (503, "BUSY"):
+        assert time.monotonic() - start < 3.0, "the slot wasn't freed at the deadline"
+        time.sleep(0.05)
+    assert time.monotonic() - start >= 1.0
+    late = [line for line in request_log() if line.get("late")]
+    assert len(late) == 1
+    assert late[0]["error_code"] == "MODEL_UNAVAILABLE"
+    assert "within 1 seconds (llm.anthropic.deadline_seconds), after 1 try" in late[0]["error_detail"]
 
 
 # --- Invalid questions (task 2.4) ---
@@ -689,23 +741,20 @@ def test_not_ready_without_the_anthropic_key(make_client, tmp_path):
 
 
 def test_ready_with_the_anthropic_key_sends_nothing(make_client, tmp_path, monkeypatch):
-    sent = []
+    """The check builds the model, to check the key, but no client, so nothing is sent or left open."""
+    built = []
 
-    class FakeMessages:
-        def create(self, **request):
-            sent.append(request)
+    def fake_client(*given: Any) -> None:
+        built.append(given)
 
-    class FakeClient:
-        messages = FakeMessages()
-
-    monkeypatch.setattr(anthropic_model, "_client", lambda api_key, timeout_seconds: FakeClient())
+    monkeypatch.setattr(anthropic_model, "_client", fake_client)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     config = tmp_path / "anthropic"
     config.mkdir()
     write_toml(config / "query.toml", query_config(provider="anthropic"))
     status, checks = readiness(make_client(config_dir=str(config), answer_model=None))
     assert (status, checks["answer_model"]) == (200, "ok")
-    assert sent == []
+    assert built == []
 
 
 def test_ollama_answer_model_checked_in_ollama(make_client, fake_ollama):

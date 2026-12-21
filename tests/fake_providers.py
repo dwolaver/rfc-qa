@@ -1,8 +1,10 @@
 """A provider's HTTP API on loopback, so that tests can run the real clients without a paid call."""
 
 import http.server
+import inspect
 import json
 import threading
+import types
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -66,3 +68,28 @@ def anthropic_message(text: str) -> dict[str, object]:
 def anthropic_error(message: str, kind: str = "rate_limit_error") -> dict[str, object]:
     """An error body of Anthropic's API."""
     return {"type": "error", "error": {"type": kind, "message": message}}
+
+
+class AsyncFake:
+    """The SDK's async Anthropic client, in front of ``client``, whose ``messages.create`` returns or
+    raises at once. ``create`` may instead return an awaitable, such as a sleep that never ends, which
+    is awaited as the real call would be. Each call counts as one try in ``tries``, and ``closed`` says
+    whether the client was closed, as leaving ``async with`` closes the SDK's."""
+
+    def __init__(self, client: Any, tries: Any = None) -> None:
+        self.client = client
+        self.tries = tries
+        self.closed = False
+        self.messages = types.SimpleNamespace(create=self._create)
+
+    async def _create(self, **request: Any) -> Any:
+        if self.tries is not None:
+            self.tries.sent += 1
+        outcome = self.client.messages.create(**request)
+        return await outcome if inspect.isawaitable(outcome) else outcome
+
+    async def __aenter__(self) -> "AsyncFake":
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        self.closed = True

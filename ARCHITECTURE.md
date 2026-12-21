@@ -339,7 +339,7 @@ sequenceDiagram
         Q->>G: generate_answer(question, chunks, settings, answer_model)
         G->>G: build_messages labels passages P1 to Pn
         alt provider anthropic
-            G->>A: messages.create, thinking off, effort, json_schema output (up to 2 retries, waits up to 8 s)
+            G->>A: messages.create, thinking off, effort, json_schema output (up to 2 retries, waits up to 8 s, all within a 30 s deadline)
             A-->>G: found, answer, citations, token counts
         else provider ollama
             G->>O: POST /api/chat with JSON schema format
@@ -413,9 +413,11 @@ sequenceDiagram
    - The Anthropic step, described under `rfc_qa.generation.anthropic_model`, sends one
      `messages.create` with thinking off, the configured effort, no temperature and the schema as
      strict `json_schema` output. The SDK retries a timeout, a dropped connection, 408, 409, 429 and
-     5xx up to twice, but not when Anthropic asks for a wait of more than 8 seconds. A rejected key,
-     an unknown model, or a failure still there after the retries raises `ModelUnavailableError`,
-     which returns `MODEL_UNAVAILABLE`. An answer cut off at `max_tokens`, a `refusal` or a reply
+     5xx up to twice, but not when Anthropic asks for a wait of more than 8 seconds. The whole call,
+     tries and waits included, runs under `llm.anthropic.deadline_seconds` (30 s) and is cancelled
+     when it passes, which closes its connection. A rejected key, an unknown model, the deadline, or
+     a failure still there after the retries raises `ModelUnavailableError`, which returns
+     `MODEL_UNAVAILABLE`. An answer cut off at `max_tokens`, a `refusal` or a reply
      with no text raises `ModelResponseError`, which returns `MODEL_INVALID_RESPONSE`. The key is
      never in a message or a log record.
    - The Ollama step posts one non-streaming request to `<base_url>/api/chat` with `temperature` 0,
@@ -1614,7 +1616,8 @@ always `index.db` in the data directory, and Anthropic's key is only ever read f
 | `llm.max_answer_tokens` | integer | 512 | Positive; the answer limit for either provider, sent as Anthropic's `max_tokens` or Ollama's `num_predict` |
 | `llm.anthropic.model` | string | `claude-haiku-5-5` | Non-empty; Anthropic's model ID |
 | `llm.anthropic.effort` | string | `low` | `low`, `medium` or `high`, the levels at which Haiku 5.5 accepts thinking off; sent as `output_config.effort` |
-| `llm.anthropic.timeout_seconds` | number | 60 | Positive; timeout for each try |
+| `llm.anthropic.timeout_seconds` | number | 15 | Positive; each try's limit on a wait for a connection or data, which a reply that trickles in never reaches |
+| `llm.anthropic.deadline_seconds` | number | 30 | Positive; the limit on the whole call, every try and every wait between tries included; when it passes the call is cancelled and fails as `MODEL_UNAVAILABLE` |
 | `llm.anthropic.chars_per_token` | number | 1.0 | Positive; a bound, not a measurement: each passage counts as `ceil(max_chunk_chars / chars_per_token)` tokens in the budget check |
 | `llm.anthropic.max_prompt_tokens` | integer | 100000 | Positive; the budget's limit, where Haiku 5.5's input price rises |
 | `llm.ollama.model` | string | `llama3.2` | Non-empty; Ollama model name |
@@ -1963,16 +1966,23 @@ The one retrieval that `query()`, `rfc-search` and the scoring scripts share.
 
 The `AnswerModel` for `llm.provider = "anthropic"`. It imports the `anthropic` SDK only when it builds
 a client, because the SDK takes over a second to import, so `rfc-search` and an Ollama-configured
-query never load it.
+query never load it. Each call runs on the SDK's async client in an event loop of its own, under a
+deadline on the whole call.
 
 - `AnthropicSettings` (frozen dataclass): `[llm.anthropic]`: `model: str`, `effort: str`,
-  `timeout_seconds: float`, `chars_per_token: float` and `max_prompt_tokens: int`.
-- `AnthropicModel(settings, api_key)`: builds the client through one private function, the only way
-  to Anthropic, which tests replace, with `max_retries=MAX_RETRIES` (2), the configured timeout, and
-  the SDK's default connections with a response hook: an error that asks for a wait of more than
-  `MAX_RETRY_WAIT_SECONDS` (8.0) gets `x-should-retry: false`, which the SDK obeys. Those
-  connections are closed when the client is garbage collected, since the SDK closes only those it
-  made itself. `request(messages, schema, max_tokens) -> dict` gives the keyword arguments of a
+  `timeout_seconds: float`, `deadline_seconds: float`, `chars_per_token: float` and
+  `max_prompt_tokens: int`.
+- `Tries`: how many requests one call has sent, in `sent`, counted by the client's request hook.
+- `AnthropicModel(settings, api_key)`: holds the settings and key, and builds no client, so the
+  readiness check, which builds the model to check the key, makes none. Each call builds its own
+  `AsyncAnthropic` client inside `asyncio.run()`, through one private function, the only way to
+  Anthropic, which tests replace, with `max_retries=MAX_RETRIES` (2), the configured timeout, and the
+  SDK's default async connections with two hooks: one counts each request in a `Tries`, and one
+  gives an error that asks for a wait of more than `MAX_RETRY_WAIT_SECONDS` (8.0)
+  `x-should-retry: false`, which the SDK obeys. The client is opened with `async with`, which closes
+  its connections however the call ends. The call itself runs inside `asyncio.timeout_at()`, at
+  `deadline_seconds` after the call started, building the client included, which cancels it, tries
+  and waits included, when the deadline passes; the client's close is outside it. `request(messages, schema, max_tokens) -> dict` gives the keyword arguments of a
   query's one `messages.create` call: the model, `max_tokens`, the system prompt, the user message,
   `thinking: {type: disabled}` and `output_config` with the effort and the strict answer schema as
   `json_schema`, with no temperature. It is the request `scripts/answer_models.py` sent
@@ -1988,8 +1998,9 @@ query never load it.
   A 401 or 403 raises `ModelUnavailableError` naming `ANTHROPIC_API_KEY`; a 404, or a 400 whose
   message names the model, names the model; a timeout, a dropped connection, 408, 409, 429 or 5xx,
   after the SDK's retries, says it didn't answer, after how many tries it really made, and the wait
-  Anthropic asked for when that was too long; any other status says
-  the request was refused. Each is raised `from None`, so the SDK's exception and its request aren't
+  Anthropic asked for when that was too long; the deadline says Anthropic didn't answer within
+  `deadline_seconds` (`llm.anthropic.deadline_seconds`), after the tries counted, or no number when
+  none was sent; any other status says the request was refused. Each is raised `from None`, so the SDK's exception and its request aren't
   chained, and each provider message is passed through `provider_text` with the key as its secret.
 - `wait_asked(headers) -> float`: the longest wait a reply's `retry-after-ms` or `Retry-After` asks
   for, in seconds, 0 for none, and infinity for a date too large to convert.
@@ -2082,10 +2093,10 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
   (30.0), `DEFAULT_MAX_IN_FLIGHT` (8), `MAX_IN_FLIGHT_LIMIT` (32), `RETRY_AFTER_SECONDS` (5),
   `DEFAULT_MEMORY_ANSWERS` (0), `MEMORY_TTL_SECONDS` (900.0) and `MEMORY_MAX_REMEMBERED` (1,000).
 - `slot_bound_seconds(config) -> float`: the longest a question can hold its slot under a
-  `QueryConfig`: two Ollama calls, then the answer model's tries and a wait of
-  `MAX_RETRY_WAIT_SECONDS` before each retry: 436 seconds with the packaged settings. It holds if
-  each call ends within its timeout, which limits each wait on a connection rather than the whole
-  call, and for the configuration read at startup.
+  `QueryConfig`: two Ollama calls, then Anthropic's deadline on the whole call, or the Ollama answer
+  model's timeout: 270 seconds with the packaged settings. It holds if each Ollama call ends within
+  its timeout, which limits each wait on a connection rather than the whole call, and for the
+  configuration read at startup.
 - `bound_line(config) -> str`: the startup line stating it, with that condition.
 
 ### `rfc_qa.api.command`
@@ -2588,7 +2599,7 @@ hash. Exits 1, writing nothing, if a check fails. It isn't in the image.
 | A question the passages answer only in part is answered in part, with the part they don't answer said in the answer's prose. The prompt asks for it, and neither the answer schema nor `QueryResponse` has a field for it | Haiku 5.5 declined such questions whenever the missing part was their main point. With the new prompt, 14 of 16 `partial` questions state their gap, against 10, chosen by a bar fixed beforehand over three runs per setting, with out-of-corpus declines and key facts as guards. Prose changes nothing for callers, and the judge already scores it | Callers don't need the unanswered part apart from the answer, and the prompt, measured only on `claude-haiku-5-5`, works the same way for the Ollama model. The partial rule doesn't ask for citations, and Haiku cites partial answers anyway, so none is rejected | New | - | [answer-partial-questions design](openspec/changes/archive/2026-12-14-answer-partial-questions/design.md) |
 | `rfc-serve`'s API calls `query()` unchanged, and sends a failure as a status, the error code's name and one fixed message per code, with `query()`'s detailed message only in the request log under the request's ID | One code path answers the commands, the library and the API, so the scores describe what a visitor gets. A detailed message can name paths, configuration and a provider's reply | `QueryResponse` keeps carrying everything a page needs, and a fixed message per code is enough for a visitor to act on | Review needed: an optional route now calls the model without `query()` | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | The API is built on FastAPI and served by uvicorn, both in an optional `api` extra; `rfc-serve` is installed either way and imports them only when it runs | FastAPI validates requests and publishes the OpenAPI schema from the same Pydantic models, and Pydantic already comes with `anthropic`. The extra keeps a plain install, and the other commands, free of a web server | The web UI and Docker steps install the extra, and FastAPI's default pool of 40 worker threads stays larger than the 32 questions `rfc-serve` allows at once | Review needed: `GET /api/corpus` now reads the index in a worker thread without a slot, so corpus reads, which have no cap, share the threads beyond the 32 slots with the readiness checks | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
-| Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | Review needed: a `Retry-After` over 8 s is no longer waited, so the bound no longer assumes short waits and is now 436 s; it still assumes each call ends within its timeout, which a trickling reply can outlast | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
+| Every question has a deadline, 30 s by default, and takes one of a fixed number of slots, 8 by default, with no queue; a question that times out keeps its slot until its thread finishes, and `rfc-serve` states the longest that can take at startup | A thread can't be cancelled, so freeing the slot at the deadline would let hung work pile up without limit. Turning a question away at once keeps every request short while a dependency hangs | Each call's configured timeout bounds it, and Anthropic asks for short waits between tries, since the SDK obeys `Retry-After` with no cap. The bound is 421.5 s with the packaged settings | Review needed: a `Retry-After` over 8 s is no longer waited, so the bound no longer assumes short waits and is now 436 s; it still assumes each call ends within its timeout, which a trickling reply can outlast; and since bound-model-call, Anthropic's whole call has a deadline, so the bound is 270 s and assumes only that each Ollama call ends within its timeout | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | The request log records each visitor's question as typed, with its length, outcome and timings | Reading the first logs needs the questions, while only the owner runs the server | The server isn't public; to be decided again before step 8's public link | Superseded by [harden-server](openspec/changes/archive/2026-12-18-harden-server/design.md) | - | [add-http-api design](openspec/changes/archive/2026-12-15-add-http-api/design.md) |
 | `rfc-serve` logs no question's text unless started with `--log-questions`: a question's length, placeholders for a typed path or method, a bug as types and frames, and a provider's message cut to 300 characters with an exact quote of the question replaced | A public link's log would otherwise keep what visitors type, and the path, the method, bug messages and debug logs carried it to the output besides the question field. A provider's message is kept, since only it tells a spent budget from a bad request | No provider's error paraphrases or quotes part of a question, abuse can be handled from volume and cost without its content, and bugs can be found from types and frames | New | - | [harden-server design](openspec/changes/archive/2026-12-18-harden-server/design.md) |
 | A baseline is three answer runs reported by their medians, with retrieval scored once and checked against each run's ranks, and only the judge's `contradicted` verdicts checked by hand; it is compared with the previous baseline on the questions and facts both golden sets share, worked out by `scripts/compare_baselines.py` from committed files | Haiku's run-to-run variation, about 10% of facts stated, needs more than one run, and three is the least that gives a median. The audit found the judge's bias in `contradicted` verdicts, and calibration measured the rest; a full sheet would be about 245 entries a run against 4 to 7 contradicted facts. Every figure can be checked by running one command | Retrieval stays deterministic for a given index and embedding model, the judge's `stated` and `missing` verdicts on Haiku's answers stay as reliable as calibration on `llama3.2`'s answers measured, and three runs aren't too noisy to compare | New | - | [record-baseline-v0-5-0 design](openspec/changes/archive/2026-12-14-record-baseline-v0-5-0/design.md) |
@@ -2603,6 +2614,7 @@ hash. Exits 1, writing nothing, if a check fails. It isn't in the image.
 | The image ships each RFC its index holds, whole and unmodified as the RFC Editor publishes it, from a named build context, checked against SHA-256s in `docker/rfcs.sha256` and against the index's RFCs | The index holds every line of each RFC without its copyright notice and authors. A whole, unmodified RFC carries both, and is the copy the IETF's terms allow with no further condition. Storing the notices in the index instead would change it and its hash, and need notices parsed from first pages that vary by era. Only hashes are committed, so no RFC text enters the public repository | The RFC Editor's plain text stays the form ingestion downloads, and the corpus changes only with a new listed index | New | - | [credit-rfc-text design](openspec/changes/archive/2026-12-17-credit-rfc-text/design.md) |
 | The image is private, inside the owner's boundary: only registries and buckets in the owner's accounts, read only by the owner, the deploy workflow, the runtimes and those registries' and runtimes' service agents, with no copy to anyone else until GPL and LGPL source can go with it. It carries the licence and notice files of what's compiled in and the header notices one recorded review found, and its tests fail when a reviewed part moves | A push inside that boundary is treated as not distributing the image, so it needs no source beside it. The service agents can't be left out, as Cloud Run pulls with one. The notices ship anyway, and only as far as the review went, since a committed scanner would need a long allowlist | Treating that push as not distribution is a reading and not a certainty. Nobody else needs a copy, the providers' agents stay as narrow as they are, and the review missed nothing that matters | New | - | [settle-terms design](openspec/changes/archive/2026-12-18-settle-terms/design.md) |
 | The service runs on Google Cloud Run in a Google Cloud project of its own, with only the services it needs turned on, from an image built outside Google Cloud, and stays private by IAM, reached through `gcloud run services proxy`, until the public deploy | Every service turned on can bring a service agent, and only the registry's and the runtime's agents may read the image, so Cloud Build and Container Scanning stay off and a new project's defaults are turned off. IAM keeps the service private without a VPC network, and the proxy lets the owner use the page | Cloud Run's front end, its spend cap and its default grants behave as change 3 measured them, and the organization keeps the Compute Engine default account from getting Editor | New | - | [first-private-deploy design](openspec/changes/archive/2026-12-21-first-private-deploy/design.md) |
+| The call to Anthropic has a deadline on the whole call, `llm.anthropic.deadline_seconds` (30 s), every try and wait included, timed from the call's start, enforced by running it on the SDK's async client inside `asyncio.timeout_at`, in an event loop of its own in the worker thread; each try's timeout is 15 s | The SDK's timeout limits each wait on a connection, so a reply that trickled a byte every 20 s held a slot for 624 s on Cloud Run, past the stated bound. Cancelling an async call closes its connection on any platform, which a watchdog closing a socket from another thread doesn't, and the deadline belongs to the model, so the server, the CLI and the evaluations share it | Cancelling the SDK's async call closes its connection, and a 15 s try and 30 s call are long enough for Haiku's answers, the slowest on record 5.5 s | New | - | [bound-model-call design](openspec/changes/archive/2026-12-21-bound-model-call/design.md) |
 
 ---
 

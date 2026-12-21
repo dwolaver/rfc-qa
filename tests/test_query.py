@@ -21,6 +21,7 @@ from rfc_qa.query import QueryErrorCode, QueryResponse, Timings, load_query_conf
 from rfc_qa.query import query as run_query
 from rfc_qa.retrieval import retriever
 from tests.conftest import build_vector_index, split_stderr, write_toml
+from tests.fake_providers import AsyncFake
 
 # Ollama answers, so that most tests need no key. The Anthropic tests set the provider themselves.
 CONFIG = {
@@ -32,7 +33,8 @@ CONFIG = {
         "anthropic": {
             "model": "claude-haiku-5-5",
             "effort": "low",
-            "timeout_seconds": 60,
+            "timeout_seconds": 15,
+            "deadline_seconds": 30,
             "chars_per_token": 1.0,
             "max_prompt_tokens": 100000,
         },
@@ -271,6 +273,11 @@ def test_data_dir_argument_over_environment(tmp_path, monkeypatch):
         ({"llm__anthropic__model": ""}, "llm.anthropic.model"),
         ({"llm__anthropic__effort": "max"}, "llm.anthropic.effort"),
         ({"llm__anthropic__timeout_seconds": 0}, "llm.anthropic.timeout_seconds"),
+        ({"llm__anthropic__deadline_seconds": _MISSING}, "llm.anthropic.deadline_seconds"),
+        ({"llm__anthropic__deadline_seconds": 0}, "llm.anthropic.deadline_seconds"),
+        ({"llm__anthropic__deadline_seconds": -30}, "llm.anthropic.deadline_seconds"),
+        ({"llm__anthropic__deadline_seconds": float("inf")}, "llm.anthropic.deadline_seconds"),
+        ({"llm__anthropic__deadline_seconds": "30"}, "llm.anthropic.deadline_seconds"),
         ({"llm__anthropic__chars_per_token": -1.0}, "llm.anthropic.chars_per_token"),
         ({"llm__anthropic__max_prompt_tokens": 1.5}, "llm.anthropic.max_prompt_tokens"),
         ({"llm__anthropic": _MISSING}, "llm.anthropic"),
@@ -293,6 +300,12 @@ def test_anthropic_by_default_from_the_scenario():
     config = load_query_config(paths.packaged_config_dir() / "query.toml")
     assert config.provider == "anthropic"
     assert config.embedding_service == embedding.EmbeddingService("http://localhost:11434", 120)
+
+
+def test_packaged_deadline_and_try_timeout():
+    """The packaged configuration gives the whole call 30 seconds, and each try 15."""
+    config = load_query_config(paths.packaged_config_dir() / "query.toml")
+    assert (config.anthropic.deadline_seconds, config.anthropic.timeout_seconds) == (30, 15)
 
 
 def test_unknown_provider_from_the_scenario(tmp_path, monkeypatch):
@@ -1094,10 +1107,10 @@ def anthropic_setup(tmp_path, monkeypatch, data_dir):
         client = None
         built: ClassVar[list[tuple[str, float]]] = []
 
-    def fake_client(api_key, timeout_seconds):
+    def fake_client(api_key, timeout_seconds, tries):
         Setup.built.append((api_key, timeout_seconds))
         Setup.client = _FakeAnthropic(Setup.outcome)
-        return Setup.client
+        return AsyncFake(Setup.client, tries)
 
     Setup.built = []
     monkeypatch.setattr(anthropic_model, "_client", fake_client)
@@ -1120,7 +1133,7 @@ def test_default_answer_from_the_scenario(anthropic_setup):
     response = run_query("What does a 404 status code mean?")
     assert (response.success, response.found, response.answer) == (True, True, "Not found means 404.")
     assert [citation.chunk_id for citation in response.citations] == [CHUNKS[0].chunk_id]
-    assert anthropic_setup.built == [(ANTHROPIC_KEY, 60)]
+    assert anthropic_setup.built == [(ANTHROPIC_KEY, 15)]
     (request,) = anthropic_setup.client.requests
     assert request["model"] == "claude-haiku-5-5"
     assert request["thinking"] == {"type": "disabled"}
@@ -1132,7 +1145,7 @@ def test_default_answer_from_the_scenario(anthropic_setup):
 def test_the_packaged_configuration_answers_through_anthropic(anthropic_setup, monkeypatch):
     monkeypatch.delenv(paths.CONFIG_DIR_ENV)
     assert run_query("What does a 404 status code mean?").success is True
-    assert anthropic_setup.built == [(ANTHROPIC_KEY, 60)]
+    assert anthropic_setup.built == [(ANTHROPIC_KEY, 15)]
 
 
 def test_ollama_chosen_from_the_scenario(setup, monkeypatch):

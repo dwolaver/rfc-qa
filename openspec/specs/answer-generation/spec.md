@@ -370,9 +370,9 @@ error message, a log record or an object's printed form; a message that would co
 
 When Anthropic's API replies that it is rate-limited, overloaded or has a server error, or doesn't
 reply within the configured timeout, or can't be reached, the service SHALL ask again up to two more
-times, waiting longer each time, or as long as the API asks where that is at most 8 seconds. When
-the tries run out, or the API asks for a longer wait, the query SHALL fail with the model
-unavailable error code.
+times, waiting longer each time, or as long as the API asks where that is at most 8 seconds, as long
+as the deadline on the whole call allows. When the tries run out, or the API asks for a longer wait,
+the query SHALL fail with the model unavailable error code.
 
 #### Scenario: Overloaded once
 
@@ -398,6 +398,54 @@ unavailable error code.
 
 - **WHEN** the wait the API gives isn't a number or a date
 - **THEN** the service retries after its own wait of at most 8 seconds
+
+#### Scenario: Wait cut short by the deadline
+
+- **WHEN** a retry's wait would end after the deadline
+- **THEN** the query fails at the deadline with the model unavailable error code, without asking again
+
+### Requirement: Bound the whole call to Anthropic's API
+
+When the provider is `anthropic`, the service SHALL stop asking Anthropic's API once the configured
+deadline, `llm.anthropic.deadline_seconds`, has passed since the call began, whether it is waiting
+for a reply, reading one, or waiting between tries. It SHALL then close the connection and fail the
+query with the model unavailable error code, naming the setting. The packaged configuration SHALL
+set the deadline to 30 seconds and each try's timeout to 15 seconds.
+
+#### Scenario: Trickling reply
+
+- **WHEN** Anthropic's API sends a reply one byte every 20 seconds, so that no single wait reaches the try's timeout
+- **THEN** the query fails with the model unavailable error code at the deadline, and the message names `llm.anthropic.deadline_seconds` and its value
+
+#### Scenario: Hung connection retried within the deadline
+
+- **WHEN** the first try gets no reply and the second is answered at once
+- **THEN** the first try ends at its 15-second timeout, and the query succeeds with the second try's answer, before the deadline
+
+#### Scenario: Tries that would run past the deadline
+
+- **WHEN** every try gets no reply
+- **THEN** the query fails at the deadline with the model unavailable error code, and no try is started after it
+
+#### Scenario: Tries counted at the deadline
+
+- **WHEN** the deadline passes during the second try
+- **THEN** the message says 2 tries, or gives no number
+
+#### Scenario: Answer without the RFCs
+
+- **WHEN** an answer without the RFCs is asked of Anthropic and its reply trickles
+- **THEN** it fails with the model unavailable error code at the same deadline
+
+#### Scenario: Prompt answer unaffected
+
+- **WHEN** Anthropic's API answers within the deadline
+- **THEN** the query succeeds, as it would with no deadline
+
+#### Scenario: Deadline missing or out of range
+
+- **WHEN** `llm.anthropic.deadline_seconds` is missing, 0, negative, infinite or not a number
+- **THEN** the response is a failure with the configuration error code, naming `llm.anthropic.deadline_seconds`, and the model is not called
 
 ### Requirement: Report a cut-off or declined answer
 

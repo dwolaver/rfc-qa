@@ -35,6 +35,7 @@ from scripts.score_answers import (
 )
 from scripts.score_retrieval import SEARCH_DEPTH, Label, Question, Score
 from tests.conftest import TEST_SERVICE, build_vector_index, query_config, write_toml
+from tests.fake_providers import AsyncFake
 from tests.scripts.test_answer_models import (
     GOOGLE,
     KEY,
@@ -926,25 +927,25 @@ def configured(run, monkeypatch, tmp_path):
     Configured.outcomes = [_anthropic_reply(GOOD, model="claude-haiku-5-5") for _ in range(4)]
     Configured.clients = []
 
-    def fake_client(api_key, timeout_seconds):
-        assert (api_key, timeout_seconds) == (KEY, 60)
+    def fake_client(api_key, timeout_seconds, tries):
+        assert (api_key, timeout_seconds) == (KEY, 15)
         client = FakeClient(Configured.outcomes)
         Configured.clients.append(client)
-        return client
+        return AsyncFake(client, tries)
 
     monkeypatch.setattr(anthropic_model, "_client", fake_client)
     return Configured
 
 
 def test_configured_anthropic_model_from_the_scenario(run, configured, capsys):
-    """The check request goes first, then every question, through one client."""
+    """The check request goes first, then every question, each through a client of its own."""
     assert run.main("--output", run.output) == 0
     out, _ = capsys.readouterr()
     assert out.splitlines()[0].startswith(
         f"Answer scores for 3 questions, from {os.path.join(run.data_dir, paths.INDEX_FILE)}, with "
         "anthropic:claude-haiku-5-5 (claude-haiku-5-5) and 3 passages per query"
     )
-    assert len(configured.clients) == 1
+    assert len(configured.clients) == 4
     requests_sent = configured.requests()
     assert len(requests_sent) == 4
     assert "What does a 404 status code mean?" in requests_sent[0]["messages"][0]["content"]
