@@ -20,6 +20,10 @@ All notable changes to this project are recorded here. The format follows
 - The image carries the notices of what's compiled into it: CPython's, `mongo-driver`'s, those of
   the Rust in `pydantic_core` and `jiter`, and the notices in source files' headers that a recorded
   review found, with that review's method and limits. Its tests fail when those parts move.
+- [Cloud Run](docs/cloud-run.md), a guide to deploying the image privately on Google Cloud Run by
+  hand: the project and the only services it keeps on, the spend cap, the registry, the runtime
+  account and the key's secret, checking every grant before a push, the deploy, reaching it through
+  `gcloud run services proxy`, and why a service pointed at a stand-in never has the real key.
 
 ### Changed
 
@@ -41,6 +45,9 @@ All notable changes to this project are recorded here. The format follows
 - The [roadmap](docs/roadmap.md#step-8-cloud--cd) scopes step 8: a public service on Google Cloud
   Run that answers questions from the US only, with a monthly budget and an end date of 2027-12-31
   at the latest, and a deploy to Azure Container Apps that is tested and torn down at each release.
+- Step 8 of the [roadmap](docs/roadmap.md#step-8-cloud--cd) has a new change 4, a hard deadline on
+  a model call, since the first deploy found that a reply that trickles holds a question's slot past
+  the 436 s bound. The later changes move up one.
 
 ### Removed
 

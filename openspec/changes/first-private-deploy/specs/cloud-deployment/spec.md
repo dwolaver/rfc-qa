@@ -12,13 +12,20 @@ up and takes it down.
 
 The service SHALL be deployed in a Google Cloud project used for nothing else, in the owner's
 organization, in the `us-central1` region. The project SHALL have no service turned on beyond Cloud
-Run, Artifact Registry, Secret Manager and those Google turns on with them. Cloud Build and Container
-Scanning SHALL stay off.
+Run, Artifact Registry, Secret Manager, IAM, those Google turns on with them or refuses to turn off
+while they're on, Logging, Monitoring, Service Management and Service Usage. Every other service a new
+project starts with SHALL be turned off. Cloud Build and Container Scanning SHALL stay off.
 
 #### Scenario: The project's services are listed
 
 - **WHEN** the services turned on in the project are listed
-- **THEN** each is Cloud Run, Artifact Registry, Secret Manager or a service recorded as turned on with them, so neither Cloud Build nor Container Scanning is among them
+- **THEN** each is on the allowed list: Cloud Run, Artifact Registry, Secret Manager, IAM, Logging, Monitoring, Service Management, Service Usage, or a service recorded by name as turned on with the first four or needed by them
+- **AND** neither Cloud Build nor Container Scanning is among them
+
+#### Scenario: A new project's default services
+
+- **WHEN** the project is new and its services are listed before any is turned on
+- **THEN** each default service that isn't on the allowed list is turned off without forcing, so that a refusal names the service that needs it
 
 #### Scenario: Building the image for a push
 
@@ -27,8 +34,9 @@ Scanning SHALL stay off.
 
 ### Requirement: Accept only the owner until the public deploy
 
-Until the public deploy, the service SHALL accept a request only from a caller with the invoker role
-on it, and only the owner SHALL have that role.
+Until the public deploy, the service SHALL accept a request only from a caller with a role that can
+invoke it. Only the owner SHALL hold such a role, apart from Cloud Run's own service agent, whose
+project role Google grants and Cloud Run needs.
 
 #### Scenario: A request without credentials
 
@@ -38,7 +46,7 @@ on it, and only the owner SHALL have that role.
 #### Scenario: Reading who may invoke it
 
 - **WHEN** the service's IAM policy and the policy of each of its project's ancestors are read
-- **THEN** only the owner holds a role that can invoke the service, and no public group, other person, group or service account does
+- **THEN** only the owner and Cloud Run's service agent hold a role that can invoke the service, and no public group, other person, group or service account does
 
 #### Scenario: The owner asks a question
 

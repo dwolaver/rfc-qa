@@ -6,7 +6,7 @@ Step 8's public deploy rests on things Cloud Run does that nobody here has measu
 `X-Forwarded-For` entry it appends, what becomes of a question's work after the 504 when CPU is
 given only during requests, how long a cold start takes, and whether `/health` and `/ready` reach
 the container. The archived `scope-cloud-cd` change listed them as unverified, and `harden-server`
-handed on four more. Changes 4 and 5 build on the answers, so this change deploys by hand, privately,
+handed on four more. Changes 5 and 6 build on the answers, so this change deploys by hand, privately,
 and measures them first.
 
 ## What Changes
@@ -17,7 +17,7 @@ and measures them first.
   doesn't allow.
 - **The fixture image is pushed** to a private Artifact Registry repository, after every grant that
   allows reading it is checked, as the `container-image` spec requires. The real index isn't pushed:
-  its first push is CD's, in change 5.
+  its first push is CD's, in change 6.
 - **rfc-qa runs privately on Cloud Run:** only the owner may invoke it, through `gcloud run services
   proxy`. It runs at most one instance, with CPU only during requests, as a runtime service account
   of its own that can read only the key's secret. The key is the smoke key, from a $1-a-month
@@ -39,7 +39,7 @@ and measures them first.
 - **A guide, `docs/cloud-run.md`,** gives the commands to create the project, check its grants, push,
   deploy, reach the service and tear it down.
 - **A finding that calls for a code fix,** such as a hard deadline, is recorded and goes to a change
-  of its own. Reading the visitor's address is change 4's.
+  of its own. Reading the visitor's address is change 5's.
 
 ## Capabilities
 
@@ -63,5 +63,5 @@ None. The probe's behaviours are test tooling, and the image and the server don'
   after measuring. A few dollars at most, within the $10 cap and the smoke workspace's $1.
 - **Not changed:** the image, the server, the API, the page, the index, and CI, which still never
   pushes or deploys.
-- **Not in this change:** Azure (change 5), the real index in any registry or bucket (change 5),
-  the US check and visitor limits (change 4), CD (change 5), and the terms page (change 6).
+- **Not in this change:** Azure (change 6), the real index in any registry or bucket (change 6),
+  the US check and visitor limits (change 5), CD (change 6), and the terms page (change 7).

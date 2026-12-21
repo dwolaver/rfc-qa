@@ -85,7 +85,8 @@ Sources:
 To answer questions over HTTP instead, install the `api` extra with `pip install '.[api]'` and run
 `rfc-serve`, which listens on `http://127.0.0.1:8000`. [The HTTP API](docs/api.md) describes it. To
 ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve --web-dir web/dist`.
-[Docker](docs/docker.md) describes a private image holding all of it, Ollama included.
+[Docker](docs/docker.md) describes a private image holding all of it, Ollama included, and
+[Cloud Run](docs/cloud-run.md) deploys it privately on Google Cloud.
 
 ## Roadmap
 
@@ -125,6 +126,7 @@ ask in a browser, build [the web page](docs/web.md) and serve it with `rfc-serve
 | [The HTTP API](docs/api.md) | Running `rfc-serve`, asking a question over HTTP, answers without the RFCs when switched on, the errors, the deadline and the cap, health checks and the request log |
 | [The web page](docs/web.md) | What the page shows, building and serving it, working on it, and its checks |
 | [Docker](docs/docker.md) | The private image: what's inside, building it with an index, running it, health checks, testing it, and moving its pins |
+| [Cloud Run](docs/cloud-run.md) | Deploying the image privately on Google Cloud Run by hand: the project, its services, the spend cap, the registry and key, and checking every grant |
 | [Configuration](docs/configuration.md) | The configuration files, the query settings, and choosing the configuration and data directories |
 | [Using the library](docs/library.md) | Calling the package from Python: `query()`, the errors it raises, and logging |
 | [Roadmap](docs/roadmap.md) | The steps ahead, why they're in that order, and the decisions left for later |
