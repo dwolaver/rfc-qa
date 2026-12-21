@@ -122,9 +122,14 @@ and the organization.
 ```bash
 gcloud secrets get-iam-policy anthropic-api-key --project="$PROJECT_ID"
 gcloud artifacts repositories get-iam-policy rfc-qa --location="$REGION" --project="$PROJECT_ID"
-gcloud projects get-ancestors "$PROJECT_ID"
-gcloud projects get-iam-policy "$PROJECT_ID"
-gcloud organizations get-iam-policy "$ORG_ID"      # and each folder's, if there are any
+gcloud projects get-ancestors "$PROJECT_ID" --format="value(type,id)" | while read -r TYPE ID; do
+  echo "== $TYPE $ID"
+  case "$TYPE" in
+    project)      gcloud projects get-iam-policy "$ID" ;;
+    folder)       gcloud resource-manager folders get-iam-policy "$ID" ;;
+    organization) gcloud organizations get-iam-policy "$ID" ;;
+  esac
+done
 gcloud iam service-accounts list --project="$PROJECT_ID"
 ```
 
@@ -144,7 +149,7 @@ What a correct setup shows:
   Registry and Cloud Run agents can read images, as the registry's and the runtime's agents. The
   Container Registry agent can read objects in the project's buckets, but an Artifact Registry
   repository keeps its images outside them. The Pub/Sub agent's role reads nothing.
-- **The organization's policy** grants roles to you alone.
+- **The organization's policy, and any folder's,** grant roles to you alone.
 - **Service accounts:** `rfc-qa-run`, and the Compute Engine default account, which Google creates
   with Cloud Run. Check that the default account has no role in the project's policy. An
   organization that enforces `iam.automaticIamGrantsForDefaultServiceAccounts` keeps it from getting
@@ -204,12 +209,16 @@ gcloud run deploy rfc-qa --region="$REGION" --project="$PROJECT_ID" \
 The deploy lets each instance take up to 160 requests at once. The server still limits how many
 questions it answers at a time.
 
-Check who can invoke it. The service's own policy should be empty, and in the project's policy only
-your Owner role and Cloud Run's service agent can invoke it, as `run.routes.invoke` shows with the
-role check above:
+Check who can invoke it. The service's own policy should be empty. Then read the policy of each
+ancestor, with the loop in [Checking the grants](#checking-the-grants), and run the role check on
+every role they grant, with `run.routes.invoke` in place of the permissions there. Only your Owner
+role and Cloud Run's service agent, in the project's policy, should have it. Nothing granted on a
+folder or the organization should.
 
 ```bash
 gcloud run services get-iam-policy rfc-qa --region="$REGION" --project="$PROJECT_ID"
+gcloud iam roles describe ROLE --format="value(includedPermissions)" | tr ';' '\n' \
+  | grep -x run.routes.invoke
 curl -s -o /dev/null -w "%{http_code}\n" "$(gcloud run services describe rfc-qa \
   --region="$REGION" --project="$PROJECT_ID" --format='value(status.url)')/health"   # 403
 ```
@@ -237,6 +246,17 @@ The fault runs use a stand-in: `tests/fake_anthropic.py`, built from
 the SDK can't send an identity token. A second service, `rfc-qa-faults`, runs the same image as
 `rfc-qa`, pointed at the probe, with a dummy key in a plain variable. Both run as a second account
 with no grants at all:
+
+Build the probe from the repository's root, check the grants again, and push it beside the image:
+
+```bash
+docker build --platform linux/amd64 --build-context fake=tests --tag rfc-qa-probe docker/probe
+docker tag rfc-qa-probe "$REPO/rfc-qa-probe:latest"
+docker push "$REPO/rfc-qa-probe:latest"
+gcloud artifacts docker images list "$REPO/rfc-qa-probe" --include-tags
+```
+
+Then make the second account and deploy the probe by the digest the list shows for `latest`:
 
 ```bash
 gcloud iam service-accounts create rfc-qa-faults-run --display-name="rfc-qa faults runtime, no grants" \
