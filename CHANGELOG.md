@@ -28,8 +28,27 @@ All notable changes to this project are recorded here. The format follows
   Anthropic may take, every try and every wait between tries included. When it passes, the call is
   cancelled, its connection closed, and the question fails as `MODEL_UNAVAILABLE`, naming the
   setting. It applies to `rfc-serve`, `rfc-query`, scoring and answers without the RFCs alike.
+- Three visitor guards for a server open to anyone, each off by default, as
+  [Visitor guards](docs/api.md#visitor-guards) describes: `rfc-serve --behind-proxy` takes a
+  visitor's address from the last entry of a single `X-Forwarded-For` header; `--region-list FILE`
+  answers questions only for addresses in a list of ranges; and `--visitor-limits` allows each
+  visitor, an IPv4 address or an IPv6 /64, 5 questions a minute and 30 a day. The server says at
+  startup which are on.
+- Two error codes: 403 `REGION_NOT_SERVED` and 429 `RATE_LIMITED`, with `Retry-After`. The schema
+  lists both whether or not the guards are on, and the request log has the outcomes `refused` and
+  `limited`, with no address.
+- `/ready`'s `guards`, which says whether each visitor guard is on, without changing `ready`.
+- The image's switch `RFC_QA_PUBLIC=1`, which turns on all three guards. Any value but `1`, `0` or
+  empty stops the container before anything starts.
+- The list of the places served, the United States and Canada, committed in `docker/countries/` and
+  shipped in the image, built from DB-IP's IP to Country Lite database by
+  `scripts/build_country_list.py`. The page and the image's licences credit DB-IP.
 
 ### Changed
+
+- `rfc-serve` starts uvicorn with `proxy_headers=False`, so uvicorn no longer takes a client's
+  address from `X-Forwarded-For` sent from loopback or from `FORWARDED_ALLOW_IPS`. Only
+  `--behind-proxy` reads that header.
 
 - The image, the index and the RFC files may be pushed or uploaded to the owner's private registries
   and buckets, which only the owner, the deploy workflow, the runtimes and the providers' service

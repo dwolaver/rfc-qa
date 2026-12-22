@@ -14,6 +14,8 @@ from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from rfc_qa.api.visitors import RegionList
+
 __all__ = ["create_app", "main"]
 
 
@@ -28,6 +30,9 @@ def create_app(
     web_dir: str | os.PathLike[str] | None = None,
     log_questions: bool = False,
     api_docs: bool = True,
+    behind_proxy: bool = False,
+    region_list: "RegionList | None" = None,
+    visitor_limits: bool = False,
 ) -> "FastAPI":
     """Build the API's FastAPI application. See :func:`rfc_qa.api.app.create_app`."""
     from rfc_qa.api import app
@@ -43,4 +48,7 @@ def create_app(
         web_dir=web_dir,
         log_questions=log_questions,
         api_docs=api_docs,
+        behind_proxy=behind_proxy,
+        region_list=region_list,
+        visitor_limits=visitor_limits,
     )

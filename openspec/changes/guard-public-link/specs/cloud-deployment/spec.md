@@ -4,13 +4,13 @@
 
 The answer model's key for the public service SHALL belong to an Anthropic workspace of its own,
 with a spend limit of $5 a month and a rate limit of 10 requests a minute, that emails the owner
-when its spending reaches $2.50 and $4. The workspace SHALL hold no key until CD creates the
+when its spending reaches $2 and $4. The workspace SHALL hold no key until CD creates the
 public service's.
 
 #### Scenario: Workspace set up
 
 - **WHEN** the owner opens the public workspace's settings in Anthropic's console
-- **THEN** they show the $5 monthly spend limit, the rate limit of 10 requests a minute, and notifications at $2.50 and $4
+- **THEN** they show the $5 monthly spend limit, the rate limit of 10 requests a minute, and notifications at $2 and $4
 
 #### Scenario: Before CD
 

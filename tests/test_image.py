@@ -7,6 +7,8 @@ published port, beside a fake Anthropic (``tests/fake_anthropic.py``) and a clie
 run on the image's own Python. No test makes a paid call or needs the real index.
 """
 
+import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -15,9 +17,11 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from rfc_qa.api.visitors import load_region_list
 from scripts import rust_notices
 from tests.conftest import REPO_ROOT
 
@@ -36,7 +40,10 @@ TERMS_AND_LICENCES = {
     "ollama/LICENSE",
     "sqlite-vec/LICENSE-MIT",
     "sqlite-vec/LICENSE-APACHE",
+    "dbip/NOTICE",
 }
+# The list of the places served that the repository commits and the image holds.
+SERVED_RANGES = Path(REPO_ROOT) / "docker" / "countries" / "served-ranges.txt.gz"
 FAKE_ANTHROPIC = Path(REPO_ROOT) / "tests" / "fake_anthropic.py"
 # The browser test's image: built here from docker/browser/, whose Dockerfile pins it, and never pushed.
 BROWSER_DIR = Path(REPO_ROOT) / "docker" / "browser"
@@ -499,6 +506,118 @@ def test_the_question_isnt_in_the_log(network, start, options):
     assert (line["path"], line["outcome"]) == ("/api/query", "answered")
 
 
+# --- The visitor guards -----------------------------------------------------------------------------
+
+
+def list_addresses() -> tuple[str, str]:
+    """An IPv4 address the committed list serves, and one in a gap between two of its ranges."""
+    regions = load_region_list(SERVED_RANGES)
+    starts, ends = regions.starts[4], regions.ends[4]
+    gap = next(ends[i] + 1 for i in range(len(starts) - 1) if ends[i] + 1 < starts[i + 1])
+    return str(ipaddress.IPv4Address(starts[0])), str(ipaddress.IPv4Address(gap))
+
+
+ASK_FROM = """
+import json, sys, urllib.error, urllib.request
+request = urllib.request.Request(
+    f"http://{sys.argv[1]}:8000/api/query",
+    data=json.dumps({"question": sys.argv[3]}).encode(),
+    headers={"Content-Type": "application/json", "X-Forwarded-For": sys.argv[2]},
+)
+for _ in range(int(sys.argv[4])):
+    try:
+        with urllib.request.urlopen(request, timeout=90) as response:
+            status, body, retry = response.status, json.load(response), None
+    except urllib.error.HTTPError as error:
+        status, body, retry = error.code, json.load(error), error.headers.get("Retry-After")
+    print(json.dumps({"status": status, "body": body, "retry_after": retry}))
+"""
+
+READY = """
+import json, urllib.request as u, urllib.error as e
+try: response = u.urlopen("http://127.0.0.1:8000/ready")
+except e.HTTPError as error: response = error
+print(json.dumps(json.load(response)["guards"]))
+"""
+
+
+def ask_from(network: str, container: Container, forwarded_for: str, times: int = 1) -> list[dict[str, Any]]:
+    result = client(
+        network, ASK_FROM, container.name, forwarded_for, QUESTION, str(times), timeout=90 * times
+    )
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+@pytest.fixture(scope="module")
+def public(network: str) -> Iterator[Container]:
+    """One healthy container with every visitor guard on."""
+    container = Container(network, "-e", "RFC_QA_PUBLIC=1")
+    try:
+        container.wait_healthy()
+        yield container
+    finally:
+        container.remove()
+
+
+def test_public_answers_a_served_address_and_shows_the_guards_on(network, public):
+    served, _ = list_addresses()
+    (reply,) = ask_from(network, public, f"198.51.100.9,{served}")
+    assert reply["status"] == 200, reply
+    assert reply["body"]["found"] is True
+    assert json.loads(public.python(READY)) == {
+        "behind_proxy": True,
+        "region_check": True,
+        "visitor_limits": True,
+    }
+
+
+def test_public_refuses_an_address_between_the_lists_ranges(network, public):
+    served, gap = list_addresses()
+    (reply,) = ask_from(network, public, f"{served},{gap}")
+    assert reply["status"] == 403, reply
+    assert reply["body"]["error"]["code"] == "REGION_NOT_SERVED"
+    lines = [json.loads(line) for line in public.logs().splitlines() if line.startswith("{")]
+    assert any(line["outcome"] == "refused" for line in lines)
+    assert gap not in public.logs()
+
+
+def test_public_limits_the_sixth_question_in_a_minute(network, public):
+    # Another address of the list's first range: a visitor of its own, with nothing counted yet.
+    served = str(ipaddress.IPv4Address(load_region_list(SERVED_RANGES).starts[4][0]) + 1)
+    replies = ask_from(network, public, served, times=6)
+    assert [reply["status"] for reply in replies] == [200] * 5 + [429], replies
+    assert replies[-1]["body"]["error"]["code"] == "RATE_LIMITED"
+    assert 1 <= int(replies[-1]["retry_after"]) <= 60
+    assert served not in public.logs()
+
+
+def test_public_says_at_startup_which_guards_are_on(public):
+    (line,) = (line for line in public.logs().splitlines() if line.startswith("Visitor guards:"))
+    assert "the proxy's last entry in X-Forwarded-For" in line
+    assert "DB-IP Lite country" in line
+    assert "5 questions a minute and 30 a day" in line
+
+
+def test_without_the_switch_an_unserved_address_is_answered(network, running):
+    _, gap = list_addresses()
+    (reply,) = ask_from(network, running, gap)
+    assert reply["status"] == 200, reply
+    assert json.loads(running.python(READY)) == {
+        "behind_proxy": False,
+        "region_check": False,
+        "visitor_limits": False,
+    }
+
+
+def test_another_value_of_the_switch_stops_the_container(start):
+    container = start("-e", "RFC_QA_PUBLIC=true")
+    assert container.wait_exit(START_SECONDS) != 0
+    logs = container.logs()
+    assert "RFC_QA_PUBLIC" in logs
+    assert "Ollama uses" not in logs
+    assert "Uvicorn running" not in logs
+
+
 # --- Threads ------------------------------------------------------------------------------------------
 
 
@@ -682,6 +801,30 @@ def test_the_licence_folder_holds_the_terms_and_licences():
     for name in ("gemma/TERMS_OF_USE.md", "gemma/PROHIBITED_USE_POLICY.md"):
         assert listing[name].startswith("> Copied word for word from <https://gemma.ai/resources/"), name
     assert "https://gemma.ai/resources/terms/" in listing["gemma/NOTICE"]
+    assert listing["dbip/NOTICE"].startswith("IP Geolocation by DB-IP: https://db-ip.com\n")
+    assert "https://creativecommons.org/licenses/by/4.0/" in listing["dbip/NOTICE"]
+
+
+def test_the_image_holds_the_list_of_the_places_served_unchanged_and_read_only():
+    found = json.loads(
+        python_in_image(
+            "import hashlib, json, os\n"
+            "root = '/srv/rfc-qa/countries'\n"
+            "files = {}\n"
+            "for name in os.listdir(root):\n"
+            "    path = os.path.join(root, name)\n"
+            "    st = os.stat(path)\n"
+            "    files[name] = {'sha256': hashlib.sha256(open(path, 'rb').read()).hexdigest(),\n"
+            "                   'mode': oct(st.st_mode & 0o777), 'uid': st.st_uid}\n"
+            "print(json.dumps({'files': files, 'writable': os.access(root, os.W_OK)}))\n"
+        )
+    )
+    countries = SERVED_RANGES.parent
+    assert set(found["files"]) == {"served-ranges.txt.gz", "README.md"}
+    for name, file in found["files"].items():
+        assert file["sha256"] == hashlib.sha256((countries / name).read_bytes()).hexdigest(), name
+    assert {(f["mode"], f["uid"]) for f in found["files"].values()} == {("0o444", 0)}
+    assert not found["writable"]
 
 
 # The fixture image's RFC files: the test fixtures that docker/fixture-index.sh saves as rfcN.txt.

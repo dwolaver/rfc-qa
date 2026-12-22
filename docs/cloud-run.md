@@ -276,6 +276,28 @@ Wait a minute or two after the probe is made public before using it. Until the `
 takes effect, Cloud Run tries to verify the dummy bearer token, refuses it with 401, and
 `rfc-qa-faults` answers 503.
 
+## The public key's workspace
+
+The public service will answer with a key of its own, in an Anthropic workspace of its own, so its
+spending has a limit separate from the smoke key's. The workspace was made in the Claude Console in
+December 2026, named `rfc-qa-public`. It holds no key: CD creates the public service's key when it
+first deploys it, so until then nothing can spend from the workspace.
+
+| Setting | Value | Where it's set and checked |
+| --- | --- | --- |
+| Spend limit | $5 a month | The workspace's limits in the console |
+| Notifications | Emails to the owner at $2 and $4 of spending | The workspace's limits; the console takes whole dollars only |
+| Rate limit | 10 requests a minute for Claude Haiku 5.5, the only model the service calls | The console's rate limits, with the workspace chosen rather than all workspaces: it lists each model's limits on input tokens, output tokens and requests. The other models and the token limits keep their defaults |
+
+Past 10 requests a minute, Anthropic answers 429 rather than spending faster. The server tries again
+when the wait it asks for is at most 8 seconds, within the question's deadline, and otherwise the
+question fails with `MODEL_UNAVAILABLE`. The server's own [visitor limits](api.md#visitor-guards)
+allow each visitor 5 questions a minute and 30 a day. The $5 bounds whatever a key in the workspace
+is used for, the other models included.
+
+To check it, open the workspace in the console and compare each setting with the table. Its keys
+page should be empty until CD's first public deploy.
+
 ## Taking it down
 
 Delete the services, then their images. A package holds every version of an image, including the
@@ -305,7 +327,7 @@ gcloud artifacts packages list --repository=rfc-qa --location="$REGION" --projec
 To remove everything instead, delete the project. Its services, images, accounts and secret go with
 it, and billing stops at once. Google keeps it for 30 days, during which it can be restored, and its
 ID can never be used again. Delete the spend cap's budget in the console afterwards, and the smoke
-key's workspace in the Claude Console if it isn't needed elsewhere.
+key's and the public key's workspaces in the Claude Console if they aren't needed elsewhere.
 
 ```bash
 gcloud projects delete "$PROJECT_ID"

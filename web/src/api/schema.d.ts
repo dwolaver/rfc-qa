@@ -203,11 +203,25 @@ export interface components {
         | "CONFIG_INVALID"
         | "TIMED_OUT"
         | "BUSY"
+        | "REGION_NOT_SERVED"
+        | "RATE_LIMITED"
         | "NOT_FOUND"
         | "METHOD_NOT_ALLOWED"
         | "INTERNAL_ERROR";
       /** Message */
       message: string;
+    };
+    /**
+     * Guards
+     * @description Which visitor guards the server was started with.
+     */
+    Guards: {
+      /** Behind Proxy */
+      behind_proxy: boolean;
+      /** Region Check */
+      region_check: boolean;
+      /** Visitor Limits */
+      visitor_limits: boolean;
     };
     /** HTTPValidationError */
     HTTPValidationError: {
@@ -254,6 +268,8 @@ export interface components {
         | "CONFIG_INVALID"
         | "TIMED_OUT"
         | "BUSY"
+        | "REGION_NOT_SERVED"
+        | "RATE_LIMITED"
         | "NOT_FOUND"
         | "METHOD_NOT_ALLOWED"
         | "INTERNAL_ERROR"
@@ -272,13 +288,16 @@ export interface components {
     };
     /**
      * Readiness
-     * @description Whether the server can answer now, and each check's result: ``ok`` or a fixed word.
+     * @description Whether the server can answer now, and each check's result: ``ok`` or a fixed word. ``guards``
+     *     says which visitor guards are on, and doesn't change ``ready``: a server with them off, such as a
+     *     private one, can be ready.
      */
     Readiness: {
       /** Checks */
       checks: {
         [key: string]: string;
       };
+      guards: components["schemas"]["Guards"];
       /** Ready */
       ready: boolean;
     };
@@ -398,6 +417,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorBody"];
         };
       };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -405,6 +433,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
       /** @description Internal Server Error */
@@ -467,6 +504,15 @@ export interface operations {
       };
       /** @description Bad Request */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MemoryErrorBody"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
         headers: {
           [name: string]: unknown;
         };

@@ -9,7 +9,8 @@
 # is built on the machine's own platform, since its output runs anywhere.
 #
 #   base    the package, Ollama and the weights. CI makes a fixture index in it.
-#   (last)  base plus the page, the checked index and its RFCs, the supervisor and the licences.
+#   (last)  base plus the page, the checked index and its RFCs, the list of the places served, the
+#           supervisor and the licences.
 #
 # The index comes from a named build context, --build-context index=DIR holding index.db, and must be
 # listed in docker/index.sha256, or in the list another --build-context index-list=DIR gives. The RFCs
@@ -173,7 +174,7 @@ for packed in sorted(Path("/licences").rglob("*.gz")):
 EOF
 RUN chmod -R a+rX,go-w /licences
 
-# --- The image: base plus the page, the index and its RFCs, the supervisor and the licences ---------
+# --- The image: base plus the page, the index and its RFCs, the list, the supervisor and the licences -
 
 FROM base
 
@@ -181,6 +182,11 @@ COPY --from=page /web/dist/ /srv/rfc-qa/web/
 COPY --from=checked-index /checked/index.db /srv/rfc-qa/data/index.db
 COPY --from=checked-index /checked/rfcs/ /usr/share/doc/rfc-qa/rfcs/
 COPY --chmod=444 docker/rfcs/README.md /usr/share/doc/rfc-qa/rfcs/README.md
+# The list of the places served, and its note, which RFC_QA_PUBLIC=1 has the server read. The folder is
+# made first, since COPY --chmod would give a folder it creates the files' mode, which can't be entered.
+# The files are named, so that the build fails without the list.
+RUN mkdir -m 755 /srv/rfc-qa/countries
+COPY --chmod=444 docker/countries/served-ranges.txt.gz docker/countries/README.md /srv/rfc-qa/countries/
 COPY scripts/container_entrypoint.py /usr/local/lib/rfc-qa/container_entrypoint.py
 COPY --from=licences /licences/ /usr/share/licenses/rfc-qa/
 

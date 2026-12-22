@@ -57,8 +57,11 @@ describe("ask", () => {
     [503, "BUSY", "The server is busy. Try again in a moment."],
     [500, "CONFIG_INVALID", "The server isn't configured correctly."],
     [504, "TIMED_OUT", "The answer took too long. Try again later."],
+    [403, "REGION_NOT_SERVED", "Questions are answered only for visitors in the United States and Canada."],
+    [429, "RATE_LIMITED", "You've asked too many questions. Try again later."],
   ])("an error body with status %i and code %s", async (status, code, message) => {
-    const headers: Record<string, string> = code === "BUSY" ? { "Retry-After": "5" } : {};
+    const headers: Record<string, string> =
+      code === "BUSY" || code === "RATE_LIMITED" ? { "Retry-After": "5" } : {};
     const stub = stubFetch(json(errorBody(code, message), status, headers));
     expect(await ask("q")).toEqual({ kind: "apiError", id: ID, code, message });
     expect(stub).toHaveBeenCalledOnce();
@@ -198,6 +201,7 @@ describe("askWithoutRfcs", () => {
     [503, "MEMORY_LIMIT_REACHED", "The server has used up its answers without the RFCs."],
     [404, "ANSWER_NOT_AVAILABLE", "There's no recent answer with that ID to compare."],
     [503, "BUSY", "The server is busy. Try again in a moment."],
+    [403, "REGION_NOT_SERVED", "Questions are answered only for visitors in the United States and Canada."],
   ])("an error body with status %i and code %s", async (status, code, message) => {
     const stub = stubFetch(json(errorBody(code, message), status));
     expect(await askWithoutRfcs(MEMORY_PATH, ID)).toEqual({ kind: "apiError", id: ID, code, message });

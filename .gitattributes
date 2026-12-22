@@ -9,3 +9,5 @@ docker/licenses/rust/*.json -text
 docker/licenses/rust/*.gz binary
 docker/licenses/source-notices.txt -text
 docker/licenses/reviewed-parts.txt -text
+# The list of the places served, committed byte for byte: the image's tests compare it.
+docker/countries/*.gz binary

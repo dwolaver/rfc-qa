@@ -37,7 +37,7 @@ both, before CD (change 6) deploys the public service.
   that credits DB-IP under CC BY 4.0 and says how to refresh it, whenever the owner chooses. The
   image copies it like any other file.
 - **Alerts:** the owner creates the public key's Anthropic workspace, with a $5 monthly limit,
-  10 requests a minute and emails at $2.50 and $4, and no key yet. The guide records it. Cloud
+  10 requests a minute and emails at $2 and $4, and no key yet. The guide records it. Cloud
   Run's cap already emails at 50%, 80% and 100%.
 
 Nothing here is deployed. The guards are proven by unit, API and image tests, with the header

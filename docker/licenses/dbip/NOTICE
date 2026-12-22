@@ -1,0 +1,9 @@
+IP Geolocation by DB-IP: https://db-ip.com
+
+The list of the places served, /srv/rfc-qa/countries/served-ranges.txt.gz, is built from DB-IP's
+IP to Country Lite database, which DB-IP.com licenses under the Creative Commons Attribution 4.0
+International licence: https://creativecommons.org/licenses/by/4.0/
+
+It was changed: only the ranges placed in the United States and Canada are kept, and ranges next to
+each other are merged. The list's first line names the database's month. The server uses it to
+decide whether to answer a visitor's question.

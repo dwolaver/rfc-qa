@@ -304,8 +304,9 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   question and tears it down. It's never public, and its failure doesn't block the public deploy.
   There's no AWS, no Arm build, and no Bedrock or Vertex: answers come from Anthropic's own API,
   as measured.
-- **US only.** The app answers questions from visitors in the US, territories excluded, and
-  refuses an address it can't place. The page and the list of RFCs are readable everywhere. The
+- **The US and Canada.** The app answers questions from visitors in the US, territories excluded,
+  and in Canada, where the intended audience is, and refuses an address it can't place. More places
+  can be added to the list later. The page and the list of RFCs are readable everywhere. The
   check is off by default, and the public deploy turns it on.
 - **The budget:** $5 a month for public questions, and about $17 in a bad month overall, besides
   a cap's lag and small uncapped items.
@@ -314,7 +315,7 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   the two test keys have $1 a month each; credit is prepaid $10 at a time, with no auto-reload.
   Answers without the RFCs stay off.
 - **Alerts and abuse:** before the link is public, the public key's workspace emails the owner at
-  $2.50 and $4, and Cloud Run's cap at 50%, 80% and 100%. On abuse, the owner disables the public
+  $2 and $4, and Cloud Run's cap at 50%, 80% and 100%. On abuse, the owner disables the public
   key, which stops answers and leaves the page up, or sets the service's ingress to internal, which
   takes it all offline. The runbook gives both.
 - **The server in public:** the SDK's wait between tries is capped at 8 seconds, the request log
@@ -328,8 +329,8 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   given the image until the source of its GPL and LGPL parts can be given with it.
   A short terms page makes Gemma's use restrictions binding on visitors and links its terms and
   policy. It says that a language model writes the answers and that they must be checked, that
-  questions are answered in the US only and what is logged, and that access may be limited or
-  withdrawn for abuse. It credits the country data.
+  questions are answered in the US and Canada only and what is logged, and that access may be
+  limited or withdrawn for abuse. It credits the country data.
 - **CD:** a release tag deploys, through an approved environment, with OIDC and no stored cloud
   credential. The index comes from a private bucket, checked by hash. One build is copied by
   digest. A private smoke service answers a question before the public service changes.
@@ -376,10 +377,19 @@ Its changes are in this order, because each depends on the ones before it:
    `llm.anthropic.deadline_seconds`, 30 s, covers every try and wait, each try's timeout is 15 s,
    and the bound is 270 s. Ollama's calls keep their timeouts, as the public service answers
    through Anthropic.
-5. **Guard the link:** the US check and the visitor limits, on the address change 3 found, and
-   the alerts.
+5. **Guard the link:** the check of where a visitor is and the visitor limits, on the address
+   change 3 found, and the alerts. Done: `rfc-serve` takes the address from the last entry of a
+   single `X-Forwarded-For` header with `--behind-proxy`, answers only the US and Canada with
+   `--region-list`, from a list built from DB-IP's free country database and committed to the
+   repository, and limits each visitor with `--visitor-limits`. The image's `RFC_QA_PUBLIC=1` turns
+   all three on, and `/ready` reports them. The public key's workspace has its $5 limit, 10 requests
+   a minute and emails at $2 and $4. It's proven in tests only; change 6 checks it on Cloud Run.
 6. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
-   ones included, on the registries and buckets it uses. It merges before it's archived, as a
+   ones included, on the registries and buckets it uses. The public deploy sets `RFC_QA_PUBLIC=1`,
+   checks that `/ready`'s `guards` are all true, and proves on Cloud Run that a question from the
+   owner's US address is answered, that a forged leading `X-Forwarded-For` entry changes nothing,
+   that two `X-Forwarded-For` headers are refused, and that the sixth question in a minute gets
+   429. It merges before it's archived, as a
    deploy can only be proven after merge.
 7. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
    runbook for abuse and teardown.
@@ -431,7 +441,7 @@ Each of these is decided by the step it names, so that none is forgotten:
   server but needs all three where it runs.
 - **By step 10: where the MCP server runs,** on the user's machine or hosted. A hosted one can make
   the system call the model, as the public link can, so step 8's guardrails would apply to it too.
-  It would also reach the API from its own address, whoever uses it, so step 8's US check and
-  visitor limits wouldn't see the user: it would need its own.
+  It would also reach the API from its own address, whoever uses it, so step 8's check of where a
+  visitor is and its visitor limits wouldn't see the user: it would need its own.
 - **By step 10: the MCP server's tools:** asking a question only, or also listing the corpus or
   searching the passages without calling the answer model.

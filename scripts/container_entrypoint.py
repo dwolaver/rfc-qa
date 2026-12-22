@@ -12,6 +12,9 @@ It runs as the container's PID 1, so it reaps every child, including orphans tha
 3. Wait for Ollama, check that it reports the digest the index records, and embed once with the
    index's settings, as a question is embedded.
 4. Start ``rfc-serve`` on port 8000 with the page and the index, and answers without the RFCs off.
+   With ``RFC_QA_PUBLIC=1`` it also turns on every visitor guard: the address from Cloud Run's entry,
+   the image's list of the places served, and the limits on each visitor. Any value but ``1``, ``0``
+   or empty stops the container before anything starts.
 5. On SIGTERM or SIGINT, ask the server to stop, kill it if it's still running after the stop
    timeout, then stop Ollama. The exit status is 0 unless the server had to be killed.
 6. If either process ends by itself, stop the other and exit 1. If Ollama fails, its last lines of
@@ -44,6 +47,10 @@ WEB_DIR = "/srv/rfc-qa/web"
 DATA_DIR = "/srv/rfc-qa/data"
 INDEX_PATH = f"{DATA_DIR}/index.db"
 SERVER_PORT = 8000
+# The list of the places served, which the image copies from docker/countries/.
+REGION_LIST = "/srv/rfc-qa/countries/served-ranges.txt.gz"
+# The switch that turns on every visitor guard, for a service open to anyone.
+PUBLIC_ENV = "RFC_QA_PUBLIC"
 OLLAMA_URL = "http://127.0.0.1:11434"
 
 # Seconds to wait for Ollama to answer, report the digest and embed once.
@@ -73,9 +80,23 @@ WARM_UP_QUESTION = "How does a TCP connection start?"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 
 
-def server_command(web_dir: str = WEB_DIR, data_dir: str = DATA_DIR) -> list[str]:
+def is_public(environ: Mapping[str, str]) -> bool:
+    """Whether ``RFC_QA_PUBLIC`` turns the visitor guards on: ``1`` does; unset, empty or ``0``
+    doesn't. Raises ``ValueError`` for anything else, so that a value such as ``true`` stops the
+    container rather than leave a public service unguarded."""
+    value = environ.get(PUBLIC_ENV, "")
+    if value in ("", "0"):
+        return False
+    if value == "1":
+        return True
+    raise ValueError(f"{PUBLIC_ENV} must be 1 to turn on the visitor guards, or 0 or empty, got {value!r}")
+
+
+def server_command(web_dir: str = WEB_DIR, data_dir: str = DATA_DIR, public: bool = False) -> list[str]:
     """The server: on every address in the container, with the page, and with the API's pages and
-    answers without the RFCs off. It never passes --log-questions, so no question's text is logged."""
+    answers without the RFCs off, and when ``public`` with every visitor guard on. It never passes
+    --log-questions, so no question's text is logged."""
+    guards = ["--behind-proxy", "--region-list", REGION_LIST, "--visitor-limits"] if public else []
     return [
         "rfc-serve",
         "--host",
@@ -89,6 +110,7 @@ def server_command(web_dir: str = WEB_DIR, data_dir: str = DATA_DIR) -> list[str
         "--memory-answers",
         "0",
         "--no-docs",
+        *guards,
     ]
 
 
@@ -436,8 +458,13 @@ def supervise(settings: Settings, environ: Mapping[str, str] | None = None) -> i
     return Supervisor(settings, os.environ if environ is None else environ).run()
 
 
-def main() -> int:
-    return supervise(Settings())
+def main(environ: Mapping[str, str] | None = None) -> int:
+    try:
+        public = is_public(os.environ if environ is None else environ)
+    except ValueError as exc:
+        say(str(exc))
+        return 2
+    return supervise(Settings(server_command=server_command(public=public)), environ)
 
 
 if __name__ == "__main__":
