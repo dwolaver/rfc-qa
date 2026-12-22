@@ -231,7 +231,8 @@ A failed request SHALL return the status mapped from its error code, with a JSON
 request's ID and an `error` object holding the code's name and a fixed message for that code. The
 mapping SHALL be: `INVALID_QUERY` 400, `INDEX_UNAVAILABLE` 503, `MODEL_UNAVAILABLE` 503,
 `MODEL_INVALID_RESPONSE` 502 and `CONFIG_INVALID` 500, and for the server's own codes, `TIMED_OUT`
-504 and `BUSY` 503.
+504, `BUSY` 503, `REGION_NOT_SERVED` 403 and `RATE_LIMITED` 429. The published schema SHALL list every
+code, whether or not the visitor guards are on.
 
 #### Scenario: Index unavailable
 
@@ -257,6 +258,11 @@ mapping SHALL be: `INVALID_QUERY` 400, `INDEX_UNAVAILABLE` 503, `MODEL_UNAVAILAB
 
 - **WHEN** a question is asked and the query configuration is invalid
 - **THEN** the response has status 500, code `CONFIG_INVALID` and the message "The server isn't configured correctly."
+
+#### Scenario: Codes in the schema with the guards off
+
+- **WHEN** `/openapi.json` is requested from a server started with every visitor guard off
+- **THEN** the error body's codes include `REGION_NOT_SERVED` and `RATE_LIMITED`
 
 ### Requirement: Answer routing errors and bugs under /api with the error body
 
@@ -355,8 +361,8 @@ model.
 `GET /ready` SHALL check that the index is usable as a question uses it, that the embedding model
 is reachable and installed, that the configuration fits its prompt budget and the answer model can
 be built, and, when it responds, that a slot is free. It SHALL return 200 when all pass and 503
-otherwise, naming each check with `ok` or a fixed word. It SHALL respond within the question
-deadline, and SHALL NOT call a paid provider, take a slot, or return a check's detailed message.
+otherwise, naming each check with `ok` or a fixed word, and SHALL say whether the visitor guards
+are on, which doesn't change whether it's ready. It SHALL respond within the question deadline, and SHALL NOT call a paid provider, take a slot, or return a check's detailed message.
 
 #### Scenario: Ready
 
@@ -403,6 +409,11 @@ deadline, and SHALL NOT call a paid provider, take a slot, or return a check's d
 - **WHEN** the query configuration doesn't fit its prompt budget with the index
 - **THEN** `/ready` returns status 503 with the answer model check `invalid_config`, as a question fails with `CONFIG_INVALID`
 
+#### Scenario: Guards reported
+
+- **WHEN** `/ready` is requested from a server started with all three visitor guards on, and every check passes
+- **THEN** it returns status 200 and says the guards are on, and from a server started with them off it returns 200 and says they're off
+
 ### Requirement: Run one readiness check at a time
 
 At most one set of readiness checks SHALL run at a time. A `/ready` request that arrives while one
@@ -442,6 +453,16 @@ A timed-out question SHALL get one more line, marked late, when its work finishe
 
 - **WHEN** a question is turned away because every slot is taken
 - **THEN** the log gains one line with outcome `busy` and status 503
+
+#### Scenario: Refused question
+
+- **WHEN** a question is refused because its visitor isn't in a place the service serves
+- **THEN** the log gains one line with outcome `refused`, status 403 and code `REGION_NOT_SERVED`, and no address or country
+
+#### Scenario: Limited question
+
+- **WHEN** a question is turned away by a visitor's limit
+- **THEN** the log gains one line with outcome `limited`, status 429 and code `RATE_LIMITED`, and no address
 
 #### Scenario: Probes not logged
 

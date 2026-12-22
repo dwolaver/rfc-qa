@@ -118,7 +118,8 @@ The project's Cloud Run SHALL have a spend cap of $10 a month.
 
 `docs/cloud-run.md` SHALL give, in order, the commands that create the project, check every grant
 that allows reading the registry before a push, push the image, deploy the service, reach it and
-tear it all down. It SHALL say what the deploy found Cloud Run does.
+tear it all down. It SHALL say what the deploy found Cloud Run does, and how the public key's
+workspace is set up and checked.
 
 #### Scenario: Following the guide
 
@@ -134,3 +135,25 @@ tear it all down. It SHALL say what the deploy found Cloud Run does.
 
 - **WHEN** someone plans a change that depends on Cloud Run's behaviour
 - **THEN** the guide says which `X-Forwarded-For` entry Cloud Run appends, how long a cold start took, what becomes of work after the 504 with CPU only during requests, what the request log keeps about visitors, and what the spend cap does when reached
+
+#### Scenario: Checking the public workspace
+
+- **WHEN** someone reads the guide's section on the public key's workspace
+- **THEN** it gives the workspace's spend limit, rate limit and email thresholds, where in Anthropic's console each is set and checked, and that the workspace holds no key until CD creates one
+
+### Requirement: Limit and watch the public key's workspace
+
+The answer model's key for the public service SHALL belong to an Anthropic workspace of its own,
+with a spend limit of $5 a month and a rate limit of 10 requests a minute, that emails the owner
+when its spending reaches $2 and $4. The workspace SHALL hold no key until CD creates the
+public service's.
+
+#### Scenario: Workspace set up
+
+- **WHEN** the owner opens the public workspace's settings in Anthropic's console
+- **THEN** they show the $5 monthly spend limit, the rate limit of 10 requests a minute, and notifications at $2 and $4
+
+#### Scenario: Before CD
+
+- **WHEN** the public workspace is created in this change
+- **THEN** it has no key, so nothing can spend from it yet
