@@ -6,15 +6,15 @@
 
 The service SHALL be deployed in a Google Cloud project used for nothing else, in the owner's
 organization, in the `us-central1` region. The project SHALL have no service turned on beyond Cloud
-Run, Artifact Registry, Secret Manager, IAM, Cloud Storage, the Security Token Service, those Google
-turns on with them or refuses to turn off while they're on, Logging, Monitoring, Service Management
-and Service Usage. Every other service a new project starts with SHALL be turned off. Cloud Build and
+Run, Artifact Registry, Secret Manager, IAM, the Security Token Service, those Google turns on with
+them or refuses to turn off while they're on, Logging, Monitoring, Service Management and Service
+Usage. Every other service a new project starts with SHALL be turned off. Cloud Build and
 Container Scanning SHALL stay off.
 
 #### Scenario: The project's services are listed
 
 - **WHEN** the services turned on in the project are listed
-- **THEN** each is on the allowed list: Cloud Run, Artifact Registry, Secret Manager, IAM, Cloud Storage, the Security Token Service, Logging, Monitoring, Service Management, Service Usage, or a service recorded by name as turned on with the first six or needed by them
+- **THEN** each is on the allowed list: Cloud Run, Artifact Registry, Secret Manager, IAM, the Security Token Service, Logging, Monitoring, Service Management, Service Usage, or a service recorded by name as turned on with the first five or needed by them
 - **AND** neither Cloud Build nor Container Scanning is among them
 
 #### Scenario: A new project's default services
@@ -50,19 +50,20 @@ service agent, whose project role Google grants and Cloud Run needs.
 
 ### Requirement: Run as an identity of its own
 
-Both services SHALL run as one service account created for them, which SHALL be granted nothing
-beyond reading the two answer model keys' secrets.
+Each service SHALL run as a service account created for it, which SHALL be granted nothing beyond
+reading its own answer model key's secret: `rfc-qa-run` the public key's, `rfc-qa-smoke-run` the
+smoke key's.
 
 #### Scenario: The runtime account's grants
 
 - **WHEN** each key's secret's IAM policy and the policy of each of the project's ancestors, any folder and the organization included, are read
-- **THEN** the runtime account appears only as a reader of the two keys' secrets
+- **THEN** each runtime account appears only as a reader of its own service's key's secret, and neither can read the other's
 
 ### Requirement: Give the key from Secret Manager when the container runs
 
 Each answer model key SHALL be kept in a Secret Manager secret of its own and given to the container
 as an environment variable when it starts: the smoke key to the smoke service, the public key to the
-public service. Only the owner and the runtime account SHALL be able to read either secret. A key's
+public service. Only the owner and that service's runtime account SHALL be able to read each secret. A key's
 value SHALL NOT appear in a deploy command, in a service's configuration, in a workflow, its log or
 the guide.
 
@@ -94,10 +95,11 @@ new revision that has no traffic.
 
 ### Requirement: Guide the deploy and its teardown
 
-`docs/cloud-run.md` SHALL give, in order, the commands that create the project, check every grant
-that allows reading the registry or the inputs' bucket before a push or an upload, upload the
-inputs, set up CD's identity, secrets, environment and tag ruleset, push the image, deploy the
-services, reach them, check the guards from the owner's address and tear it all down. It SHALL say
+`docs/cloud-run.md` SHALL give, in order, the commands that create the project and the inputs'
+project, check every grant that allows reading the registry or the inputs' bucket before a push or
+an upload, upload the inputs, set up CD's identity, secrets, environment and tag ruleset, push the
+image, deploy the services, reach them, check the guards from the owner's address and tear it all
+down. It SHALL say
 what the deploy found Cloud Run does, and how the public key's workspace is set up and checked.
 
 #### Scenario: Following the guide
@@ -108,7 +110,7 @@ what the deploy found Cloud Run does, and how the public key's workspace is set 
 #### Scenario: Before a push
 
 - **WHEN** the guide reaches the push or the inputs' upload
-- **THEN** it first lists the grants that allow reading the registry or the bucket, those of the project and every ancestor included, and says to stop unless each is to a reader the image's boundary allows
+- **THEN** it first lists the grants that allow reading the registry or the bucket, those of both projects and every ancestor included, and says to stop unless each is to a reader the image's boundary allows
 
 #### Scenario: Reading what the platform does
 
@@ -123,7 +125,7 @@ what the deploy found Cloud Run does, and how the public key's workspace is set 
 #### Scenario: Taking it down
 
 - **WHEN** someone follows the guide's teardown
-- **THEN** it deletes both services, their images, the bucket's objects, the federation pool and the deploy account, and says what remains and how to check it
+- **THEN** it deletes both services, their images, the bucket's objects, the federation pool, the deploy account and the smoke service's runtime account, says how to delete the inputs' project, and says what remains and how to check it
 
 ### Requirement: Limit and watch the public key's workspace
 

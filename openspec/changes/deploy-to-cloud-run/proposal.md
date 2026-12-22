@@ -14,14 +14,15 @@ and an Azure failure never holds it up.
 - **A deploy on each release tag:** a new workflow runs when a `v*` tag is pushed, and waits for the
   owner's approval in a `release` environment that admits only those tags. A tag ruleset lets only
   the owner create, move or delete them, and the workflow stops unless the tagged commit is on
-  `main`. Its actions are pinned by commit SHA.
+  `main`. The owner is the ruleset's only bypass actor. Its actions are pinned by commit SHA.
 - **No stored cloud credential:** the workflow signs in to Google Cloud through Workload Identity
   Federation. Only this repository's `release` environment, on a tag, may act as a new deploy
   account, `rfc-qa-deploy`. That account can push and delete images in the one registry, read the
-  one bucket, deploy and invoke the two services, and run them as `rfc-qa-run`. It can't read a key
-  or change who may invoke a service.
+  one bucket, deploy and invoke the two services, and run them as their runtime accounts. It can't
+  read a key or change who may invoke a service.
 - **The index from a private bucket:** the owner uploads the real index and its 59 RFC files to a
-  bucket in the project. The workflow downloads them and builds the image on GitHub's runner. The
+  bucket in a project of its own, which runs nothing else. So no service agent of the main project
+  can read them. The workflow downloads them and builds the image on GitHub's runner. The
   Dockerfile already fails unless they match the hashes committed in `docker/index.sha256` and
   `docker/rfcs.sha256`. This is the real index's first push.
 - **Built once, deployed by digest:** the image is pushed once, and both services run that digest.
@@ -32,7 +33,10 @@ and an Azure failure never holds it up.
   the public key. The new revision gets no traffic until the runner has checked it through its tag's
   address. `/ready` must report all three guards on, two `X-Forwarded-For` headers must be refused,
   and a forged leading entry must get the same status as no forged entry. Only then does it take
-  the traffic. It stays IAM only until change 9.
+  the traffic. The one exception is the first deploy. Cloud Run can't create a service with no
+  traffic, so that revision takes the traffic first and is checked before the deploy succeeds.
+  Only the owner and the deploy account can invoke it then, and visitors can't reach the service
+  until change 9 opens it.
 - **A deploy doesn't undo a shutdown:** the workflow never changes who may invoke a service or its
   ingress. It stops before changing anything when the public service's ingress isn't open. The keys
   are made by hand, so it never makes or restores one.
@@ -44,6 +48,9 @@ and an Azure failure never holds it up.
 - **The public key, by hand:** Anthropic's Admin API can't create keys, so the owner creates the
   public key in the `rfc-qa-public` workspace and puts it in a second secret. The guide's claim that
   CD creates it is corrected.
+- **A runtime account for each service:** `rfc-qa` runs as `rfc-qa-run`, which reads only the public
+  key's secret. `rfc-qa-smoke` runs as a new `rfc-qa-smoke-run`, which reads only the smoke key's
+  secret. So neither service can read the other's key.
 - **Public logs stay clean:** the repository is public, and so are its workflow logs. The project's
   ID and number, the federation provider, the deploy account and the bucket are the environment's
   secrets, so GitHub masks them. The checks print outcomes, never an answer's text, an address or
@@ -54,15 +61,17 @@ and an Azure failure never holds it up.
 ### New Capabilities
 
 - `continuous-deployment`: how a release reaches Cloud Run: the tag and the approval that start it,
-  the federated identity and its grants, the inputs from the bucket, the build and the registry's
+  the federated identity and its grants, the inputs from the bucket in its own project, the build
+  and the registry's
   three images, the smoke service, the public service's checked candidate and its promotion, what a
   deploy leaves alone, and the checks the owner runs from their own address.
 
 ### Modified Capabilities
 
-- `cloud-deployment`: two services instead of one; the project's services gain Cloud Storage and
-  the Security Token Service; the deploy account joins who may invoke the services; the runtime
-  account reads both keys' secrets; each revision keeps at most one instance, with a second only
+- `cloud-deployment`: two services instead of one; the project's services gain the Security Token
+  Service; the deploy account joins who may invoke the services; each service runs as its own
+  account, which reads only its own key's secret; each revision keeps at most one instance, with a
+  second only
   while a new public revision is checked; the guide covers CD's setup, the owner's checks and the
   wider teardown; and the public workspace holds the one key the owner creates, kept only in its
   secret.
@@ -79,8 +88,9 @@ and an Azure failure never holds it up.
   (the Azure split and the new numbering), `ARCHITECTURE.md` and `CHANGELOG.md`.
 - **No code change** to the package or the image, and **no new dependency**.
 - **Cloud and GitHub setup:** the owner approves each batch before it runs:
-  - turning on two services;
-  - the bucket and the uploads;
+  - turning on the Security Token Service;
+  - the inputs' project, its bucket and the uploads;
+  - the smoke service's runtime account, and moving the smoke key's read grant to it;
   - the deploy account, its grants and federation;
   - the public key's secret;
   - the `release` environment and its secrets;

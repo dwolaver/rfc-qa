@@ -35,6 +35,11 @@ or delete such a tag. A deploy SHALL stop before changing anything unless the ta
 - **WHEN** anyone but the owner tries to create, move or delete a `v*` tag
 - **THEN** GitHub refuses it
 
+#### Scenario: Reading the tag ruleset's bypass list
+
+- **WHEN** the ruleset on `v*` tags is read
+- **THEN** its only bypass actor is the owner, and no role, team, app or key can bypass it
+
 ### Requirement: Act through a federated identity with narrow grants
 
 A deploy SHALL reach Google Cloud by exchanging its run's token through Workload Identity Federation,
@@ -54,19 +59,19 @@ SHALL be able to act as the deploy account.
 ### Requirement: Grant the deploy account only what a deploy needs
 
 The deploy account SHALL be able to push and delete images in the service's registry, read the
-inputs' bucket, deploy and invoke the two services, and run them as the runtime account. It SHALL
+inputs' bucket, deploy and invoke the two services, and run each as its runtime account. It SHALL
 NOT be able to read a secret's value or change who may invoke a service.
 
 #### Scenario: Reading the deploy account's grants
 
 - **WHEN** every policy that can grant the deploy account a role is read, each ancestor's included
-- **THEN** its roles are those listed, on the registry, the bucket, the project's Cloud Run and the runtime account, and none grants reading a secret's value or setting an IAM policy
+- **THEN** its roles are those listed, on the registry, the bucket, the project's Cloud Run and the two runtime accounts, and none grants reading a secret's value or setting an IAM policy
 
 ### Requirement: Build from the private bucket's checked inputs
 
-A deploy SHALL take the index and its RFC files from a private bucket in the service's project, and
-SHALL build the image on the workflow's runner with them. The build SHALL fail unless they match the
-hashes committed in the repository.
+A deploy SHALL take the index and its RFC files from a private bucket in a Google Cloud project that
+holds nothing else, and SHALL build the image on the workflow's runner with them. The build SHALL
+fail unless they match the hashes committed in the repository.
 
 #### Scenario: Inputs that match
 
@@ -81,7 +86,12 @@ hashes committed in the repository.
 #### Scenario: Reading the bucket's readers
 
 - **WHEN** the bucket's policy and each of its ancestors' are read
-- **THEN** only the owner, the deploy account and providers' service agents the image's boundary allows can read its objects, and the bucket refuses public access
+- **THEN** only the owner and the deploy account can read its objects, no service agent holds a role that can, and the bucket refuses public access
+
+#### Scenario: Reading the inputs' project
+
+- **WHEN** the services turned on in the bucket's project are listed
+- **THEN** Cloud Storage is the only one beyond those Google turns on with it or refuses to turn off, Logging, Monitoring, Service Management and Service Usage, and nothing runs there
 
 ### Requirement: Push once and deploy by digest
 
@@ -123,8 +133,10 @@ least one citation before the public service changes.
 ### Requirement: Check the public revision before it takes traffic
 
 A deploy SHALL deploy the public service with `RFC_QA_PUBLIC=1` and the public key as a revision
-with no traffic, check it through its own address, and only then move all traffic to it. The first
-deploy, which creates the service, SHALL check it the same way before reporting success.
+with no traffic, check it through its own address, and only then move all traffic to it. Only the
+first deploy, which creates the service while just the owner and the deploy account may invoke it,
+SHALL give its revision traffic before the check, and SHALL check it the same way before reporting
+success.
 
 #### Scenario: Readiness reports the guards
 
@@ -145,6 +157,11 @@ deploy, which creates the service, SHALL check it the same way before reporting 
 
 - **WHEN** any check of the new revision fails
 - **THEN** the deploy fails, and the revision already serving keeps all the traffic
+
+#### Scenario: The first deploy
+
+- **WHEN** a deploy creates the public service, which Cloud Run can't create without traffic
+- **THEN** the service is invokable by only the owner and the deploy account while it's checked, and a failed check fails the deploy, which says the service holds an unchecked revision
 
 ### Requirement: Leave a shutdown as found
 

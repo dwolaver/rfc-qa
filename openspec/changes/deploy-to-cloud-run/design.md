@@ -4,12 +4,13 @@
 
 Change 3 left the project ready to deploy again. It holds:
 - the empty registry `rfc-qa`;
-- the runtime account `rfc-qa-run`;
+- the runtime account `rfc-qa-run`, which reads the smoke key's secret;
 - the secret `anthropic-api-key`, holding the smoke key;
 - the $10 spend cap.
 
 It also turned off the `storage` service, keeping `storage-api` and `storage-component`, which Cloud
-Run needs. `iamcredentials` is on, turned on with IAM.
+Run needs. `iamcredentials` is on, turned on with IAM. The guide records that the Container Registry
+service agent's project role can read objects in the project's buckets.
 
 Change 3 measured these facts about Cloud Run:
 - It appends the visitor's address as the last `X-Forwarded-For` entry.
@@ -56,10 +57,15 @@ change is Cloud Run only.
 
 `.github/workflows/deploy.yml` runs on `push: tags: ['v*']`, in a single job bound to the environment
 `release`:
-- **The environment:** you are its required reviewer, and its deployment policy admits only `v*`
-  tags. Self-review is allowed, since you are the only maintainer.
+- **The environment:** the owner is its required reviewer, and its deployment policy admits only `v*`
+  tags. Self-review is allowed, since the owner is the only maintainer.
 - **The tag ruleset:** a repository ruleset on `refs/tags/v*` restricts creating, updating and
-  deleting such tags, with only the repository's admin able to bypass it.
+  deleting such tags. Its only bypass actor is the owner, named as a user. GitHub's settings page
+  offers only roles, teams and apps, but its rulesets API accepts `actor_type: User`, so the ruleset
+  is created through the API. If GitHub refuses a user on a personal repository, the fallback is
+  the repository admin role, with a check that no collaborator holds admin. That changes the spec's
+  bypass scenario, so it's settled in this change before the merge. Either way, a bypassed tag still
+  needs the owner's approval in `release`.
 - **The first step:** it checks out with full history and stops unless the tag's commit is an
   ancestor of `origin/main`. A ruleset can't require that.
 - **Concurrency:** one group, `deploy`, without cancelling, so two tags never deploy at once.
@@ -82,37 +88,72 @@ The setup:
 
 A principal set on the repository's ID is granted Workload Identity User on `rfc-qa-deploy`. The
 exchange needs the Security Token Service, `sts.googleapis.com`, which joins the allowed services.
-The workflow uses `google-github-actions/auth` to get an access token for gcloud and docker, and an
-ID token for the services, whose audience is the public service's URL.
+The workflow uses `google-github-actions/auth` to get an access token for gcloud and docker. Cloud
+Run accepts an ID token only for the service it was issued for, so the workflow gets one ID token for
+each service, right after deploying it, with that service's URL as its audience, from a further
+`auth` step. The candidate's checks use the public service's token at the candidate's tag URL.
 
 *Alternative:* direct federation to the resources without a service account. It works for some
-roles, but Cloud Run's deploy needs to act as `rfc-qa-run`, and an account makes the grants easy to
-read in one place.
+roles, but Cloud Run's deploy needs to act as each runtime account, and an account makes the
+grants easy to read in one place.
 
 ### 3. The deploy account's grants
 
 | Role | On | For |
 | --- | --- | --- |
 | Artifact Registry Repository Administrator | the repository `rfc-qa` | push, list, and delete old images; it can't set the repository's policy |
-| Storage Object Viewer | the bucket | download the inputs |
+| Storage Object Viewer | the bucket, in the inputs' project | download the inputs |
 | Cloud Run Developer | the project | create and update the two services, read their ingress; it can't set IAM policies |
 | Cloud Run Invoker | the project | the checks on both services |
-| Service Account User | `rfc-qa-run` | deploy revisions that run as it |
+| Service Account User | `rfc-qa-run` and `rfc-qa-smoke-run` | deploy revisions that run as them |
 
 Cloud Run roles go on the project because the first deploy creates the services. The project runs
 nothing else, so that's no wider in practice. Nothing grants Secret Manager: a deploy names a
-secret's version, and the runtime account reads it when an instance starts.
+secret's version, and the service's runtime account reads it when an instance starts.
+
+Each service runs as its own account, which reads only its own key:
+
+| Service | Runs as | Reads |
+| --- | --- | --- |
+| `rfc-qa` | `rfc-qa-run` | `anthropic-public-key` |
+| `rfc-qa-smoke` | `rfc-qa-smoke-run`, new | `anthropic-api-key`, the smoke key |
+
+`rfc-qa-run`'s read grant on `anthropic-api-key` moves to `rfc-qa-smoke-run`, so code running in
+the public container can't read the smoke key, nor the smoke container the public one.
+
+*Alternative:* one account reading both secrets. That's one account fewer, but it lets either
+service read the other's key.
 
 *Alternative:* the Writer role on the registry and pruning by hand. Deleting needs the repository
 administrator role, which still can't change who may read the registry.
 
-### 4. The bucket and its inputs
+### 4. The bucket, in a project of its own
 
-The bucket is one in `us-central1`, with uniform access and public access prevention enforced, and
-no versioning. Only `rfc-qa-deploy` holds a role on it. Its objects are `index/index.db` and
-`index/rfcs/rfcN.txt`, the files the hashes name. You upload them from your machine with
-`gcloud storage cp`, and replace them when a new index is listed in `docker/index.sha256`. Cloud
-Storage, `storage.googleapis.com`, joins the allowed services.
+In the service's project, the Container Registry service agent's project role can read objects in
+any bucket. That agent belongs to neither the registry nor the runtime the image's boundary allows.
+So the bucket lives in a second project, the inputs' project. It is in the same organization and
+billing account, and holds nothing else.
+
+**The inputs' project:**
+- It has only Cloud Storage, `storage.googleapis.com`, turned on, beyond what Google turns on with
+  it or refuses to turn off, and Logging, Monitoring, Service Management and Service Usage.
+- A new project's other default services are turned off, as the guide does for the main project.
+- No Cloud Run, no registry, and so no service agent with a role on its objects. The grant check
+  reads its policy to prove that.
+- The service's project keeps Cloud Storage off. Only the Security Token Service joins its allowed
+  services.
+
+**The bucket:**
+- It is in `us-central1`, with uniform access and public access prevention enforced, and no
+  versioning.
+- Only `rfc-qa-deploy` holds a role on it. The owner reads it through the project's Owner role.
+- Its objects are `index/index.db` and `index/rfcs/rfcN.txt`, the files the hashes name.
+- The owner uploads them from their machine with `gcloud storage cp`, and replaces them when a new
+  index is listed in `docker/index.sha256`.
+
+*Alternative:* the bucket in the service's project, with an IAM deny policy against every reader but
+the owner and the deploy account. That needs a deny-admin role at the organization, and it's not
+certain that deny policies bind Google's own service agents. A project of its own needs neither.
 
 A change to the index is a commit to the hash lists plus an upload. A tag whose lists don't match
 the bucket fails at the build, before anything is pushed.
@@ -158,11 +199,11 @@ Both services keep change 3's flags:
 - `--max-instances=1 --cpu-throttling --no-cpu-boost`;
 - gen2, 2 vCPU and 2 GiB;
 - the startup check on `/health`;
-- `--service-account=rfc-qa-run`.
+- `--service-account`, set to each service's own runtime account from decision 3.
 
 The deploy passes neither `--allow-unauthenticated` nor `--no-allow-unauthenticated`, nor
 `--ingress`, so a deploy never touches them. Cloud Run Developer can't set an IAM policy anyway.
-Keys are named `secret:latest`, so a key you rotate needs no workflow change.
+Keys are named `secret:latest`, so a key the owner rotates needs no workflow change.
 
 *Alternative:* deploying the public service with traffic and redeploying the old digest on failure.
 A failed check would then have served visitors for minutes once the link is public. The candidate
@@ -186,7 +227,7 @@ status, never an answer's text, an address or the URL. Its checks:
     country list places; if it was refused, the first address of the committed served list. Both
     statuses must match. That holds wherever the runner is, and costs at most two answers on the
     public key.
-- **`limits`**, for your machine:
+- **`limits`**, for the owner's machine:
   - `/ready` first, so that a cold start isn't counted in the minute.
   - Then the question six times, one after another. The first must be answered with a citation,
     the next four must not be 403 or 429, and the sixth must be 429 `RATE_LIMITED` with
@@ -220,13 +261,13 @@ The `release` environment holds these as secrets:
 GitHub masks any secret's value wherever it appears in a log, and the run.app address holds the
 project number, so the services' URLs are masked too. Commands run with `--quiet` and
 `--format=value(...)` where output is needed, and the script prints no answer text. The image's
-provenance attestation records the public repository and commit, as on your machine.
+provenance attestation records the public repository and commit, as on the owner's machine.
 
-### 10. The grant check stays on your machine
+### 10. The grant check stays on the owner's machine
 
 Reading every ancestor's policy needs roles at the organization, which the deploy account shouldn't
-hold. So the guide's grant check, extended to the bucket, the deploy account and the federation
-pool, is run by you:
+hold. So the guide's grant check, extended to the inputs' project, its bucket, both runtime
+accounts, the deploy account and the federation pool, is run by the owner:
 - before the first upload;
 - before the proving tag;
 - again whenever a service is turned on.
@@ -237,10 +278,10 @@ The roadmap's "CD checks every read grant" is met by the change, not by each run
 
 The workflow can run only from `main`'s history, so the owner merges first, with the
 `merge-before-archive` label. Then:
-1. You push `v0.8.0-rc.1` and approve the deploy. The runner's checks must pass.
-2. You run `check_deploy.py limits` through the proxy.
+1. The owner pushes `v0.8.0-rc.1` and approves the deploy. The runner's checks must pass.
+2. The owner runs `check_deploy.py limits` through the proxy.
 3. Setting `rfc-qa`'s ingress to internal and pushing `v0.8.0-rc.2` must stop at the shutdown check,
-   before building. Then you set ingress back to all; the service stays IAM only.
+   before building. Then the owner sets ingress back to all; the service stays IAM only.
 4. The results go into the guide's measurements and this design, in the archive's pull request.
 
 ## Risks / Trade-offs
@@ -255,9 +296,13 @@ The workflow can run only from `main`'s history, so the owner merges first, with
 - [Five answers take longer than a minute] → Warm answers take a few seconds, and `limits` warms
   the instance first. If the sixth isn't limited because the first left the window, the check says
   so, rather than passing.
-- [The real index is pushed beyond the owner's machine for the first time] → It goes only to a bucket and a
-  registry that only the owner, the deploy account and the boundary's service agents can read. The
-  grant check runs before the upload.
+- [The real index is pushed beyond the owner's machine for the first time] → It goes only to a
+  bucket in a project of its own that only the owner and the deploy account can read, and to a
+  registry that only they and the boundary's service agents can read. The grant check runs before
+  the upload.
+- [The first deploy gives an unchecked revision traffic] → Only the owner and the deploy account
+  can invoke the service then, and public access opens only in change 9, after checked deploys. A
+  failed first check fails the deploy and says the service holds an unchecked revision.
 - [Logs of a public repository] → Identifiers are masked secrets, and the script prints outcomes
   only. Read the first run's log for anything unmasked before the proof is recorded.
 - [GitHub-hosted runners are shared machines] → The runner holds a short-lived token and the
@@ -269,15 +314,18 @@ The workflow can run only from `main`'s history, so the owner merges first, with
 
 ## Migration Plan
 
-Before merge, each step runs only with your approval:
-1. Turn on `storage` and `sts`, and check the services list.
-2. Run the grant check, then create the bucket and upload the index and its RFC files.
-3. Create `rfc-qa-deploy` and its grants, and the pool, the provider and its binding.
-4. You create the public key in `rfc-qa-public`, and put it into the secret `anthropic-public-key`
-   with `read -rs`. Then grant `rfc-qa-run` read on it.
-5. Create the `release` environment with you as its reviewer, its tag policy and its secrets, and
-   the tag ruleset.
-6. Run the grant check again.
+Before merge, each step runs only with the owner's approval:
+1. Turn on `sts` in the service's project, and check the services list.
+2. Create the inputs' project, turn its default services off but Cloud Storage's, run the grant
+   check, then create the bucket and upload the index and its RFC files.
+3. Create `rfc-qa-smoke-run`, and move the read grant on `anthropic-api-key` from `rfc-qa-run` to
+   it.
+4. Create `rfc-qa-deploy` and its grants, and the pool, the provider and its binding.
+5. The owner creates the public key in `rfc-qa-public`, and puts it into the secret
+   `anthropic-public-key` with `read -rs`. Then grant `rfc-qa-run` read on it.
+6. Create the `release` environment with the owner as its reviewer, its tag policy and its secrets,
+   and the tag ruleset with the owner as its only bypass actor.
+7. Run the grant check again.
 
 After merge comes decision 11's proof. To roll back, move traffic to an earlier revision with
 `gcloud run services update-traffic`. To stop deploys, disable the workflow or remove the
