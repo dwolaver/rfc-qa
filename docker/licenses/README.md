@@ -9,6 +9,7 @@ Python packages stay where they are installed.
 | `gemma/TERMS_OF_USE.md` | The Gemma Terms of Use, last modified April 1, 2026, which cover EmbeddingGemma's weights | <https://gemma.ai/resources/terms.md.txt>, copied 2026-12-16 | `62ecf72b0b40271d6ef66d49368be0cfafe66ecb3b98a39ef0e9746af5983ba3` |
 | `gemma/PROHIBITED_USE_POLICY.md` | The Gemma Prohibited Use Policy, last modified February 21, 2024 | <https://gemma.ai/resources/prohibited-use.md.txt>, copied 2026-12-16 | `d3ef3b21a7c5c291b15fcdbc1de75505d2e98ffd8b6f7fe191fcb0a9de4c4dfc` |
 | `gemma/NOTICE` | The notice Section 3.1 of the terms requires | Section 3.1 of the terms above | |
+| `dbip/NOTICE` | The credit and licence link that DB-IP's IP to Country Lite database asks for, under CC BY 4.0, for the list of the places served | <https://db-ip.com/db/download/ip-to-country-lite> and <https://creativecommons.org/licenses/by/4.0/> | |
 | `ollama/LICENSE` | Ollama's MIT License, also inside its release archive's `GO_LICENSE` | <https://github.com/ollama/ollama/blob/v0.40.12/LICENSE> | `5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226` |
 | `sqlite-vec/LICENSE-MIT` | `sqlite-vec`'s MIT License, which its wheel doesn't include | <https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-MIT> | `6ce72bbe12d975bd5286e5ab0a064c069693300c47bccbc57bec18485f1621ea` |
 | `sqlite-vec/LICENSE-APACHE` | `sqlite-vec`'s Apache License 2.0, its other licence | <https://github.com/asg017/sqlite-vec/blob/v0.1.9/LICENSE-APACHE> | `a38070a94d4afd9cd710e3ce67bd1de78097cfe1784c1f0109ac95d3c196bfdc` |

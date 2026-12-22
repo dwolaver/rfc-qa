@@ -181,6 +181,8 @@
               "CONFIG_INVALID",
               "TIMED_OUT",
               "BUSY",
+              "REGION_NOT_SERVED",
+              "RATE_LIMITED",
               "NOT_FOUND",
               "METHOD_NOT_ALLOWED",
               "INTERNAL_ERROR"
@@ -198,6 +200,30 @@
           "message"
         ],
         "title": "ErrorDetail",
+        "type": "object"
+      },
+      "Guards": {
+        "description": "Which visitor guards the server was started with.",
+        "properties": {
+          "behind_proxy": {
+            "title": "Behind Proxy",
+            "type": "boolean"
+          },
+          "region_check": {
+            "title": "Region Check",
+            "type": "boolean"
+          },
+          "visitor_limits": {
+            "title": "Visitor Limits",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "behind_proxy",
+          "region_check",
+          "visitor_limits"
+        ],
+        "title": "Guards",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -275,6 +301,8 @@
               "CONFIG_INVALID",
               "TIMED_OUT",
               "BUSY",
+              "REGION_NOT_SERVED",
+              "RATE_LIMITED",
               "NOT_FOUND",
               "METHOD_NOT_ALLOWED",
               "INTERNAL_ERROR",
@@ -311,7 +339,7 @@
         "type": "object"
       },
       "Readiness": {
-        "description": "Whether the server can answer now, and each check's result: ``ok`` or a fixed word.",
+        "description": "Whether the server can answer now, and each check's result: ``ok`` or a fixed word. ``guards``\nsays which visitor guards are on, and doesn't change ``ready``: a server with them off, such as a\nprivate one, can be ready.",
         "properties": {
           "checks": {
             "additionalProperties": {
@@ -320,6 +348,9 @@
             "title": "Checks",
             "type": "object"
           },
+          "guards": {
+            "$ref": "#/components/schemas/Guards"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -327,7 +358,8 @@
         },
         "required": [
           "ready",
-          "checks"
+          "checks",
+          "guards"
         ],
         "title": "Readiness",
         "type": "object"
@@ -527,6 +559,16 @@
             },
             "description": "Bad Request"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -536,6 +578,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
           },
           "500": {
             "content": {
@@ -616,6 +668,16 @@
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

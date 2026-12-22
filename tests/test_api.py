@@ -4,6 +4,8 @@ calls a provider."""
 import asyncio
 import dataclasses
 import functools
+import gzip
+import ipaddress
 import json
 import logging
 import re
@@ -21,6 +23,7 @@ from fastapi.testclient import TestClient
 from rfc_qa import paths
 from rfc_qa.api import create_app, limits
 from rfc_qa.api.app import QUERY_ERRORS, REQUEST_LOGGER
+from rfc_qa.api.visitors import read_region_list
 from rfc_qa.chunk import Chunk
 from rfc_qa.errors import ConfigError, ModelResponseError, ModelUnavailableError
 from rfc_qa.generation import anthropic_model
@@ -891,9 +894,10 @@ def test_the_schema_describes_the_query(client):
     assert {"url", "obsolete"} <= set(citation["required"])
     assert citation["properties"]["url"]["type"] == "string"
     assert citation["properties"]["obsolete"]["type"] == "boolean"
-    for status in ("400", "500", "502", "503", "504"):
+    for status in ("400", "403", "429", "500", "502", "503", "504"):
         ref = operation["responses"][status]["content"]["application/json"]["schema"]["$ref"]
         assert ref.endswith("/ErrorBody")
+    # The guards' codes are listed whether or not the guards are on: this app has them all off.
     assert set(components["ErrorDetail"]["properties"]["code"]["enum"]) == {
         "INVALID_QUERY",
         "INDEX_UNAVAILABLE",
@@ -902,6 +906,8 @@ def test_the_schema_describes_the_query(client):
         "CONFIG_INVALID",
         "TIMED_OUT",
         "BUSY",
+        "REGION_NOT_SERVED",
+        "RATE_LIMITED",
         "NOT_FOUND",
         "METHOD_NOT_ALLOWED",
         "INTERNAL_ERROR",
@@ -945,7 +951,7 @@ def serve(site: Site, *flags: str) -> int:
 
 def test_serve_defaults(served, site):
     assert serve(site) == 0
-    assert served["run"] == {"host": "127.0.0.1", "port": 8000, "access_log": False}
+    assert served["run"] == {"host": "127.0.0.1", "port": 8000, "access_log": False, "proxy_headers": False}
     assert served["create_app"] == {
         "config_dir": site.config_dir,
         "data_dir": site.data_dir,
@@ -955,6 +961,9 @@ def test_serve_defaults(served, site):
         "web_dir": None,
         "log_questions": False,
         "api_docs": True,
+        "behind_proxy": False,
+        "region_list": None,
+        "visitor_limits": False,
     }
 
 
@@ -971,8 +980,47 @@ def test_serve_logs_questions_only_when_asked(served, site):
 def test_serve_flags(served, site):
     flags = ("--host", "0.0.0.0", "--port", "9000", "--timeout", "10", "--max-in-flight", "2")
     assert serve(site, *flags) == 0
-    assert served["run"] == {"host": "0.0.0.0", "port": 9000, "access_log": False}
+    assert served["run"] == {"host": "0.0.0.0", "port": 9000, "access_log": False, "proxy_headers": False}
     assert (served["create_app"]["timeout_seconds"], served["create_app"]["max_in_flight"]) == (10.0, 2)
+
+
+def test_uvicorn_never_takes_the_address_from_the_header(served, site, monkeypatch):
+    """Served with rfc-serve's options, a loopback request carrying X-Forwarded-For keeps the
+    connection's address, even with uvicorn told to trust every proxy."""
+    import socket
+    import threading
+    import urllib.request
+
+    import uvicorn
+
+    assert serve(site) == 0
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+
+    async def echo(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            return
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": scope["client"][0].encode()})
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    options = {**served["run"], "host": "127.0.0.1", "port": port}
+    server = uvicorn.Server(uvicorn.Config(echo, log_level="warning", **options))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        while not server.started:
+            assert thread.is_alive()
+            threading.Event().wait(0.02)
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/", headers={"X-Forwarded-For": "203.0.113.7"}
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.read().decode() == "127.0.0.1"
+    finally:
+        server.should_exit = True
+        thread.join(5)
 
 
 def test_serve_packaged_configuration(served):
@@ -1123,9 +1171,10 @@ def _stderr_after_a_question(served: dict[str, Any], site: Site, capsys: Any, *f
 
 def test_serve_writes_the_request_log_without_v(served, site, capsys):
     lines = _stderr_after_a_question(served, site, capsys)
-    assert len(lines) == 2
+    assert len(lines) == 3
     assert lines[0].startswith("A question holds its slot")
-    assert json.loads(lines[1])["outcome"] == "answered"
+    assert lines[1].startswith("Visitor guards: ")
+    assert json.loads(lines[2])["outcome"] == "answered"
 
 
 def test_serve_adds_the_library_records_with_v(served, site, capsys):
@@ -2572,3 +2621,316 @@ def test_the_schema_describes_the_corpus(client, comparing):
             "url",
             "obsoleted_by",
         }
+
+
+# --- The visitor guards ---
+
+SERVED = "203.0.113.7"
+ELSEWHERE = "198.51.100.9"
+REGIONS = read_region_list(
+    "# DB-IP Lite country 2026-12 (CC BY 4.0, https://db-ip.com): CA, US\n"
+    "203.0.113.0-203.0.113.255\n"
+    "2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff\n"
+)
+NOT_SERVED = (
+    403,
+    "REGION_NOT_SERVED",
+    "Questions are answered only for visitors in the United States and Canada.",
+)
+LIMITED = (429, "RATE_LIMITED", "You've asked too many questions. Try again later.")
+
+
+def ask_from(client: TestClient, forwarded_for: str, question: str = QUESTION) -> Any:
+    return client.post("/api/query", json={"question": question}, headers={"X-Forwarded-For": forwarded_for})
+
+
+@pytest.fixture
+def no_query(monkeypatch) -> list[str]:
+    """Record each question that reaches query(), which embeds it and calls the answer model."""
+    from rfc_qa import query as query_module
+    from rfc_qa.api import app as api_app
+
+    reached: list[str] = []
+    real = query_module.query
+
+    def recording(question: str, **options: Any) -> Any:
+        reached.append(question)
+        return real(question, **options)
+
+    monkeypatch.setattr(api_app, "query", recording)
+    return reached
+
+
+def test_a_served_visitor_is_answered(make_client, no_query):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    response = ask_from(client, f"{ELSEWHERE},{SERVED}")
+    assert response.status_code == 200
+    assert no_query == [QUESTION]
+
+
+def test_an_ipv6_visitor_is_checked(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    assert ask_from(client, "2001:db8::1").status_code == 200
+    assert error_of(ask_from(client, "2001:db9::1")) == NOT_SERVED
+
+
+def test_a_visitor_elsewhere_is_refused_before_any_model(make_client, no_query, site, request_log):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    response = ask_from(client, ELSEWHERE)
+    assert error_of(response) == NOT_SERVED
+    assert response.headers["X-Request-ID"] == response.json()["id"]
+    assert no_query == []
+    assert site.model.calls == []
+    (line,) = request_log()
+    assert (line["status"], line["outcome"], line["error_code"]) == (403, "refused", "REGION_NOT_SERVED")
+    assert line["question_chars"] == len(QUESTION)
+    assert ELSEWHERE not in json.dumps(line)
+
+
+def test_a_forged_entry_doesnt_get_a_visitor_in(make_client, no_query):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    assert error_of(ask_from(client, f"{SERVED},{ELSEWHERE}")) == NOT_SERVED
+    assert no_query == []
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"X-Forwarded-For": ""}, {"X-Forwarded-For": f"{SERVED}:443"}],
+    ids=["no header", "empty", "port"],
+)
+def test_a_visitor_with_no_address_is_refused(make_client, headers):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    response = client.post("/api/query", json={"question": QUESTION}, headers=headers)
+    assert error_of(response) == NOT_SERVED
+
+
+def test_two_forwarded_headers_are_refused(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    headers = [("X-Forwarded-For", SERVED), ("X-Forwarded-For", SERVED)]
+    response = client.post("/api/query", json={"question": QUESTION}, headers=headers)
+    assert error_of(response) == NOT_SERVED
+
+
+def test_without_the_proxy_flag_the_header_is_ignored(make_client):
+    # The test client's connection has no address, whatever the header says.
+    client = make_client(region_list=REGIONS)
+    assert error_of(ask_from(client, SERVED)) == NOT_SERVED
+
+
+def test_an_invalid_question_is_answered_as_invalid_first(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS)
+    assert error_of(ask_from(client, ELSEWHERE, "   "))[:2] == (400, "INVALID_QUERY")
+
+
+def test_the_open_routes_serve_a_visitor_elsewhere(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS, visitor_limits=True)
+    headers = {"X-Forwarded-For": ELSEWHERE}
+    assert client.get("/api/corpus", headers=headers).status_code == 200
+    assert client.get("/health", headers=headers).status_code == 200
+    assert client.get("/ready", headers=headers).status_code == 200
+    assert client.get("/openapi.json", headers=headers).status_code == 200
+
+
+def test_the_check_is_off_by_default(client):
+    assert client.post("/api/query", json={"question": QUESTION}).status_code == 200
+
+
+def test_an_answer_without_the_rfcs_is_refused_elsewhere(make_client, site, request_log):
+    client = make_client(behind_proxy=True, region_list=REGIONS, memory_answers=5)
+    query_id = ask_from(client, SERVED).json()["id"]
+    response = compare(client, query_id, headers={"X-Forwarded-For": ELSEWHERE})
+    assert error_of(response) == NOT_SERVED
+    assert site.memory.calls == []
+    assert request_log()[-1]["outcome"] == "refused"
+    assert compare(client, query_id, headers={"X-Forwarded-For": SERVED}).status_code == 200
+
+
+def test_the_sixth_question_in_a_minute_is_limited(make_client, no_query, request_log):
+    client = make_client(behind_proxy=True, visitor_limits=True)
+    for _ in range(5):
+        assert ask_from(client, SERVED).status_code == 200
+    response = ask_from(client, SERVED)
+    assert error_of(response) == LIMITED
+    assert 1 <= int(response.headers["Retry-After"]) <= 60
+    assert len(no_query) == 5
+    line = request_log()[-1]
+    assert (line["status"], line["outcome"], line["error_code"]) == (429, "limited", "RATE_LIMITED")
+    assert SERVED not in json.dumps(line)
+
+
+def test_failed_questions_count(make_client, site):
+    site.model.replies[QUESTION] = ModelUnavailableError("down")
+    client = make_client(behind_proxy=True, visitor_limits=True)
+    for _ in range(5):
+        assert ask_from(client, SERVED).status_code == 503
+    assert error_of(ask_from(client, SERVED)) == LIMITED
+
+
+def test_turned_away_questions_dont_count(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS, visitor_limits=True)
+    for _ in range(6):
+        assert error_of(ask_from(client, SERVED, ""))[0] == 400
+        assert error_of(ask_from(client, ELSEWHERE)) == NOT_SERVED
+    for _ in range(5):
+        assert ask_from(client, SERVED).status_code == 200
+    assert error_of(ask_from(client, SERVED)) == LIMITED
+
+
+def test_a_busy_question_doesnt_count(make_client, site):
+    client = make_client(behind_proxy=True, visitor_limits=True, max_in_flight=1)
+    site.model.hold(OTHER)
+    thread, result = in_thread(lambda: ask_from(client, SERVED, OTHER))
+    assert site.model.started[OTHER].wait(5)
+    for _ in range(3):
+        assert error_of(ask_from(client, SERVED))[1] == "BUSY"
+    site.model.release(OTHER)
+    thread.join(5)
+    assert result["value"].status_code == 200
+    # One counted so far: four more before the limit.
+    for _ in range(4):
+        assert ask_from(client, SERVED).status_code == 200
+    assert error_of(ask_from(client, SERVED)) == LIMITED
+
+
+def test_other_visitors_keep_their_own_limits(make_client):
+    client = make_client(behind_proxy=True, visitor_limits=True)
+    for _ in range(5):
+        ask_from(client, SERVED)
+    assert error_of(ask_from(client, SERVED)) == LIMITED
+    assert ask_from(client, "203.0.113.8").status_code == 200
+
+
+def test_forged_entries_dont_change_whose_limit(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS, visitor_limits=True)
+    for forged in range(5):
+        assert ask_from(client, f"192.0.2.{forged},{SERVED}").status_code == 200
+    assert error_of(ask_from(client, f"192.0.2.99,{SERVED}")) == LIMITED
+
+
+def test_answers_without_the_rfcs_arent_limited(make_client):
+    client = make_client(behind_proxy=True, visitor_limits=True, memory_answers=5)
+    query_id = ask_from(client, SERVED).json()["id"]
+    for _ in range(4):
+        ask_from(client, SERVED)
+    assert error_of(ask_from(client, SERVED)) == LIMITED
+    assert compare(client, query_id, headers={"X-Forwarded-For": SERVED}).status_code == 200
+
+
+def test_limits_are_off_by_default(make_client):
+    client = make_client(behind_proxy=True)
+    for _ in range(8):
+        assert ask_from(client, SERVED).status_code == 200
+
+
+def test_readiness_says_the_guards_are_on(make_client):
+    client = make_client(behind_proxy=True, region_list=REGIONS, visitor_limits=True)
+    response = client.get("/ready", headers={"X-Forwarded-For": ELSEWHERE})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ready"] is True
+    assert body["guards"] == {"behind_proxy": True, "region_check": True, "visitor_limits": True}
+
+
+def test_readiness_says_the_guards_are_off(client):
+    response = client.get("/ready")
+    assert response.status_code == 200
+    assert response.json()["guards"] == {
+        "behind_proxy": False,
+        "region_check": False,
+        "visitor_limits": False,
+    }
+
+
+def test_readiness_names_each_guard_alone(make_client):
+    body = make_client(visitor_limits=True).get("/ready").json()
+    assert body["guards"] == {"behind_proxy": False, "region_check": False, "visitor_limits": True}
+
+
+def test_guards_dont_make_a_server_ready(make_client, tmp_path):
+    client = make_client(data_dir=str(tmp_path), behind_proxy=True, region_list=REGIONS, visitor_limits=True)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json()["guards"]["region_check"] is True
+
+
+@pytest.fixture
+def region_file(tmp_path) -> Path:
+    path: Path = tmp_path / "served-ranges.txt.gz"
+    text = "# DB-IP Lite country 2026-12 (CC BY 4.0, https://db-ip.com): CA, US\n203.0.113.0-203.0.113.255\n"
+    path.write_bytes(gzip.compress(text.encode()))
+    return path
+
+
+def test_serve_turns_every_guard_on(served, site, region_file, capsys):
+    assert serve(site, "--behind-proxy", "--region-list", str(region_file), "--visitor-limits") == 0
+    options = served["create_app"]
+    assert (options["behind_proxy"], options["visitor_limits"]) == (True, True)
+    assert ipaddress.ip_address(SERVED) in options["region_list"]
+    line = capsys.readouterr().err.splitlines()[1]
+    assert line == (
+        "Visitor guards: a visitor's address is the proxy's last entry in X-Forwarded-For; questions are "
+        "answered only for the places in a list of 1 ranges, from DB-IP Lite country 2026-12 (CC BY 4.0, "
+        "https://db-ip.com): CA, US; each visitor may ask 5 questions a minute and 30 a day."
+    )
+
+
+def test_serve_states_that_every_guard_is_off(served, site, capsys):
+    assert serve(site) == 0
+    line = capsys.readouterr().err.splitlines()[1]
+    assert line == (
+        "Visitor guards: all off. A visitor's address is the connection's, questions are answered "
+        "wherever the visitor is, and no visitor is limited."
+    )
+
+
+def test_serve_states_some_guards_on(served, site, capsys):
+    assert serve(site, "--visitor-limits") == 0
+    line = capsys.readouterr().err.splitlines()[1]
+    assert "the connection's" in line
+    assert "wherever the visitor is" in line
+    assert "5 questions a minute and 30 a day" in line
+
+
+def test_serve_applies_the_guards(served, site, region_file):
+    seen: dict[str, Any] = {}
+
+    def on_run(app: Any) -> None:
+        with TestClient(app) as client:
+            seen["served"] = ask_from(client, SERVED).status_code
+            seen["elsewhere"] = error_of(ask_from(client, ELSEWHERE))
+
+    served["on_run"] = on_run
+    assert serve(site, "--behind-proxy", "--region-list", str(region_file)) == 0
+    assert seen == {"served": 200, "elsewhere": NOT_SERVED}
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        (None, "can't read"),
+        (b"", "first line"),
+        (b"# DB-IP Lite country 2026-12\n", "no range"),
+        (b"# DB-IP Lite country 2026-12\n203.0.113.9-203.0.113.1\n", "line 2"),
+        (b"\x1f\x8bnot gzip", "can't read"),
+        (gzip.compress(b"# DB-IP Lite country 2026-12\n203.0.113.0-203.0.113.255\n")[:30], "can't read"),
+        (
+            (lambda packed: packed[:12] + bytes(b ^ 0xFF for b in packed[12:40]) + packed[40:])(
+                gzip.compress(b"# DB-IP Lite country 2026-12\n203.0.113.0-203.0.113.255\n" * 50)
+            ),
+            "can't read",
+        ),
+    ],
+    ids=["missing", "empty", "no range", "bad line", "bad gzip", "cut short", "corrupt gzip"],
+)
+def test_serve_rejects_a_bad_region_list(served, site, capsys, tmp_path, contents, message):
+    path = tmp_path / "served-ranges.txt.gz"
+    if contents is not None:
+        path.write_bytes(contents)
+    with pytest.raises(SystemExit) as exit_info:
+        serve(site, "--region-list", str(path))
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "argument --region-list" in err
+    assert message in err
+    assert "run" not in served
+    assert "create_app" not in served

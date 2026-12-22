@@ -34,6 +34,14 @@ MEMORY_MAX_REMEMBERED = 1000
 # The Retry-After header sent with BUSY, in seconds.
 RETRY_AFTER_SECONDS = 5
 
+# With --visitor-limits, the questions one visitor may ask in each window, and the most visitors
+# counted at once. A visitor is an IPv4 address, or the IPv6 /64 holding an address.
+VISITOR_PER_MINUTE = 5
+VISITOR_PER_DAY = 30
+MINUTE_SECONDS = 60.0
+DAY_SECONDS = 24 * 60 * 60.0
+MAX_VISITORS = 10_000
+
 
 def slot_bound_seconds(config: "QueryConfig") -> float:
     """The longest a question can hold its slot, in seconds, from ``config``'s timeouts and deadline.

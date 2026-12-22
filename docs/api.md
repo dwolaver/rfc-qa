@@ -25,6 +25,7 @@ With the index built and the answer model's key set, as in the [quick start](../
 ```
 $ rfc-serve
 A question holds its slot for at most 270 s, from the timeouts and deadline configured at startup, if each Ollama call ends within its timeout. A timeout limits each wait on a connection, so a trickling reply from Ollama can take longer.
+Visitor guards: all off. A visitor's address is the connection's, questions are answered wherever the visitor is, and no visitor is limited.
 INFO:     Started server process [12345]
 INFO:     Waiting for application startup.
 INFO:     Application startup complete.
@@ -40,6 +41,9 @@ INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
 | `--memory-answers` | The most [answers without the RFCs](#answers-without-the-rfcs) one run of the server makes; 0 turns them off | `0` |
 | `--web-dir` | A directory of a built web page to [serve at `/`](#serving-the-page), beside the API | none: no page |
 | `--no-docs` | Turn off FastAPI's pages at `/docs` and `/redoc`, which load scripts from other sites; `/openapi.json` stays | on: both pages |
+| `--behind-proxy` | Take a visitor's address from the proxy's entry in `X-Forwarded-For`, as [Visitor guards](#visitor-guards) gives; only behind such a proxy | off: the connection's address |
+| `--region-list FILE` | Answer questions only from visitors whose address is in this list, plain or gzipped; see [Visitor guards](#visitor-guards) | none: every visitor is answered |
+| `--visitor-limits` | Limit each visitor to 5 questions a minute and 30 a day; see [Visitor guards](#visitor-guards) | off |
 | `--log-questions` | Log [questions' text](#questions-in-the-log), bugs' whole tracebacks and providers' messages as they came, and leave `ANTHROPIC_LOG` to the SDK: for local use | off: no question text |
 | `--config-dir` | The directory holding `query.toml` | as for the commands, in [Configuration](configuration.md#choosing-the-configuration-directory) |
 | `--data-dir` | The directory holding `index.db` | as for the commands, in [Configuration](configuration.md#choosing-the-data-directory) |
@@ -284,7 +288,9 @@ The route has two codes of its own, beside those of a question, which it uses in
 
 An ID that was never issued, has expired or belongs to a question with no found answer gets the same
 404. Each call takes a place under `--max-in-flight` and has the `--timeout` deadline, as a question
-does. A used-up limit is reported before `BUSY`, since waiting won't help.
+does. A used-up limit is reported before `BUSY`, since waiting won't help. With `--region-list`, a
+visitor outside the places served gets `REGION_NOT_SERVED` here too, before the ID is looked up;
+`--visitor-limits` doesn't count these calls, which `--memory-answers` already caps.
 
 ## Errors
 
@@ -304,6 +310,7 @@ provider's reply. The detailed message goes to the request log, under the same I
 | Status | Code | Message |
 | --- | --- | --- |
 | 400 | `INVALID_QUERY` | `The question is empty.`, `The question is longer than 500 characters.` or `The request must be a JSON object with a question string.` |
+| 403 | `REGION_NOT_SERVED` | `Questions are answered only for visitors in the United States and Canada.` |
 | 404 | `NOT_FOUND` | `The API has no such route.` |
 | 405 | `METHOD_NOT_ALLOWED` | `This route doesn't accept that method.`, with the header `Allow` |
 | 500 | `CONFIG_INVALID` | `The server isn't configured correctly.` |
@@ -311,6 +318,7 @@ provider's reply. The detailed message goes to the request log, under the same I
 | 502 | `MODEL_INVALID_RESPONSE` | `The answer model gave a reply that couldn't be used. Try asking again.` |
 | 503 | `INDEX_UNAVAILABLE` | `The RFC index isn't available right now. Try again later.` |
 | 503 | `MODEL_UNAVAILABLE` | `The answer model isn't available right now. Try again later.` |
+| 429 | `RATE_LIMITED` | `You've asked too many questions. Try again later.`, with the header `Retry-After` |
 | 503 | `BUSY` | `The server is busy. Try again in a moment.`, with the header `Retry-After: 5` |
 | 504 | `TIMED_OUT` | `The answer took too long. Try again later.` |
 
@@ -360,6 +368,50 @@ When a dependency hangs, for example Ollama accepting connections but never repl
 4. As each held question's work ends, by its own timeout or because the dependency answers, its place
    is freed and logged. The server answers again without a restart.
 
+## Visitor guards
+
+A server open to anyone can turn on three guards, each with its own flag and each off by default.
+The image turns all three on with one switch, as [Docker](docker.md) describes.
+
+- **`--behind-proxy`: the visitor's address.** Behind a proxy, the connection comes from the proxy,
+  so the visitor's address has to come from a header. Cloud Run appends the address it got the
+  request from as the last entry of `X-Forwarded-For`, and keeps whatever the visitor wrote before
+  it. With this flag the server takes that last entry and nothing else: not an earlier entry, not
+  `Forwarded`, and no address at all when the request has two `X-Forwarded-For` headers or the last
+  entry isn't an address. An IPv4-mapped IPv6 address counts as its IPv4 address. Without the flag
+  the address is the connection's, and the header is ignored; uvicorn is told not to read it either.
+  Use the flag only behind a proxy that appends the entry: reached directly, a visitor could write
+  it.
+- **`--region-list FILE`: the places served.** Questions are answered only for visitors whose
+  address is in the list's ranges; any other visitor, and one with no address, gets
+  `REGION_NOT_SERVED`. The list is built from DB-IP's free country database by
+  `scripts/build_country_list.py`, and the one committed in `docker/countries/` serves the United
+  States and Canada; its README says how to refresh it. Its first line names its source and month.
+  The server reads it when it starts, and exits with status 2, naming the flag, when it's missing,
+  empty or has a bad line. A database can place an address wrongly, and a VPN changes where a
+  visitor seems to be, so the check keeps out casual use from elsewhere rather than everyone.
+- **`--visitor-limits`: questions per visitor.** Each visitor may ask 5 questions in any minute and
+  30 in any 24 hours. Past either, a question gets `RATE_LIMITED`, with `Retry-After` the seconds
+  until a question would be counted again, the later of the two when both are full. A visitor is an
+  IPv4 address, or an IPv6 /64, since one IPv6 home or phone network usually has a whole /64. All
+  visitors with no address share one count. The counts are kept in memory only, so a restart or a
+  new instance starts them again, and the server keeps at most 10,000 visitors, dropping the one
+  counted longest ago.
+
+The guards apply only to `POST /api/query`, and the region check also to the answer without the
+RFCs. The page, `/api/corpus`, `/health`, `/ready` and the schema answer every visitor. A question
+is checked in this order, and the first that fails answers it:
+
+1. `INVALID_QUERY`, for a question that isn't valid.
+2. `REGION_NOT_SERVED`, for a visitor outside the places served.
+3. `RATE_LIMITED`, for a visitor past a limit.
+4. `BUSY`, when every place under the cap is held.
+
+A question that passes all four is counted against its visitor's limits, whatever its outcome: an
+answer, a failure or a timeout each count. One turned away by any of the four isn't counted. Neither
+model is called for a refused or limited question. The server says at startup which guards are on,
+with the list's source line and the limits, and `/ready` reports them in `guards`.
+
 ## The request's ID
 
 Every request to a path under `/api` gets a random ID of 32 lowercase hexadecimal characters. It's in
@@ -376,12 +428,13 @@ spend one of the server's calls. A visitor who quotes such an ID shares that too
 - **`GET /health`** answers `{"status": "ok"}` with status 200 while the process is up. It checks
   nothing else, and answers even when every place under the cap is held.
 - **`GET /ready`** answers 200 when a question could be answered now, and 503 otherwise, with each
-  check's result. It never calls a paid provider: for Anthropic it only checks that the key is set.
+  check's result, and `guards`, which says whether each visitor guard is on and doesn't change
+  `ready`. It never calls a paid provider: for Anthropic it only checks that the key is set.
   It answers within the same deadline as a question. Only one set of checks runs at a time: a probe
   that comes while one runs waits for it, so frequent probes during a hang don't pile up.
 
   ```json
-  {"ready": false, "checks": {"index": "ok", "embedding_model": "ok", "answer_model": "no_key", "capacity": "ok"}}
+  {"ready": false, "checks": {"index": "ok", "embedding_model": "ok", "answer_model": "no_key", "capacity": "ok"}, "guards": {"behind_proxy": false, "region_check": false, "visitor_limits": false}}
   ```
 
   | Check | Results other than `ok` |
@@ -413,7 +466,7 @@ or without `-v`. Requests to `/health` and `/ready` aren't logged, unless one me
 | `method` | The method, or `(other)` for one that isn't a standard HTTP method |
 | `path` | The path of a route the API has, or `(unknown)` for any other, so that text typed as a path isn't logged |
 | `status` | The status it was answered with |
-| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out` or `busy`; for an answer without the RFCs also `saved` and `limited`; for the corpus `listed` or `failed` |
+| `outcome` | `answered`, `declined`, `rejected` (the model's answer was turned down), `failed`, `timed_out`, `busy`, `refused` (`REGION_NOT_SERVED`) or `limited` (`RATE_LIMITED`); for an answer without the RFCs also `saved`, `limited` and `refused`; for the corpus `listed` or `failed` |
 | `late` | `true` on the extra line for a timed-out question, written when its work finishes |
 | `error_code`, `error_detail` | The error's code, and its detailed message, which the visitor doesn't see; for `INTERNAL_ERROR`, the exceptions' types and stack frames, or the whole traceback with `--log-questions`. A provider's message in it is at most 300 characters |
 | `answer_rejected` | Whether the model's answer was rejected |
@@ -428,6 +481,9 @@ that started a model call logs that call's timings and tokens, with `answered` o
 got another request's answer logs `saved`, and one refused by the limit `limited`, both with `null`
 figures, so adding up the log counts each paid call once. Only the request that started a call gets
 a late line.
+
+A refused or limited question's line has its status, code and `question_chars`, and never the
+visitor's address, country or block; Cloud Run's own request log keeps the address.
 
 A bug gets one line wherever it's met, outside `/api` too, where the path is `(unknown)`. The line
 is the bug's only record: the web server and the event loop print no traceback of it. Probes of

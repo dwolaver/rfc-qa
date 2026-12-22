@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rfc_qa import paths
 from rfc_qa.api import limits
+from rfc_qa.api.visitors import RegionList, guards_line, load_region_list
 from rfc_qa.cli import add_verbose_argument, configure_logging, report_error
 from rfc_qa.errors import RfcQaError
 from rfc_qa.query import load_query_config
@@ -80,6 +81,15 @@ def _page_dir(text: str) -> Path:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
+def _region_list(text: str) -> RegionList:
+    # Loaded here, as the flag is parsed and before FastAPI is imported, so that a bad list stops the
+    # server at once, with the flag in the message.
+    try:
+        return load_region_list(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     default_data_dir = paths.default_data_dir()
     parser = argparse.ArgumentParser(description="Serve the HTTP API that answers questions about RFCs.")
@@ -130,6 +140,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="For local use: log each question's text, bugs' whole tracebacks and providers' messages as "
         "they came, and leave ANTHROPIC_LOG to the SDK. By default the server's output holds no "
         "question's text.",
+    )
+    parser.add_argument(
+        "--behind-proxy",
+        action="store_true",
+        help="Take a visitor's address from the last entry of X-Forwarded-For, which a proxy such as "
+        "Cloud Run appends, and from no other entry or header. Only behind such a proxy: a visitor "
+        "reaching the server directly can write that header. By default the address is the "
+        "connection's.",
+    )
+    parser.add_argument(
+        "--region-list",
+        type=_region_list,
+        metavar="FILE",
+        help="Answer questions only from visitors whose address is in this list of ranges, plain or "
+        "gzipped, as scripts/build_country_list.py builds it. Others get REGION_NOT_SERVED, as does a "
+        "visitor with no address. By default every visitor is answered.",
+    )
+    parser.add_argument(
+        "--visitor-limits",
+        action="store_true",
+        help=f"Limit each visitor, an IPv4 address or an IPv6 /64, to {limits.VISITOR_PER_MINUTE} "
+        f"questions a minute and {limits.VISITOR_PER_DAY} a day; past them a question gets "
+        "RATE_LIMITED. The counts are kept in memory. By default visitors aren't limited.",
     )
     parser.add_argument(
         "--config-dir",
@@ -193,6 +226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return report_error(exc)
 
     print(limits.bound_line(config), file=sys.stderr, flush=True)
+    print(guards_line(args.behind_proxy, args.region_list, args.visitor_limits), file=sys.stderr, flush=True)
     show_request_log()
     app = create_app(
         config_dir=None if config_dir.is_packaged else str(config_dir.location),
@@ -203,6 +237,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         web_dir=args.web_dir,
         log_questions=args.log_questions,
         api_docs=args.api_docs,
+        behind_proxy=args.behind_proxy,
+        region_list=args.region_list,
+        visitor_limits=args.visitor_limits,
     )
-    uvicorn.run(app, host=args.host, port=args.port, access_log=False)
+    # proxy_headers off: uvicorn would otherwise take a client's address from X-Forwarded-For, by its
+    # own rule, for connections from FORWARDED_ALLOW_IPS or loopback. The application's rule, used
+    # only with --behind-proxy, is the one that reads that header.
+    uvicorn.run(app, host=args.host, port=args.port, access_log=False, proxy_headers=False)
     return 0

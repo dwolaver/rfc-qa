@@ -61,6 +61,17 @@ test("the page credits the IETF as the RFCs' source beside that notice, before a
   expect(notice).toBeVisible();
 });
 
+test("the page credits DB-IP beside the IETF, in a new tab without access to the page", () => {
+  render(<App />);
+  const notice = screen.getByText(/They can be wrong/);
+  expect(notice).toHaveTextContent(/The country a visitor is in comes from IP Geolocation by DB-IP\./);
+  const credit = within(notice).getByRole("link", { name: "IP Geolocation by DB-IP" });
+  expect(credit).toBeVisible();
+  expect(credit).toHaveAttribute("href", "https://db-ip.com");
+  expect(credit).toHaveAttribute("target", "_blank");
+  expect(credit).toHaveAttribute("rel", "noopener noreferrer");
+});
+
 describe("asking", () => {
   test("a found answer is shown with its sources", async () => {
     stubFetch(json(answer()));
@@ -140,6 +151,27 @@ describe("errors", () => {
     ).toBeInTheDocument();
     expect(within(result()).getByText(ID)).toBeInTheDocument();
     expect(within(result()).getByText(/Quote it if you report this problem/)).toBeInTheDocument();
+    expect(
+      within(result()).getByRole("heading", { name: "The question couldn't be answered" }),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(stub).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    [
+      403,
+      "REGION_NOT_SERVED",
+      "Questions are answered only for visitors in the United States and Canada.",
+      {},
+    ],
+    [429, "RATE_LIMITED", "You've asked too many questions. Try again later.", { "Retry-After": "60" }],
+  ])("a %i %s shows its message and the request ID", async (status, code, message, headers) => {
+    const stub = stubFetch(json(errorBody(code, message), status, headers));
+    render(<App />);
+    await askTyped();
+    expect(await within(result()).findByText(message)).toBeInTheDocument();
+    expect(within(result()).getByText(ID)).toBeInTheDocument();
     expect(
       within(result()).getByRole("heading", { name: "The question couldn't be answered" }),
     ).toBeInTheDocument();

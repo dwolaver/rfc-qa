@@ -49,6 +49,7 @@ from rfc_qa import embedding, paths
 from rfc_qa.api import limits
 from rfc_qa.api.page import check_page_dir, page_mount
 from rfc_qa.api.recent import RecentAnswers
+from rfc_qa.api.visitors import Address, RegionList, VisitorLimits, visitor_address
 from rfc_qa.errors import ConfigError, RfcQaError
 from rfc_qa.generation.answer_generator import AnswerModel, MemoryModel
 from rfc_qa.memory_answer import MemoryAnswer, answer_without_rfcs
@@ -83,6 +84,8 @@ ErrorCode = Literal[
     "CONFIG_INVALID",
     "TIMED_OUT",
     "BUSY",
+    "REGION_NOT_SERVED",
+    "RATE_LIMITED",
     "NOT_FOUND",
     "METHOD_NOT_ALLOWED",
     "INTERNAL_ERROR",
@@ -96,6 +99,8 @@ QUESTION_TOO_LONG = f"The question is longer than {limits.QUESTION_MAX_CHARS} ch
 MALFORMED_REQUEST = "The request must be a JSON object with a question string."
 TIMED_OUT = "The answer took too long. Try again later."
 BUSY = "The server is busy. Try again in a moment."
+REGION_NOT_SERVED = "Questions are answered only for visitors in the United States and Canada."
+RATE_LIMITED = "You've asked too many questions. Try again later."
 NOT_FOUND = "The API has no such route."
 METHOD_NOT_ALLOWED = "This route doesn't accept that method."
 INTERNAL_ERROR = "Something went wrong on the server."
@@ -218,11 +223,22 @@ class MemoryErrorBody(BaseModel):
     error: MemoryErrorDetail
 
 
+class Guards(BaseModel):
+    """Which visitor guards the server was started with."""
+
+    behind_proxy: bool
+    region_check: bool
+    visitor_limits: bool
+
+
 class Readiness(BaseModel):
-    """Whether the server can answer now, and each check's result: ``ok`` or a fixed word."""
+    """Whether the server can answer now, and each check's result: ``ok`` or a fixed word. ``guards``
+    says which visitor guards are on, and doesn't change ``ready``: a server with them off, such as a
+    private one, can be ready."""
 
     ready: bool
     checks: dict[str, str]
+    guards: Guards
 
 
 # What the request log has in place of a path or method that isn't one the API knows. Both are text
@@ -301,6 +317,11 @@ class _Server:
     slots: asyncio.Semaphore
     log: LogSettings
     memory_model: MemoryModel | None = None
+    # The visitor guards: whether the address is the proxy's entry, the places served, and the
+    # per-visitor limits. Each is off when false or None.
+    behind_proxy: bool = False
+    region_list: RegionList | None = None
+    visitor_limits: VisitorLimits | None = None
     # Work that outlived its request but is still running, kept so its tasks aren't garbage collected.
     running: set["asyncio.Task[Any]"] = field(default_factory=set)
     # The readiness check in progress, which every probe shares, and the results it has so far.
@@ -681,6 +702,19 @@ def _readiness(server: _Server, checks: dict[str, str]) -> None:
             checks["answer_model"] = "no_key"
 
 
+def _refused(
+    server: _Server, request_id: str, scope: Scope, address: Address | None, question: str | None
+) -> JSONResponse | None:
+    """The response for a visitor at ``address``, which may be ``None``, outside the places served, or
+    ``None`` when the check is off or the address is served. Logs no address."""
+    if server.region_list is None or address in server.region_list:
+        return None
+    log_request(
+        server.log, request_id, scope, 403, "refused", question=question, error_code="REGION_NOT_SERVED"
+    )
+    return error_response(request_id, 403, "REGION_NOT_SERVED", REGION_NOT_SERVED)
+
+
 async def _compare(server: _Server, recent: RecentAnswers, query_id: str, request: Request) -> JSONResponse:
     """Answer a remembered question without the RFCs.
 
@@ -688,6 +722,11 @@ async def _compare(server: _Server, recent: RecentAnswers, query_id: str, reques
     which doesn't suspend. So two requests can't both start the last call, or two for one ID.
     """
     request_id = new_request_id()
+    # Before the lookup, so that a visitor from elsewhere learns nothing about the IDs remembered.
+    address = visitor_address(request.scope, server.behind_proxy)
+    refusal = _refused(server, request_id, request.scope, address, None)
+    if refusal is not None:
+        return refusal
     entry = recent.get(query_id)
     if entry is None:
         code: MemoryErrorCode = "ANSWER_NOT_AVAILABLE"
@@ -825,6 +864,9 @@ def create_app(
     web_dir: str | os.PathLike[str] | None = None,
     log_questions: bool = False,
     api_docs: bool = True,
+    behind_proxy: bool = False,
+    region_list: RegionList | None = None,
+    visitor_limits: bool = False,
 ) -> FastAPI:
     """Build the API's application.
 
@@ -846,6 +888,12 @@ def create_app(
 
     ``api_docs`` is whether FastAPI's pages at ``/docs`` and ``/redoc`` are served, which load
     scripts from other sites. ``/openapi.json`` is served either way.
+
+    The visitor guards are off by default. ``behind_proxy`` takes a visitor's address from the last
+    entry of the request's one ``X-Forwarded-For`` header, the one a proxy such as Cloud Run appends,
+    rather than from the connection. ``region_list`` answers questions only from addresses in it.
+    ``visitor_limits`` limits each visitor to ``limits.VISITOR_PER_MINUTE`` questions a minute and
+    ``limits.VISITOR_PER_DAY`` a day, counted when a question takes a slot.
 
     Raises :class:`ValueError` for a timeout that isn't a positive finite number, a cap that isn't
     a whole number from 1 to ``limits.MAX_IN_FLIGHT_LIMIT``, or ``memory_answers`` that isn't a
@@ -874,6 +922,9 @@ def create_app(
         slots=asyncio.Semaphore(cap),
         log=LogSettings(questions=log_questions, compares=recent is not None),
         memory_model=memory_model,
+        behind_proxy=behind_proxy,
+        region_list=region_list,
+        visitor_limits=VisitorLimits() if visitor_limits else None,
     )
     app = FastAPI(
         title="rfc-qa",
@@ -910,7 +961,7 @@ def create_app(
     app.add_exception_handler(StarletteHTTPException, routing_error)
 
     errors: dict[int | str, dict[str, Any]] = {
-        status: {"model": ErrorBody} for status in (400, 500, 502, 503, 504)
+        status: {"model": ErrorBody} for status in (400, 403, 429, 500, 502, 503, 504)
     }
 
     @app.post(QUERY_ROUTE, response_model=AnswerBody, responses=errors)
@@ -930,6 +981,23 @@ def create_app(
                 error_code="INVALID_QUERY",
             )
             return error_response(request_id, 400, "INVALID_QUERY", reason)
+        address = visitor_address(request.scope, server.behind_proxy)
+        refusal = _refused(server, request_id, request.scope, address, question)
+        if refusal is not None:
+            return refusal
+        # The limit before BUSY, so that a question turned away as BUSY isn't counted.
+        wait = None if server.visitor_limits is None else server.visitor_limits.retry_after(address)
+        if wait is not None:
+            log_request(
+                server.log,
+                request_id,
+                request.scope,
+                429,
+                "limited",
+                question=question,
+                error_code="RATE_LIMITED",
+            )
+            return error_response(request_id, 429, "RATE_LIMITED", RATE_LIMITED, **{"Retry-After": str(wait)})
         if server.slots.locked():
             log_request(
                 server.log, request_id, request.scope, 503, "busy", question=question, error_code="BUSY"
@@ -937,7 +1005,10 @@ def create_app(
             return error_response(
                 request_id, 503, "BUSY", BUSY, **{"Retry-After": str(limits.RETRY_AFTER_SECONDS)}
             )
-        # The slot is free, so this doesn't wait. Nothing runs between the check and taking it.
+        # Counted as it takes the slot, whatever comes of it: a failed or late call may still be billed.
+        # The slot is free, so this doesn't wait. Nothing runs between the checks and taking it.
+        if server.visitor_limits is not None:
+            server.visitor_limits.count(address)
         await server.slots.acquire()
         timed_out = False
 
@@ -1026,7 +1097,7 @@ def create_app(
 
     if recent is not None:
         memory_errors: dict[int | str, dict[str, Any]] = {
-            status: {"model": MemoryErrorBody} for status in (400, 404, 500, 502, 503, 504)
+            status: {"model": MemoryErrorBody} for status in (400, 403, 404, 500, 502, 503, 504)
         }
 
         @app.post(MEMORY_ROUTE, response_model=MemoryAnswerBody, responses=memory_errors)
@@ -1143,7 +1214,12 @@ def create_app(
         # Sampled after the checks, which can take most of the deadline.
         checks["capacity"] = "busy" if server.slots.locked() else "ok"
         all_ok = all(value == "ok" for value in checks.values())
-        body = Readiness(ready=all_ok, checks=checks)
+        guards = Guards(
+            behind_proxy=server.behind_proxy,
+            region_check=server.region_list is not None,
+            visitor_limits=server.visitor_limits is not None,
+        )
+        body = Readiness(ready=all_ok, checks=checks, guards=guards)
         return JSONResponse(body.model_dump(), status_code=200 if all_ok else 503)
 
     if page_dir is not None:

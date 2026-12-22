@@ -86,7 +86,11 @@ export function App() {
         <p className="caution">
           Answers are written by a language model from the indexed RFCs. They can be wrong, so check them
           against their sources. The passages behind them come from RFCs published by the IETF. Each RFC is
-          under its own copyright notice, which the linked RFC carries.
+          under its own copyright notice, which the linked RFC carries. The country a visitor is in comes from{" "}
+          <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">
+            IP Geolocation by DB-IP
+          </a>
+          .
         </p>
         <section className="result" aria-live="polite" aria-busy={busy} aria-label="Result">
           {status.state === "waiting" && <p className="waiting">{WAITING_MESSAGE}</p>}

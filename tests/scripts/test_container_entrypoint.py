@@ -452,3 +452,48 @@ def test_the_server_runs_without_the_apis_pages_and_logs_no_question():
     command = entrypoint.server_command()
     assert "--no-docs" in command
     assert "--log-questions" not in command
+
+
+GUARDS = ["--behind-proxy", "--region-list", "/srv/rfc-qa/countries/served-ranges.txt.gz", "--visitor-limits"]
+
+
+def test_public_turns_on_every_guard_with_the_images_list():
+    assert entrypoint.is_public({"RFC_QA_PUBLIC": "1"}) is True
+    command = entrypoint.server_command(public=True)
+    assert command[-len(GUARDS) :] == GUARDS
+    assert command[: -len(GUARDS)] == entrypoint.server_command()
+
+
+@pytest.mark.parametrize(
+    "environ", [{}, {"RFC_QA_PUBLIC": ""}, {"RFC_QA_PUBLIC": "0"}], ids=["unset", "empty", "0"]
+)
+def test_no_guard_without_the_switch(environ):
+    assert entrypoint.is_public(environ) is False
+    command = entrypoint.server_command()
+    assert not set(GUARDS) & set(command)
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "2", " 1", "1 ", "on"])
+def test_any_other_value_stops_the_container_before_ollama(monkeypatch, capsys, value):
+    def started(*args, **kwargs):
+        raise AssertionError("nothing may start")
+
+    monkeypatch.setattr(entrypoint, "supervise", started)
+    monkeypatch.setattr(subprocess, "Popen", started)
+    assert entrypoint.main({"RFC_QA_PUBLIC": value}) == 2
+    err = capsys.readouterr().err
+    assert "RFC_QA_PUBLIC" in err
+    assert repr(value) in err
+
+
+@pytest.mark.parametrize(("value", "guarded"), [("1", True), ("0", False)])
+def test_main_passes_the_switch_on(monkeypatch, value, guarded):
+    seen = {}
+
+    def supervise(settings, environ=None):
+        seen["command"] = list(settings.server_command)
+        return 0
+
+    monkeypatch.setattr(entrypoint, "supervise", supervise)
+    assert entrypoint.main({"RFC_QA_PUBLIC": value}) == 0
+    assert ("--visitor-limits" in seen["command"]) is guarded

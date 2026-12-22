@@ -30,6 +30,10 @@ carries no notice. The commands below use an index of the test fixtures, which i
   unmodified as the RFC Editor publishes it, with its copyright notice and authors. A README beside
   them, from [`docker/rfcs/README.md`](../docker/rfcs/README.md), credits them to the IETF and says
   each stays under the notice it carries.
+- **The list of the places served**, in `/srv/rfc-qa/countries/`, read-only: the IPv4 and IPv6
+  ranges that DB-IP's free country database places in the United States and Canada, from
+  [`docker/countries/`](../docker/countries/), whose README credits DB-IP and says how to refresh
+  it. The server uses it only with [the public switch](#the-public-switch).
 - **Ollama** v0.40.12 for the CPU, from its release archive without the CUDA and Vulkan libraries,
   and **EmbeddingGemma's weights**, at the digest the index records. The archive's copy of GCC's
   `libgomp` is left out: it's GPL, comes without its licence, and nothing in the image uses it.
@@ -38,7 +42,8 @@ carries no notice. The commands below use an index of the test fixtures, which i
   stop it lets the server finish the questions in flight, for up to 35 seconds, then stops Ollama.
   If either process dies, it stops the other and the container exits with a nonzero status.
 - **The licences and terms** of what it ships, in `/usr/share/licenses/rfc-qa/`: the Gemma Terms of
-  Use, its Prohibited Use Policy and its Notice, and the licences of Ollama and `sqlite-vec`.
+  Use, its Prohibited Use Policy and its Notice, the licences of Ollama and `sqlite-vec`, and the
+  credit to DB-IP with the link to the CC BY 4.0 licence its database is under.
   [`docker/licenses/README.md`](../docker/licenses/README.md) says where each came from. The licence
   files of the base image, Ollama's libraries and the Python packages stay where they're installed.
   The same directory has the notices of what's compiled into those parts and didn't come with them:
@@ -142,6 +147,31 @@ comfortably: an embedding took about 50 ms. Ollama with the model loaded uses ab
 [Cloud Run](cloud-run.md) runs the image on Google Cloud instead, privately, with the key from
 Secret Manager.
 
+## The public switch
+
+A container open to anyone, behind a proxy such as Cloud Run, runs with `-e RFC_QA_PUBLIC=1`. The
+supervisor then starts the server with every visitor guard on, as [Visitor
+guards](api.md#visitor-guards) describes:
+
+- `--behind-proxy`: the visitor's address is the last entry of `X-Forwarded-For`, which the proxy
+  appends;
+- `--region-list /srv/rfc-qa/countries/served-ranges.txt.gz`: questions are answered only for
+  visitors the list places in the United States or Canada, and others get `REGION_NOT_SERVED`;
+- `--visitor-limits`: each visitor may ask 5 questions a minute and 30 a day, and then gets
+  `RATE_LIMITED`.
+
+Unset, empty or `0` turns every guard off, as for a private service or a run on this machine. Any
+other value, such as `true`, stops the container with an error naming the variable before Ollama
+starts, so a typo can't leave a public service unguarded. The log's line `Visitor guards:` says
+which guards are on, and `/ready` reports them in `guards`.
+
+Run without a proxy, `RFC_QA_PUBLIC=1` refuses every visitor who doesn't write `X-Forwarded-For`
+themselves, and anyone can write it: use it only behind a proxy that appends the entry.
+
+The list is committed in [`docker/countries/`](../docker/countries/) and changes only when it's
+refreshed from a newer month of DB-IP's database. Its README gives the commands, and the build
+copies it as it is, so the image needs no download.
+
 ## Health checks
 
 The image declares no `HEALTHCHECK`, since each platform sets its own. Use the API's:
@@ -158,6 +188,9 @@ last 20 lines of error output.
 
 - **No API pages.** The supervisor starts the server with `--no-docs`, so `/docs` and `/redoc` are
   404. `/openapi.json` is still served.
+- **No visitor's address.** The server's request log never holds a visitor's address, country or
+  block, with or without the public switch. Behind Cloud Run, its own request log keeps the
+  address, as [Cloud Run](cloud-run.md) says.
 - **No question text.** The server runs without `--log-questions`, so its log holds each question's
   length and not its text, and `ANTHROPIC_LOG` has no effect on it. [Questions in the
   log](api.md#questions-in-the-log) says what stays possible.

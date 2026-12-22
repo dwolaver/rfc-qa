@@ -468,11 +468,17 @@ sequenceDiagram
     alt malformed, blank or too long
         A->>L: log_request, failed
         A-->>V: 400 INVALID_QUERY
+    else outside the places served, with a region list
+        A->>L: log_request, refused
+        A-->>V: 403 REGION_NOT_SERVED
+    else past the visitor's limits, with visitor limits
+        A->>L: log_request, limited
+        A-->>V: 429 RATE_LIMITED, Retry-After
     else every slot taken
         A->>L: log_request, busy
         A-->>V: 503 BUSY, Retry-After 5
     else slot free
-        A->>A: slots.acquire
+        A->>A: visitor_limits.count, slots.acquire
         A->>T: run_in_threadpool: query, redacted and with bugs contained
         T->>Q: query(...)
         alt answered within the deadline
@@ -492,10 +498,12 @@ sequenceDiagram
 ```
 
 1. `create_app(config_dir, data_dir, answer_model, timeout_seconds, max_in_flight, memory_answers,
-   memory_model, web_dir, log_questions, api_docs)` in `rfc_qa/api/app.py` builds the FastAPI
+   memory_model, web_dir, log_questions, api_docs, behind_proxy, region_list, visitor_limits)` in
+   `rfc_qa/api/app.py` builds the FastAPI
    application once, with a `LogSettings` for what its log may hold, the directories `rfc-serve`
    resolved at startup and an `asyncio.Semaphore` of `max_in_flight` slots, raising `ValueError`
-   for limits out of range. With `memory_answers` above 0 it also creates a `RecentAnswers` and
+   for limits out of range, and a `VisitorLimits` when `visitor_limits` is true. With `memory_answers`
+   above 0 it also creates a `RecentAnswers` and
    registers the route for answers without the RFCs. The `BodyCap` middleware turns away a POST to `/api` whose body passes
    `MAX_BODY_BYTES`, reading no further. Handlers turn a request FastAPI can't validate into 400
    `INVALID_QUERY` and a routing error under `/api` into `NOT_FOUND` or `METHOD_NOT_ALLOWED`, each
@@ -503,8 +511,15 @@ sequenceDiagram
    it writes one log line with `log_bug`, sends `bug_response` unless a response has started, and
    doesn't raise it again, so uvicorn doesn't print it.
 2. `ask` is an `async` endpoint. It gives the request an ID with `new_request_id`, and turns away a
-   blank or over-long question with `invalid_reason`. When the semaphore is `locked()`, every slot is
-   taken, and it answers `BUSY` at once; it never waits for a slot.
+   blank or over-long question with `invalid_reason`. It takes the visitor's address with
+   `visitor_address(scope, behind_proxy)` from `rfc_qa.api.visitors`: the last entry of a single
+   `X-Forwarded-For` header behind a proxy, or the connection's. With a `RegionList`, an address not
+   in it, or none, gets 403 `REGION_NOT_SERVED`, logged `refused`. With a `VisitorLimits`,
+   `retry_after(address)` gives 429 `RATE_LIMITED`, logged `limited`, with `Retry-After`. When the
+   semaphore is `locked()`, every slot is taken, and it answers `BUSY` at once; it never waits for a
+   slot. Only a question that passes all of these is counted, with `count(address)`, just before it
+   takes its slot, with no `await` between the checks, the count and the slot. No log line holds
+   the address.
 3. Otherwise it takes a slot and runs `query()` unchanged in a worker thread with
    `run_in_threadpool`. Unless questions are logged, it runs inside `redacting(question)` from
    `rfc_qa.provider_text`, so a provider's message that quotes the question has a placeholder there.
@@ -525,7 +540,8 @@ sequenceDiagram
    any check that hadn't finished as `timed_out`. Only one set of checks runs at a time: a probe
    that comes while one runs awaits the same task. The checks read the index as a question does,
    including `obsolete_rfcs`, and test the prompt budget with `budget_error`; capacity is read once
-   they end. A bug in them is a 500 to each probe still waiting and one log line, that of the probe
+   they end, and `guards` says which visitor guards are on without changing `ready`. A bug in them is
+   a 500 to each probe still waiting and one log line, that of the probe
    that started them, marked late if it had timed out. `GET /api/corpus` logs a bug in its read,
    late too if it had timed out. `health` runs on
    the event loop and needs no thread.
@@ -533,8 +549,12 @@ sequenceDiagram
 `rfc-serve`'s `main` in `rfc_qa/api/command.py` parses its flags, removes `ANTHROPIC_LOG` from its
 environment unless given `--log-questions`, since the SDK's own log prints each request, imports
 uvicorn and the application, or reports the missing extra, resolves the two directories, loads
-`query.toml` to check it, writes `bound_line` from `rfc_qa/api/limits.py`, and runs `uvicorn.run`
-with one process and no access log. It passes `--memory-answers`, `--log-questions` and `--no-docs`
+`query.toml` to check it, writes `bound_line` from `rfc_qa/api/limits.py` and `guards_line` from
+`rfc_qa/api/visitors.py`, and runs `uvicorn.run` with one process, no access log and
+`proxy_headers=False`, so uvicorn never takes an address from `X-Forwarded-For` itself. It passes
+`--behind-proxy`, `--region-list` and `--visitor-limits` to `create_app` too. `--region-list` is
+loaded with `load_region_list` while the flags are parsed, before FastAPI is imported, so a
+missing, empty or bad list exits with status 2 naming the flag. It passes `--memory-answers`, `--log-questions` and `--no-docs`
 to `create_app`, so an edit to `query.toml` can't change them. `--web-dir` is checked by
 `check_page_dir` while the flags are parsed, before FastAPI is imported, so a directory that doesn't
 exist or has no `index.html` exits with status 2.
@@ -618,6 +638,9 @@ sequenceDiagram
     participant M as memory_answer.py, worker thread
     participant P as Model step
     V->>A: POST /api/query/{id}/without-rfcs
+    alt outside the places served, with a region list
+        A-->>V: 403 REGION_NOT_SERVED, logged refused
+    end
     A->>R: get(id)
     alt not remembered
         A-->>V: 404 ANSWER_NOT_AVAILABLE
@@ -647,6 +670,8 @@ sequenceDiagram
    for a found answer, and returns the answer with `without_rfcs_url` set to `memory_path(id)`, the
    route's `MEMORY_ROUTE` for that ID; every other answer, and every answer while the route is off,
    has `null`.
+   With a `RegionList`, a visitor whose address isn't in it gets 403 `REGION_NOT_SERVED` before the
+   ID is looked up. The per-visitor limits don't apply: `memory_answers` caps these calls already.
 2. The checks run on the event loop in the diagram's order, with no await between looking up the
    entry and storing the new task, apart from taking a slot known to be free. So requests that
    arrive together can't pass the limit or start two calls for one ID. The limit comes before the
@@ -1174,13 +1199,13 @@ flowchart TD
     RF["--build-context rfcs=DIR"] --> CK
     LST["stage index-list: docker/index.sha256 and rfcs.sha256, or --build-context index-list=DIR"] --> CK
     B --> CK
-    PG["stage page: npm ci, npm run build"] --> IMG["image: page, index, RFCs, supervisor, licences, user 10001"]
+    PG["stage page: npm ci, npm run build"] --> IMG["image: page, index, RFCs, list of the places served, supervisor, licences, user 10001"]
     CK --> IMG
     IMG --> RUN["docker run: Supervisor.run"]
     RUN --> R1["index_embedding of /srv/rfc-qa/data/index.db"]
     R1 --> R2["start_ollama: cpu_limit, thread_count, ollama_environment, OllamaLog"]
     R2 --> R3["load_model: model_digest until ready, compare, embed once"]
-    R3 --> R4["start_server: rfc-serve --host 0.0.0.0 --web-dir --data-dir --memory-answers 0 --no-docs"]
+    R3 --> R4["start_server: rfc-serve --host 0.0.0.0 --web-dir --data-dir --memory-answers 0 --no-docs, and the three guards with RFC_QA_PUBLIC=1"]
     R4 --> R5["serve: reap, until a signal or a child ends"]
     R5 -- "SIGTERM or SIGINT" --> R6["stop the server, up to 35 s, then Ollama; exit 0 unless killed"]
     R5 -- "a child ended by itself" --> R7["stop the other, print Ollama's tail if it was Ollama; exit 1"]
@@ -1215,11 +1240,15 @@ output runs anywhere:
    library's notices, and makes it all readable.
 9. The last stage is `base` with the page at `/srv/rfc-qa/web`, the index at
    `/srv/rfc-qa/data/index.db`, the RFC files with `docker/rfcs/README.md` at
-   `/usr/share/doc/rfc-qa/rfcs/`, the supervisor at `/usr/local/lib/rfc-qa/`, `licences`' files at
+   `/usr/share/doc/rfc-qa/rfcs/`, `docker/countries/served-ranges.txt.gz` and its `README.md`
+   read-only at `/srv/rfc-qa/countries/`, the supervisor at `/usr/local/lib/rfc-qa/`, `licences`' files at
    `/usr/share/licenses/rfc-qa/`, and the user `rfc`, UID 10001, which runs it. Its entry point is
    `python3 /usr/local/lib/rfc-qa/container_entrypoint.py`.
 
-When the container runs, `supervise` builds a `Supervisor`, whose `run` installs handlers for
+When the container runs, `main` reads `RFC_QA_PUBLIC` with `is_public`: `1` adds `--behind-proxy`,
+`--region-list /srv/rfc-qa/countries/served-ranges.txt.gz` and `--visitor-limits` to
+`server_command`, unset, empty or `0` adds none, and any other value exits 2 before anything starts.
+Then `supervise` builds a `Supervisor`, whose `run` installs handlers for
 SIGTERM and SIGINT and makes the process a subreaper when it isn't PID 1, then:
 
 1. Reads the index's `IndexEmbedding` with `index_embedding`, and exits 1 if it can't.
@@ -1403,7 +1432,7 @@ the text was stopped at `llm.max_answer_tokens`, `timings: Timings | None`, with
 | `POST /api/query/{id}/without-rfcs` | Only when `--memory-answers` is above 0, and otherwise `NOT_FOUND` and absent from the schema. A found answer gives its path in `without_rfcs_url`. No body. 200 with a `MemoryAnswerBody` for the question of the found answer with that ID, or a `MemoryErrorBody` |
 | `GET /api/corpus` | No body. 200 with a `CorpusBody` of the RFCs in the index, read on each request, or an error body: `INDEX_UNAVAILABLE` when the index can't be read, `TIMED_OUT` past the question deadline, `INTERNAL_ERROR` for a bug. Takes no question slot and calls no model |
 | `GET /health` | 200 with `{"status": "ok"}` while the process is up; checks nothing else |
-| `GET /ready` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}}`; never calls a paid provider, and answers within the question deadline |
+| `GET /ready` | 200 when a question could be answered now, otherwise 503, with `{"ready": <bool>, "checks": {...}, "guards": {"behind_proxy": <bool>, "region_check": <bool>, "visitor_limits": <bool>}}`, the guards not changing `ready`; never calls a paid provider, and answers within the question deadline |
 | `GET /openapi.json` | The OpenAPI schema, served with or without the pages below |
 | `GET /docs`, `GET /redoc` | FastAPI's two pages that show the schema, unless `--no-docs`, and then 404 |
 | `GET /` and other paths outside `/api` | Only with `--web-dir`: the built page's `index.html` at `/` and each other file at its path, with `Content-Security-Policy: CONTENT_SECURITY_POLICY` and `X-Content-Type-Options: nosniff`, and `Cache-Control: no-cache` on `index.html`; a path with no file, or one leading outside the directory, gets FastAPI's 404. Never replaces a route above |
@@ -1420,14 +1449,19 @@ The error body, `ErrorBody`: `id` and `error`, with `code` and a fixed `message`
 | Status | `code` | When |
 |---|---|---|
 | 400 | `INVALID_QUERY` | The body isn't an object with a `question` string, is over `MAX_BODY_BYTES` (16 KiB), or the question is blank or over `QUESTION_MAX_CHARS` (500) characters; checked before any model is called |
+| 403 | `REGION_NOT_SERVED` | With `--region-list`, the visitor's address isn't in the list, or there is none; after `INVALID_QUERY` and before any model is called |
 | 404 | `NOT_FOUND` | A path under `/api` the API doesn't have |
 | 405 | `METHOD_NOT_ALLOWED` | A method the route doesn't accept, with its `Allow` header |
 | 500 | `CONFIG_INVALID` | `query()` returned `CONFIG_INVALID`, including a missing `ANTHROPIC_API_KEY` |
 | 500 | `INTERNAL_ERROR` | A bug: an exception `query()` or the API didn't handle |
 | 502 | `MODEL_INVALID_RESPONSE` | `query()` returned `MODEL_INVALID_RESPONSE` |
 | 503 | `INDEX_UNAVAILABLE`, `MODEL_UNAVAILABLE` | `query()` returned that code |
+| 429 | `RATE_LIMITED` | With `--visitor-limits`, the visitor has had 5 questions counted in the last minute or 30 in the last 24 hours; `Retry-After` is the seconds until the later window has room; after `REGION_NOT_SERVED` and before `BUSY` |
 | 503 | `BUSY` | Every slot is taken; sent at once with `Retry-After: 5` |
 | 504 | `TIMED_OUT` | No answer within the deadline |
+
+The schema lists both guards' codes whether or not the guards are on. The route for answers without
+the RFCs has the region check, before the ID is looked up, but not the limits.
 
 `MemoryAnswerBody`: `id`, the request's own, `query_id`, the earlier answer's, `answer`, `cut_off`
 and `timings`, a `TimingsBody`. `MemoryErrorBody` has `ErrorBody`'s shape and codes, with two more:
@@ -1447,7 +1481,7 @@ on any path gets a log line.
 The request log is one JSON object a line on the `rfc_qa.api.requests` logger, for each `/api`
 request and each bug: `id`, `method` (`(other)` unless a standard one), `path` (`(unknown)` unless
 one of the API's `/api` routes), `status`, `outcome` (`answered`, `declined`, `rejected`, `failed`,
-`timed_out` or `busy`, for an answer without the RFCs also `saved` or `limited`, and for the corpus
+`timed_out`, `busy`, `refused` or `limited`, for an answer without the RFCs also `saved`, `limited` or `refused`, and for the corpus
 `listed` or `failed`), `late`, `error_code`, `error_detail` (the `error_string` of `query()` or
 `answer_without_rfcs`, in which a provider's message is at most 300 characters and has `(question)`
 for an exact quote of the question, or a bug's types and frames), `answer_rejected`, `question`
@@ -1503,11 +1537,13 @@ Built from `Dockerfile` with Docker and BuildKit, as `docs/docker.md` describes.
 | `docker/rfcs.sha256` | The RFC files an image may ship: one a line, a lowercase SHA-256, two spaces and the file's name, `rfcN.txt`, as `sha256sum` writes it. It lists the 59 RFCs of the index of 2026-12-16 |
 | `docker/rfcs/README.md` | Shipped beside the RFC files: what they are, credited to the IETF, each under the notice it carries |
 | `docker/embeddinggemma-manifest.json` | The weights' manifest, byte for byte, whose SHA-256 is the digest an index must record. `.gitattributes` keeps Git from changing it |
-| `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, and the licences of Ollama and `sqlite-vec`, with their sources in its `README.md`. Also the notices of what's compiled in: CPython's, `mongo-driver`'s, the Rust ones in `rust/`, and the source-header notices one recorded review found, in `source-notices.txt`. `ollama/go-modules.txt`, `rust/crates.json` and `reviewed-parts.txt` record what they cover, and the image's tests compare them with the image |
+| `docker/countries/` | `served-ranges.txt.gz`, the list of the places served, the United States and Canada, built from DB-IP's IP to Country Lite database by `scripts/build_country_list.py`, and a `README.md` with the credit, the month and the commands that refresh it. Shipped read-only at `/srv/rfc-qa/countries/` |
+| `docker/licenses/` | The Gemma Terms of Use, Prohibited Use Policy and Notice, the licences of Ollama and `sqlite-vec`, DB-IP's credit and CC BY 4.0 link in `dbip/NOTICE`, with their sources in its `README.md`. Also the notices of what's compiled in: CPython's, `mongo-driver`'s, the Rust ones in `rust/`, and the source-header notices one recorded review found, in `source-notices.txt`. `ollama/go-modules.txt`, `rust/crates.json` and `reviewed-parts.txt` record what they cover, and the image's tests compare them with the image |
 | `docker/fixture-index.sh` | Run in `base`, mounted, to make a fixture index, its fixtures as RFC files, and their lists. Not in the image |
 | `.dockerignore` | An allowlist of the files the build reads |
 | Port 8000 | `rfc-serve`, on every address in the container. Ollama listens on `127.0.0.1:11434` only |
 | `ANTHROPIC_API_KEY` | Given only when the container runs, and passed to the server, not to Ollama |
+| `RFC_QA_PUBLIC` | `1` turns on every visitor guard; unset, empty or `0` none; any other value stops the container before anything starts |
 | `OLLAMA_MODELS` | Set by the image to the store. The supervisor passes it to Ollama |
 
 ### Errors (`rfc_qa.errors`)
@@ -1538,7 +1574,7 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `rfc-ingest` | `rfc_qa.ingestion.ingest:main` | `--config-dir`; `--corpus` and `--config`, which name a manifest or ingestion configuration file instead of the one in the configuration directory; `--data-dir` | Prints RFC count, chunk count and largest chunk; exits 0, or 1 with the error on stderr, including when Ollama or the embedding model is unavailable |
 | `rfc-query QUERY` | `rfc_qa.query:main` | `query`: the question; `--config-dir`; `--data-dir` | Prints the answer, `Sources:` with each link and any ` [obsolete]` mark, and any cold-start note; exits 0, including not found, or 1 with the error on stderr |
 | `rfc-search QUERY` | `rfc_qa.retrieval.search_command:main` | `query`: the search text; `--method` (`vector`, `keyword` or `hybrid`, default `METHOD`); `--status-aware` or `--no-status-aware` (default `STATUS_AWARE`); `--config-dir`; `--data-dir`; `--index`, an index file instead of the one in the data directory; `--limit` (default 5) | Prints each match's chunk ID, RFC, section number and title, and an excerpt, or `No matches.`; exits 1 if the index can't be read or Ollama is unavailable for a method that embeds |
-| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--web-dir DIR`, a built page's directory holding `index.html`, served at `/` (default none); `--no-docs`, to serve no `/docs` or `/redoc`; `--log-questions`, for local use, to log questions' text (default off); `--config-dir`; `--data-dir` | Writes the bound on a question's slot, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range or a `--web-dir` without a page. `python -m rfc_qa.api` does the same |
+| `rfc-serve` | `rfc_qa.api:main` | `--host` (default `127.0.0.1`); `--port` (default 8000); `--timeout`, positive seconds a question waits (default 30); `--max-in-flight`, 1 to 32 (default 8); `--memory-answers`, 0 or more, the answers without the RFCs one run makes at most (default 0, off); `--web-dir DIR`, a built page's directory holding `index.html`, served at `/` (default none); `--no-docs`, to serve no `/docs` or `/redoc`; `--behind-proxy`, to take the visitor's address from the last entry of `X-Forwarded-For` (default off, the connection's); `--region-list FILE`, a list of the places served, plain or gzipped (default none); `--visitor-limits`, 5 questions a minute and 30 a day for each visitor (default off); `--log-questions`, for local use, to log questions' text (default off); `--config-dir`; `--data-dir` | Writes the bound on a question's slot and which visitor guards are on, then serves until stopped, writing the request log to stderr; exits 0 when stopped, 1 with the error on stderr when the extra is missing or the configuration can't be loaded, or 2 for a flag out of range, a `--web-dir` without a page or a `--region-list` that can't be read. `python -m rfc_qa.api` does the same |
 | `python scripts/score_retrieval.py` | `main` | `--data-dir`; `--config-dir`; `--golden` (default `eval/golden.toml`); `--method`; `--fusion-k` and `--vector-weight`, only with `hybrid`; `--status-aware` or `--no-status-aware` | Prints the method's name, a row per question with its rank, trap result and, for traps, exposure, then hit@1, hit@5, MRR, stale exposure, trap rate and hits by kind; exits 0 once scored, 1 for a problem with the golden set, its labels, the index or Ollama, or 2 for fusion settings without `hybrid` |
 | `python -m scripts.score_answers` | `main` | `--data-dir`; `--config-dir`; `--golden`; `--output`, the run file, by default `eval-runs/answers-<UTC time>.jsonl` in the data directory; `--answer-model PROVIDER:MODEL`, a hosted candidate from `CANDIDATES` at `anthropic`, `openai` or `google` | Prints a row per question as it's scored, then the totals; exits 0 once every question is scored, or 1 when the run can't start or is stopped |
 | `python -m scripts.judge_answers judge RUN` | `main` | `run`; `--judge-model`, by default `DEFAULT_JUDGE`'s model at its provider; `--judge-provider`, `ollama` by default, or `mistral`, `qwen` or `deepseek`, which needs `--judge-model`; `--output`, by default `<run stem>.judged-<model>.jsonl` next to the run, with `:` and `/` in the model as `-`; `--golden`; `--data-dir`; `--config-dir` | Prints a row per question as it's judged, then the totals; exits 0 once every question is judged, or 1 otherwise |
@@ -2012,7 +2048,7 @@ deadline on the whole call.
 
 - `create_app(config_dir=None, data_dir=None, answer_model=None, timeout_seconds=None,
   max_in_flight=None, memory_answers=None, memory_model=None, web_dir=None, log_questions=False,
-  api_docs=True) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
+  api_docs=True, behind_proxy=False, region_list=None, visitor_limits=False) -> FastAPI`: imports `rfc_qa.api.app` and builds the application, so that
   importing `rfc_qa.api` doesn't need FastAPI.
 - `main(argv=None) -> int`: the `rfc-serve` command, from `rfc_qa.api.command`.
 
@@ -2022,7 +2058,8 @@ deadline on the whole call.
   of range raises `ValueError`. `memory_answers` is a whole number of 0 or more, and `memory_model`
   a `MemoryModel` that answers in place of the configured one. `web_dir`, a path or `None`, is a
   built page's directory, checked with `check_page_dir`, which raises `ValueError`. `log_questions`
-  and `api_docs` are what `--log-questions` and the absence of `--no-docs` set.
+  and `api_docs` are what `--log-questions` and the absence of `--no-docs` set. `behind_proxy` and
+  `visitor_limits` are what their flags set, and `region_list` a `RegionList` or `None`.
 - `LogSettings(questions=False, compares=False)` (frozen dataclass): what the log may hold, and
   whether the route for answers without the RFCs exists. `path(scope)` and `method(scope)` give the
   known value or `UNKNOWN_PATH` or `OTHER_METHOD`, `question(question)` the text or `None`, and
@@ -2054,7 +2091,7 @@ deadline on the whole call.
   can't be read.
 - The Pydantic models `Question`, `AnswerBody`, `CitationBody`, `TimingsBody`, `CorpusBody`,
   `CorpusRfcBody`, `ErrorBody`,
-  `ErrorDetail`, `MemoryAnswerBody`, `MemoryErrorBody`, `MemoryErrorDetail` and `Readiness`; the
+  `ErrorDetail`, `MemoryAnswerBody`, `MemoryErrorBody`, `MemoryErrorDetail`, `Guards` and `Readiness`; the
   types `ErrorCode` and `MemoryErrorCode`, which adds the two codes only that route uses; `QUERY_ERRORS`, each `QueryErrorCode`'s status
   and fixed message; `ROUTING_ERRORS`, the code and message for 404 and 405 under `/api`;
   `READINESS_CHECKS`; `QUERY_ROUTE`, `CORPUS_ROUTE` and `MEMORY_PATH`, the paths the log keeps;
@@ -2091,13 +2128,36 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
 
 - Constants: `QUESTION_MAX_CHARS` (500), `MAX_BODY_BYTES` (16,384), `DEFAULT_TIMEOUT_SECONDS`
   (30.0), `DEFAULT_MAX_IN_FLIGHT` (8), `MAX_IN_FLIGHT_LIMIT` (32), `RETRY_AFTER_SECONDS` (5),
-  `DEFAULT_MEMORY_ANSWERS` (0), `MEMORY_TTL_SECONDS` (900.0) and `MEMORY_MAX_REMEMBERED` (1,000).
+  `DEFAULT_MEMORY_ANSWERS` (0), `MEMORY_TTL_SECONDS` (900.0), `MEMORY_MAX_REMEMBERED` (1,000),
+  `VISITOR_PER_MINUTE` (5), `VISITOR_PER_DAY` (30), `MINUTE_SECONDS` (60.0), `DAY_SECONDS`
+  (86,400.0) and `MAX_VISITORS` (10,000).
 - `slot_bound_seconds(config) -> float`: the longest a question can hold its slot under a
   `QueryConfig`: two Ollama calls, then Anthropic's deadline on the whole call, or the Ollama answer
   model's timeout: 270 seconds with the packaged settings. It holds if each Ollama call ends within
   its timeout, which limits each wait on a connection rather than the whole call, and for the
   configuration read at startup.
 - `bound_line(config) -> str`: the startup line stating it, with that condition.
+
+### `rfc_qa.api.visitors`
+
+Needs no FastAPI, so `rfc-serve` loads the list before importing the application. Logs and stores
+no address.
+
+- `Address`, an `IPv4Address` or `IPv6Address`; `parse_address(text) -> Address | None`, with an
+  IPv4-mapped address as IPv4 and a port or brackets as no address.
+- `forwarded_address(headers) -> Address | None`: the last entry of the only `X-Forwarded-For`
+  header, or `None` with none, two or more, or a last entry that isn't an address.
+- `visitor_address(scope, behind_proxy) -> Address | None`: that, or the ASGI connection's address.
+- `RegionList(source, starts, ends)` (frozen dataclass): the list's source line and each family's
+  ranges as sorted integers; `address in regions` by binary search, `len()` the ranges.
+- `read_region_list(text) -> RegionList` and `load_region_list(path) -> RegionList`, plain or
+  gzipped: a `#` source line, then `first-last` ranges of one family each, ascending without
+  overlap; `ValueError` naming the first bad line, a missing source or no range.
+- `visitor_key(address)`: an IPv4 address, an IPv6 address's /64 network, or `None`, shared.
+- `VisitorLimits(clock=time.monotonic)`: `retry_after(address) -> int | None`, the whole seconds
+  until a question would be counted, or `None` when there's room; `count(address)`. At most
+  `MAX_VISITORS` keys, dropping the least recently counted.
+- `guards_line(behind_proxy, region_list, visitor_limits) -> str`: the startup line.
 
 ### `rfc_qa.api.command`
 
@@ -2109,7 +2169,7 @@ Needs no FastAPI, so `rfc-serve` reads it before importing the application.
 - `check_page_dir(directory) -> Path`: the directory as a `Path`, or `ValueError` when it doesn't
   exist, isn't a directory, has no `INDEX_FILE` (`"index.html"`), or has one that resolves outside
   it, which `PageFiles` wouldn't serve. Here, with no FastAPI, so that
-  `--web-dir` is checked while the flags are parsed.
+  `--web-dir` is checked while the flags are parsed. `--region-list` is loaded the same way.
 
 ### `rfc_qa.query`
 
@@ -2476,11 +2536,15 @@ The image's entry point, run as `python3 container_entrypoint.py`.
   `server_command`, `ollama_url`, `startup_timeout` (60), `stop_timeout` (35),
   `ollama_stop_timeout` (10) and `cgroup_root`. Tests give stand-in commands and shorter waits.
 - `supervise(settings, environ=None) -> int`: runs the container until it's stopped or a process
-  dies, and returns its exit status. `main()` calls it with the defaults.
+  dies, and returns its exit status. `main(environ=None)` calls it with the defaults and the
+  server command `is_public` chooses, or returns 2 for a bad `RFC_QA_PUBLIC`.
+- `is_public(environ) -> bool`: whether `RFC_QA_PUBLIC` is `1`; `ValueError` for any value but
+  `1`, `0` or empty. `PUBLIC_ENV` names it and `REGION_LIST` is the image's list.
 - `Supervisor`: the steps of [Building and running the image](#building-and-running-the-image), as
   `run`, `start_ollama`, `load_model`, `start_server`, `serve`, `stop`, `reap` and `on_signal`.
-- `server_command(web_dir, data_dir) -> list[str]`: `rfc-serve` on `0.0.0.0:8000` with the page,
-  the data directory, `--memory-answers 0` and `--no-docs`, and never `--log-questions`.
+- `server_command(web_dir, data_dir, public=False) -> list[str]`: `rfc-serve` on `0.0.0.0:8000`
+  with the page, the data directory, `--memory-answers 0` and `--no-docs`, and with `public` the
+  three visitor guards and `REGION_LIST`; never `--log-questions`.
 - `cgroup_quota(root) -> float | None`, `cpu_limit(affinity, quota) -> int` and
   `thread_count(limit, machine_cpus) -> int | None`: the CPU limit and the threads Ollama gets.
 - `ollama_environment(environ, host, threads) -> dict[str, str]`: Ollama's environment.
@@ -2615,6 +2679,9 @@ hash. Exits 1, writing nothing, if a check fails. It isn't in the image.
 | The image is private, inside the owner's boundary: only registries and buckets in the owner's accounts, read only by the owner, the deploy workflow, the runtimes and those registries' and runtimes' service agents, with no copy to anyone else until GPL and LGPL source can go with it. It carries the licence and notice files of what's compiled in and the header notices one recorded review found, and its tests fail when a reviewed part moves | A push inside that boundary is treated as not distributing the image, so it needs no source beside it. The service agents can't be left out, as Cloud Run pulls with one. The notices ship anyway, and only as far as the review went, since a committed scanner would need a long allowlist | Treating that push as not distribution is a reading and not a certainty. Nobody else needs a copy, the providers' agents stay as narrow as they are, and the review missed nothing that matters | New | - | [settle-terms design](openspec/changes/archive/2026-12-18-settle-terms/design.md) |
 | The service runs on Google Cloud Run in a Google Cloud project of its own, with only the services it needs turned on, from an image built outside Google Cloud, and stays private by IAM, reached through `gcloud run services proxy`, until the public deploy | Every service turned on can bring a service agent, and only the registry's and the runtime's agents may read the image, so Cloud Build and Container Scanning stay off and a new project's defaults are turned off. IAM keeps the service private without a VPC network, and the proxy lets the owner use the page | Cloud Run's front end, its spend cap and its default grants behave as change 3 measured them, and the organization keeps the Compute Engine default account from getting Editor | New | - | [first-private-deploy design](openspec/changes/archive/2026-12-21-first-private-deploy/design.md) |
 | The call to Anthropic has a deadline on the whole call, `llm.anthropic.deadline_seconds` (30 s), every try and wait included, timed from the call's start, enforced by running it on the SDK's async client inside `asyncio.timeout_at`, in an event loop of its own in the worker thread; each try's timeout is 15 s | The SDK's timeout limits each wait on a connection, so a reply that trickled a byte every 20 s held a slot for 624 s on Cloud Run, past the stated bound. Cancelling an async call closes its connection on any platform, which a watchdog closing a socket from another thread doesn't, and the deadline belongs to the model, so the server, the CLI and the evaluations share it | Cancelling the SDK's async call closes its connection, and a 15 s try and 30 s call are long enough for Haiku's answers, the slowest on record 5.5 s | New | - | [bound-model-call design](openspec/changes/archive/2026-12-21-bound-model-call/design.md) |
+| A visitor's address is the last entry of the request's only `X-Forwarded-For` header, which Cloud Run appends, taken by the application with `--behind-proxy`; with two headers or a last entry that isn't an address there is none, and uvicorn is told not to read the header | Cloud Run keeps whatever the visitor wrote before its own entry, so only the last is trustworthy. Only one forged header was measured, so a second header is treated as unknown rather than guessed at | Cloud Run appends exactly one entry, last, to a single header, and adds no geolocation header | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
+| The visitor guards, the address, the region check and the per-visitor limits, are in the application, each off by default, and the image turns all three on with one switch, `RFC_QA_PUBLIC=1`; any other value but `0` or empty stops the container | Kept in the app, they're tested without a cloud and work on any host behind such a proxy. One switch means a public service can't be left with one guard off, and a typo can't leave it unguarded | One instance, or few, so in-memory counts of 5 a minute and 30 a day per address or IPv6 /64 are enough to bound a visitor's spend | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
+| Questions are answered only for the United States and Canada, by a list of ranges built from DB-IP's IP to Country Lite database (CC BY 4.0), committed to the repository and refreshed when the owner chooses | The audience is there. A committed list needs no download in the build or CI, no bucket and no lookup at run time, and the page credits DB-IP as its licence asks | A month-old free database places addresses well enough to keep out casual use from elsewhere; VPNs and errors are accepted | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
 
 ---
 
