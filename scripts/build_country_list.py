@@ -21,6 +21,7 @@ import io
 import ipaddress
 import re
 import sys
+import zlib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -31,11 +32,15 @@ _CODE = re.compile(r"[A-Z]{2}")
 
 
 def read_text(path: Path) -> str:
-    """The file's text, unpacked first when it's gzipped."""
+    """The file's text, unpacked first when it's gzipped. Raises ``ValueError`` naming the file when
+    it's a gzip file that's cut short or corrupt, or isn't UTF-8."""
     data = path.read_bytes()
-    if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
-    return data.decode("utf-8")
+    try:
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        return data.decode("utf-8")
+    except (EOFError, gzip.BadGzipFile, zlib.error, UnicodeDecodeError) as exc:
+        raise ValueError(f"can't read {path}: {exc}") from None
 
 
 def ranges_for(rows: Iterable[Sequence[str]], countries: set[str]) -> dict[int, list[tuple[int, int]]]:
@@ -123,7 +128,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         month = named[1]
     try:
         ranges = ranges_for(csv.reader(io.StringIO(read_text(args.csv))), args.countries)
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"build_country_list: {exc}", file=sys.stderr)
         return 1
     if not ranges[4] and not ranges[6]:

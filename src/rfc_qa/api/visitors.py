@@ -10,6 +10,7 @@ import gzip
 import ipaddress
 import math
 import time
+import zlib
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -116,7 +117,7 @@ def load_region_list(path: str | Path) -> RegionList:
         if data[:2] == b"\x1f\x8b":
             data = gzip.decompress(data)
         text = data.decode("utf-8")
-    except (OSError, EOFError, gzip.BadGzipFile, UnicodeDecodeError) as exc:
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
         raise ValueError(f"can't read {path}: {exc}") from None
     return read_region_list(text)
 

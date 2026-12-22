@@ -111,3 +111,24 @@ def test_a_bad_row_writes_nothing(tmp_path, capsys, row):
     assert _build(tmp_path, "--countries", "US", text=CSV + row + "\n") == 1
     assert "row 11" in capsys.readouterr().err
     assert not (tmp_path / "list.txt").exists()
+
+
+def corrupt_gzip(data: bytes) -> bytes:
+    """``data`` gzipped, with bytes inside its compressed stream changed, so it fails as zlib's error."""
+    packed = gzip.compress(data * 50)
+    return packed[:12] + bytes(b ^ 0xFF for b in packed[12:40]) + packed[40:]
+
+
+@pytest.mark.parametrize(
+    "packed",
+    [gzip.compress(CSV.encode())[:30], corrupt_gzip(CSV.encode())],
+    ids=["cut short", "corrupt"],
+)
+def test_a_broken_gzip_file_writes_nothing(tmp_path, capsys, packed):
+    source = tmp_path / "dbip-country-lite-2026-12.csv.gz"
+    source.write_bytes(packed)
+    assert build_country_list.main([str(source), str(tmp_path / "list.txt"), "--countries", "US"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"build_country_list: can't read {source}: ")
+    assert "Traceback" not in err
+    assert not (tmp_path / "list.txt").exists()

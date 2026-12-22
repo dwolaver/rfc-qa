@@ -204,6 +204,10 @@ def test_refuses_a_file_it_cant_read(tmp_path):
     (tmp_path / "broken.gz").write_bytes(gzip.compress(LIST.encode())[:20])
     with pytest.raises(ValueError, match="can't read"):
         load_region_list(tmp_path / "broken.gz")
+    packed = gzip.compress(LIST.encode() * 50)
+    (tmp_path / "corrupt.gz").write_bytes(packed[:12] + bytes(b ^ 0xFF for b in packed[12:40]) + packed[40:])
+    with pytest.raises(ValueError, match="can't read"):
+        load_region_list(tmp_path / "corrupt.gz")
 
 
 # --- The limits on each visitor ---------------------------------------------------------------------

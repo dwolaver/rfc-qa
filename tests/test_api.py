@@ -2912,8 +2912,15 @@ def test_serve_applies_the_guards(served, site, region_file):
         (b"# DB-IP Lite country 2026-12\n", "no range"),
         (b"# DB-IP Lite country 2026-12\n203.0.113.9-203.0.113.1\n", "line 2"),
         (b"\x1f\x8bnot gzip", "can't read"),
+        (gzip.compress(b"# DB-IP Lite country 2026-12\n203.0.113.0-203.0.113.255\n")[:30], "can't read"),
+        (
+            (lambda packed: packed[:12] + bytes(b ^ 0xFF for b in packed[12:40]) + packed[40:])(
+                gzip.compress(b"# DB-IP Lite country 2026-12\n203.0.113.0-203.0.113.255\n" * 50)
+            ),
+            "can't read",
+        ),
     ],
-    ids=["missing", "empty", "no range", "bad line", "bad gzip"],
+    ids=["missing", "empty", "no range", "bad line", "bad gzip", "cut short", "corrupt gzip"],
 )
 def test_serve_rejects_a_bad_region_list(served, site, capsys, tmp_path, contents, message):
     path = tmp_path / "served-ranges.txt.gz"
