@@ -2,10 +2,10 @@
 
 ## 1. The deploy's checks
 
-- [ ] 1.1 Choose the checks' question, as design decision 7 and its open question say: a short
+- [x] 1.1 Choose the checks' question, as design decision 7 and its open question say: a short
   golden-set question that the 2026-12-16 index answers with a citation. Verify with one answer
   through the local `rfc-serve`, with the owner's approval for that paid call.
-- [ ] 1.2 Add `scripts/check_deploy.py BASE_URL {smoke,guards,limits}`, using only the standard
+- [x] 1.2 Add `scripts/check_deploy.py BASE_URL {smoke,guards,limits}`, using only the standard
   library, with the checks of design decision 7. It sends `RFC_QA_ID_TOKEN` as a bearer token when
   set, prints one line per check with its outcome and status, and exits nonzero on any failure.
   Verify with tests in `tests/scripts/test_check_deploy.py` against a local stand-in server:
@@ -20,7 +20,7 @@
 
 ## 2. Pruning the registry
 
-- [ ] 2.1 Add `scripts/prune_images.py`, which reads the registry's images as JSON on stdin and the
+- [x] 2.1 Add `scripts/prune_images.py`, which reads the registry's images as JSON on stdin and the
   digests in use as arguments, and prints the digests to delete, as design decision 8 says. Verify
   with tests that it deletes nothing at three images or fewer, the oldest beyond three otherwise, and
   never a digest in use, even when it is among the oldest. Also verify that bad JSON exits nonzero
@@ -28,7 +28,7 @@
 
 ## 3. The workflow
 
-- [ ] 3.1 Add `.github/workflows/deploy.yml` with design decisions 1, 5, 6 and 9:
+- [x] 3.1 Add `.github/workflows/deploy.yml` with design decisions 1, 5, 6 and 9:
   - the trigger, the environment, the permissions, the concurrency and the timeout;
   - the check that the tag is on `main`;
   - federation through `google-github-actions/auth` and `setup-gcloud`, with one ID token per
@@ -43,7 +43,7 @@
   Name each action by full commit SHA with its version in a comment, and take every identifier
   from the environment's secrets. Verify with `actionlint` if it's available, and with the test in
   3.2.
-- [ ] 3.2 Add `tests/test_deploy_workflow.py`, which reads the workflow as text. Verify that it
+- [x] 3.2 Add `tests/test_deploy_workflow.py`, which reads the workflow as text. Verify that it
   fails when:
   - an action isn't pinned by a 40-character SHA;
   - a trigger other than `v*` tags is added;
@@ -57,7 +57,7 @@
 
 ## 4. Docs
 
-- [ ] 4.1 Update `docs/cloud-run.md`:
+- [x] 4.1 Update `docs/cloud-run.md`:
   - **The project:** turn on `sts` and say why.
   - **Checking the grants:** extend it to the inputs' project and its bucket, both runtime
     accounts, `rfc-qa-deploy` and the federation pool.
@@ -73,17 +73,17 @@
   - **Two services:** the deploy section describes the smoke service and the public service.
   - **The owner's checks:** a section on checking the guards from the owner's address through the
     proxy.
-  - **The teardown:** both services, the bucket's objects, the pool, the deploy account and
-    `rfc-qa-smoke-run`, and deleting the inputs' project.
+  - **The teardown:** both services, the bucket's objects, the pool and the deploy account, and
+    deleting the inputs' project.
   - **The public workspace:** replace "CD creates the public service's key" with the key the owner
     creates by hand, since the Admin API can't create keys.
 
   Verify that the docs tests pass, and that no command names the owner's project, account,
   repository or key.
-- [ ] 4.2 Update `docs/releasing.md`: pushing the tag starts the deploy, which waits for the owner's
+- [x] 4.2 Update `docs/releasing.md`: pushing the tag starts the deploy, which waits for the owner's
   approval in `release`. A release candidate tag, such as `v0.8.0-rc.1`, deploys without a GitHub
   release. Verify that the docs tests pass.
-- [ ] 4.3 Update `docs/roadmap.md`:
+- [x] 4.3 Update `docs/roadmap.md`:
   - change 6 becomes CD to Cloud Run, with the guard checks split between the runner and the
     owner's address;
   - a new change 7 is the Azure Container Apps proof, added to the same workflow;
@@ -91,7 +91,7 @@
   - update every reference to the old numbers.
 
   Verify that the docs tests pass.
-- [ ] 4.4 Update `ARCHITECTURE.md`:
+- [x] 4.4 Update `ARCHITECTURE.md`:
   - **The private deploy overview:** CD from a release tag.
   - **A workflow section on deploying a release:** the steps of design decision 6.
   - **Command lines:** the two scripts.
@@ -102,7 +102,7 @@
     - the guard checks that depend on location run from the owner's address.
 
   Verify that no existing row, Last reviewed date or the check line changed.
-- [ ] 4.5 Add to `CHANGELOG.md` under [Unreleased]:
+- [x] 4.5 Add to `CHANGELOG.md` under [Unreleased]:
   - **Added:** the deploy workflow on release tags, `scripts/check_deploy.py` and
     `scripts/prune_images.py`.
   - **Changed:** the Cloud Run guide's CD setup, and its note that the public key is made by hand.
@@ -114,9 +114,9 @@
 Each task runs only with the owner's approval, one batch at a time, and records nothing that
 identifies the project in the repository.
 
-- [ ] 5.1 Turn on `sts.googleapis.com` in the service's project. Verify that its services list
+- [x] 5.1 Turn on `sts.googleapis.com` in the service's project. Verify that its services list
   holds only the allowed services, without Cloud Storage, Cloud Build or Container Scanning.
-- [ ] 5.2 Create the inputs' project of design decision 4 in the same organization and billing
+- [x] 5.2 Create the inputs' project of design decision 4 in the same organization and billing
   account, and turn off every default service but Cloud Storage's and those the spec allows. Run the
   guide's grant check on it, then create the bucket and upload the 2026-12-16 index and its RFC
   files. Verify:
@@ -124,29 +124,29 @@ identifies the project in the repository.
   - the project's policy grants no service agent a role that can read objects;
   - the objects' SHA-256 match `docker/index.sha256` and `docker/rfcs.sha256`;
   - the bucket refuses an unauthenticated read.
-- [ ] 5.3 Create `rfc-qa-smoke-run`, grant it read on `anthropic-api-key`, and remove
+- [x] 5.3 Create `rfc-qa-smoke-run`, grant it read on `anthropic-api-key`, and remove
   `rfc-qa-run`'s read grant on that secret. Verify that the secret's policy names
   `rfc-qa-smoke-run` only.
-- [ ] 5.4 Create `rfc-qa-deploy`, its grants from design decision 3, and the pool, the provider and
+- [x] 5.4 Create `rfc-qa-deploy`, its grants from design decision 3, and the pool, the provider and
   the binding from decision 2. Verify by reading each policy that the account holds only those
   roles, and that the provider's condition names the repository's ID, `release` and tags.
-- [ ] 5.5 The owner creates the public key in `rfc-qa-public` and stores it in the secret
+- [x] 5.5 The owner creates the public key in `rfc-qa-public` and stores it in the secret
   `anthropic-public-key` with `read -rs`. Then grant `rfc-qa-run` read on it. Verify that the
   workspace lists one active key and that the secret's policy names `rfc-qa-run` only.
-- [ ] 5.6 Create the `release` environment, with the owner as required reviewer, a deployment policy
+- [x] 5.6 Create the `release` environment, with the owner as required reviewer, a deployment policy
   of `v*` tags and the identifiers as secrets. Create the tag ruleset on `refs/tags/v*` through the
   API, with the owner as a `User` bypass actor and no other. Verify with `gh api` that the
   environment's policy and reviewer, and the ruleset's target, rules and bypass list, are as design
   decision 1 says. If GitHub refuses the user, stop and update the spec's bypass scenario to the
   fallback of decision 1 before going on.
-- [ ] 5.7 Run the guide's whole grant check again, both projects included. Verify:
+- [x] 5.7 Run the guide's whole grant check again, both projects included. Verify:
   - each reader of the registry, the bucket and the secrets is one the image's boundary allows;
   - each runtime account reads only its own key;
   - only the owner and `rfc-qa-deploy` can invoke the services.
 
 ## 6. Integration
 
-- [ ] 6.1 Run the whole suite with the install tests, pre-commit on all files, `npm run check` and
+- [x] 6.1 Run the whole suite with the install tests, pre-commit on all files, `npm run check` and
   `openspec validate deploy-to-cloud-run --strict`. Confirm that no new dependency was added and the
   lock is unchanged. Verify that all pass.
 

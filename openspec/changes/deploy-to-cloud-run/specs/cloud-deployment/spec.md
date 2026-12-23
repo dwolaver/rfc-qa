@@ -125,7 +125,7 @@ what the deploy found Cloud Run does, and how the public key's workspace is set 
 #### Scenario: Taking it down
 
 - **WHEN** someone follows the guide's teardown
-- **THEN** it deletes both services, their images, the bucket's objects, the federation pool, the deploy account and the smoke service's runtime account, says how to delete the inputs' project, and says what remains and how to check it
+- **THEN** it deletes both services, their images, the bucket's objects, the federation pool and the deploy account, says how to delete the inputs' project, and says what remains and how to check it
 
 ### Requirement: Limit and watch the public key's workspace
 

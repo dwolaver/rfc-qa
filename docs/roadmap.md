@@ -333,7 +333,8 @@ Step 8 deploys step 7's image and puts a public link in this project's README. I
   limited or withdrawn for abuse. It credits the country data.
 - **CD:** a release tag deploys, through an approved environment, with OIDC and no stored cloud
   credential. The index comes from a private bucket, checked by hash. One build is copied by
-  digest. A private smoke service answers a question before the public service changes.
+  digest. A private smoke service answers a question before the public service changes. Cloud Run
+  comes first, in change 6, and the Azure proof joins the same workflow in change 7.
 - **The end:** 2027-12-31, or earlier if Claude Haiku 5.5 is retired first, which can be from
   2027-10-07. The service then ends rather than moving to a model that hasn't been measured.
 
@@ -363,7 +364,7 @@ Its changes are in this order, because each depends on the ones before it:
      CPU boost didn't help, and is off. Ollama gets 3 threads at 2 vCPU, and uses under 0.8 GiB.
    - **Idle cost:** none. Nothing probes an idle instance, and an idle hour billed 2 s.
    - **The request log:** Cloud Run logs every visitor's address and user agent, which the server
-     can't turn off, and keeps them 30 days. The terms page in change 7 says so.
+     can't turn off, and keeps them 30 days. The terms page in change 8 says so.
    - **The spend cap:** the console shows no launch stage. Free usage seems to count toward it.
      Set below the month's spend, it stopped the service about 5 minutes later, and every visitor
      got Google's bare 503 page until the cap was lifted, about 6 minutes after the owner asked.
@@ -384,16 +385,24 @@ Its changes are in this order, because each depends on the ones before it:
    repository, and limits each visitor with `--visitor-limits`. The image's `RFC_QA_PUBLIC=1` turns
    all three on, and `/ready` reports them. The public key's workspace has its $5 limit, 10 requests
    a minute and emails at $2 and $4. It's proven in tests only; change 6 checks it on Cloud Run.
-6. **CD** to both providers, proven with a prerelease tag. It checks every read grant, inherited
-   ones included, on the registries and buckets it uses. The public deploy sets `RFC_QA_PUBLIC=1`,
-   checks that `/ready`'s `guards` are all true, and proves on Cloud Run that a question from the
-   owner's US address is answered, that a forged leading `X-Forwarded-For` entry changes nothing,
-   that two `X-Forwarded-For` headers are refused, and that the sixth question in a minute gets
-   429. It merges before it's archived, as a
-   deploy can only be proven after merge.
-7. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
+6. **CD to Cloud Run,** proven with a prerelease tag. A `v*` tag on `main`, approved in the
+   `release` environment, deploys through Workload Identity Federation, with no stored credential.
+   The index and its RFCs come from a private bucket in a project of its own, and the image is built
+   on GitHub's runner. A smoke service, with the guards off and the smoke key, must answer with a
+   citation first. The public service then gets `RFC_QA_PUBLIC=1` and its own key, and each new
+   revision is checked with no traffic before it serves. Every check that doesn't depend on where
+   the caller is runs on the runner, in every deploy: `/ready`'s `guards` are all true, two
+   `X-Forwarded-For` headers are refused, and a forged leading entry changes nothing. GitHub doesn't
+   promise where its runners are, so the checks that do depend on it run from the owner's US
+   address, when the deploy is proven and at each release: a question is answered, and the sixth in
+   a minute gets 429. The change checks every read grant, inherited ones included, on the registry
+   and the bucket. It merges before it's archived, as a deploy can only be proven after merge.
+7. **The Azure proof:** CD also deploys each release to Azure Container Apps, asks one question and
+   tears it all down. It's never public, and its failure doesn't block the public deploy. It was
+   split from change 6 so that each stays small enough to review.
+8. **Prepare to go public:** the terms page, a recorded demo that outlives the link, and the
    runbook for abuse and teardown.
-8. **A release,** v0.8.0, deployed by CD. It checks again whether TLP 6.0, the IETF's draft terms,
+9. **A release,** v0.8.0, deployed by CD. It checks again whether TLP 6.0, the IETF's draft terms,
    is final and still applies only to later documents. Once its guardrails are proven there,
    public access is opened and the link goes in the README.
 

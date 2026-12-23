@@ -69,11 +69,16 @@ one file, the index `index.db` in the data directory:
   as the container's CPU limit, waits for the model, checks the digest and embeds once, then starts
   `rfc-serve` on port 8000. It drains the server on a stop, and ends the container if either process
   dies.
-- **The private deploy (Cloud Run).** [Cloud Run](docs/cloud-run.md) deploys that image by hand,
-  with `gcloud`, to Google Cloud Run in a project of its own: built on the owner's machine, pushed
-  by digest to a private Artifact Registry repository after every read grant is checked, and run
-  with at most one instance, CPU only during requests, the key from Secret Manager and a startup
-  check on `/health`. Only the owner may invoke it, through `gcloud run services proxy`.
+- **The deploy (Cloud Run).** A `v*` tag on `main`, approved in the `release` environment, starts
+  `.github/workflows/deploy.yml`, which signs in through Workload Identity Federation with no stored
+  credential, builds the image on GitHub's runner with the index and RFCs from a private bucket in a
+  project of their own, pushes it to a private Artifact Registry repository, and deploys it by digest
+  to two Cloud Run services set up by hand as [Cloud Run](docs/cloud-run.md) says: `rfc-qa-smoke`,
+  with the guards off and the smoke key, then `rfc-qa`, with `RFC_QA_PUBLIC=1` and the public key,
+  whose new revision `scripts/check_deploy.py` checks before it takes traffic. Each runs with at
+  most one instance a revision, CPU only during requests, its own runtime account and key from
+  Secret Manager, and a startup check on `/health`. Only the owner and the deploy may invoke them;
+  the owner reaches them through `gcloud run services proxy`.
   `docker/probe/Dockerfile` builds `tests/fake_anthropic.py` into a probe on the image's Python,
   pinned by the same digest, which the deploy's measurements run as a public service; a second
   service points the same image at it with a dummy key, as an account that can read nothing.
@@ -1361,6 +1366,62 @@ flowchart LR
 
 Both workflows set `permissions: contents: read`.
 
+### Deploying a release
+
+```mermaid
+flowchart TD
+    TAG["push of a v* tag"] --> ENV["deploy.yml job deploy, environment release: the owner approves"]
+    ENV --> MAIN{"tag's commit on origin/main?"}
+    MAIN -- no --> FAIL["Fail"]
+    MAIN -- yes --> AUTH["google-github-actions/auth: federation to rfc-qa-deploy"]
+    AUTH --> SHUT{"rfc-qa exists with ingress not all?"}
+    SHUT -- yes --> FAIL
+    SHUT -- no --> DL["gcloud storage cp: index.db and the RFC files from the inputs' bucket"]
+    DL --> BUILD["docker build --provenance=false with --build-context index and rfcs"]
+    BUILD --> PUSH["docker push, then the digest"]
+    PUSH --> SMOKE["gcloud run deploy rfc-qa-smoke by digest, RFC_QA_PUBLIC=0, smoke key"]
+    SMOKE --> CS["check_deploy.py smoke, with an ID token for rfc-qa-smoke"]
+    CS --> PUB["gcloud run deploy rfc-qa by digest, RFC_QA_PUBLIC=1, public key, --no-traffic --tag=candidate"]
+    PUB --> CG["check_deploy.py guards at the candidate's URL, with an ID token for rfc-qa"]
+    CG --> MOVE["update-traffic: the revision 100%, then remove the tag"]
+    MOVE --> PRUNE["prune_images.py: delete all but the newest 3, none in use"]
+    CS -- fails --> FAIL
+    CG -- fails --> UNTAG["remove the candidate's tag"] --> FAIL
+```
+
+- `.github/workflows/deploy.yml` runs on a push of a `v*` tag, in one job bound to the `release`
+  environment, which needs the owner's approval and admits only `v*` tags; a tag ruleset lets only
+  the owner create, move or delete one. Its permissions are `contents: read` and `id-token: write`,
+  each action is pinned by commit SHA, and the `deploy` concurrency group never runs two at once.
+  Steps run in bash with `-e` and `pipefail`.
+- The project's and the bucket's names, the project number, the federation provider and the
+  deploy account come from the environment's secrets, so GitHub masks them, and the services'
+  addresses are masked with `::add-mask::` once read. `gcloud` commands that print an address run
+  with `--no-user-output-enabled`.
+- Federation trades the run's GitHub token for one of `rfc-qa-deploy`, which the provider allows
+  only for the repository's ID, the `release` environment and a tag. A further `auth` step gets an
+  ID token for each service, with that service's URL as its audience; `check_deploy.py` sends it
+  as `RFC_QA_ID_TOKEN`.
+- The deploy stops before building when `rfc-qa` exists and its ingress isn't `all`, and passes no
+  `--allow-unauthenticated`, `--no-allow-unauthenticated` or `--ingress`, so a deploy never undoes a
+  shutdown or changes who may invoke a service.
+- When the deploy creates `rfc-qa`, which Cloud Run can't do with no traffic, its first revision
+  takes the traffic, is checked at the service's URL, and a failed check says the service holds an
+  unchecked revision.
+- `scripts/check_deploy.py BASE_URL CHECK` uses only the standard library and prints one line per
+  check, never an answer, an address or a URL. `smoke` checks `/ready` with every guard off and one
+  cited answer. `guards` checks `/ready` with every guard on, that two `X-Forwarded-For` headers get
+  403 `REGION_NOT_SERVED`, and that a forged leading entry of the opposite kind, `UNPLACEABLE` after
+  an answer or the committed list's first address after a refusal, gets the same status. `limits`,
+  which the owner runs through the proxy, asks `QUESTION` six times and expects the sixth to get 429
+  `RATE_LIMITED` with `Retry-After`.
+- `scripts/prune_images.py` reads `gcloud artifacts docker images list --format=json` and the
+  digests that the services' revisions with traffic run, and prints the digests to delete, oldest
+  first: all but `KEEP`, 3, newest by `createTime`, never one in use.
+- `tests/test_deploy_workflow.py` reads the workflow's text and fails when an action isn't pinned, a
+  trigger or permission is added, the job leaves `release`, a deploy passes an access flag, the
+  shutdown check comes after the download, or an identifier is written in the file.
+
 ## Public interfaces
 
 ### Query API (`rfc_qa.query`)
@@ -1586,6 +1647,8 @@ extra, `pip install 'rfc-qa[api]'`, to run.
 | `python -m scripts.compare_embeddings` | `main` | `--variant`, repeatable, by default every entry; `--data-dir`; `--golden`; `--status-aware` / `--no-status-aware`, by default on as queries retrieve | Prints the index, golden set and entries compared, a report per ranking, a comparison table and the test against the current model; exits 0 once every entry is scored, or 1 otherwise |
 | `python -m scripts.compare_chunk_sizes DIR [DIR ...]` | `main` | `data_dirs`, a data directory per index; `--golden`; `--config-dir`, for Ollama's address | Prints the indexes and golden set compared, the totals, the ranks by question and the test against the current size; exits 0 once every index is scored, or 1 otherwise |
 | `python -m scripts.export_openapi` | `main` | `--check`, to write nothing and compare | Writes `create_app(memory_answers=1).openapi()`, the schema with answers without the RFCs on, to `web/openapi.json` with sorted keys, two-space indents and a final newline; exits 0, or with `--check` 1 when the copy differs, naming the command to run. Needs the `api` extra |
+| `python3 scripts/check_deploy.py BASE_URL CHECK` | `main` | `base_url`, the service's or the proxy's address; `check`, `smoke`, `guards` or `limits`; `RFC_QA_ID_TOKEN`, when set, sent as a bearer token | Prints one line per check, `ok` or `FAIL` with the status seen, never an answer, an address or a URL; exits 0 when all pass, 1 otherwise, or 2 for a URL that isn't http or https. Needs only the standard library |
+| `python3 scripts/prune_images.py [DIGEST ...]` | `main` | `in_use`, the digests or image references that revisions with traffic run; the registry's images as JSON on stdin | Prints the digests to delete, oldest first; exits 0, or 1 with a message and no digest when the input isn't a list of images with a `sha256:` version and a `createTime`. Needs only the standard library |
 | `python -m scripts.count_tokens` | `main` | `--data-dir`; `--config-dir`, for Ollama's address and the Ollama answer model | Prints, for the embedding model and the Ollama answer model, the chunk with the most tokens, its length and the characters-per-token ratio; exits 0 once both have counted every chunk, or 1 otherwise |
 
 The `-m` scripts must be run from the repository root. The evaluation scripts also take `-v`, and
@@ -1605,6 +1668,7 @@ The `-m` scripts must be run from the repository root. The evaluation scripts al
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` | The API key of a hosted answer candidate at `openai` or `google`, for `score_answers --answer-model`. Passed only to the vendor's SDK client, and never written, printed or logged |
 | `RFC_QA_QWEN_BASE_URL` | The Qwen judge's address, which has no default because Model Studio gives each workspace its own |
 | `RFC_QA_IMAGE` | The image `tests/test_image.py` tests. Unset, those tests are skipped |
+| `RFC_QA_ID_TOKEN` | An identity token `scripts/check_deploy.py` sends as a bearer token to the service it checks. Never printed |
 
 Each is ignored when empty. A relative directory resolves from the working directory.
 
@@ -2682,6 +2746,9 @@ hash. Exits 1, writing nothing, if a check fails. It isn't in the image.
 | A visitor's address is the last entry of the request's only `X-Forwarded-For` header, which Cloud Run appends, taken by the application with `--behind-proxy`; with two headers or a last entry that isn't an address there is none, and uvicorn is told not to read the header | Cloud Run keeps whatever the visitor wrote before its own entry, so only the last is trustworthy. Only one forged header was measured, so a second header is treated as unknown rather than guessed at | Cloud Run appends exactly one entry, last, to a single header, and adds no geolocation header | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
 | The visitor guards, the address, the region check and the per-visitor limits, are in the application, each off by default, and the image turns all three on with one switch, `RFC_QA_PUBLIC=1`; any other value but `0` or empty stops the container | Kept in the app, they're tested without a cloud and work on any host behind such a proxy. One switch means a public service can't be left with one guard off, and a typo can't leave it unguarded | One instance, or few, so in-memory counts of 5 a minute and 30 a day per address or IPv6 /64 are enough to bound a visitor's spend | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
 | Questions are answered only for the United States and Canada, by a list of ranges built from DB-IP's IP to Country Lite database (CC BY 4.0), committed to the repository and refreshed when the owner chooses | The audience is there. A committed list needs no download in the build or CI, no bucket and no lookup at run time, and the page credits DB-IP as its licence asks | A month-old free database places addresses well enough to keep out casual use from elsewhere; VPNs and errors are accepted | New | - | [guard-public-link design](openspec/changes/archive/2026-12-21-guard-public-link/design.md) |
+| A release deploys from a `v*` tag on `main`, approved by the owner in the `release` environment, through Workload Identity Federation to a deploy account limited to that repository's ID, environment and tags, with every action pinned by SHA and every identifier an environment secret | No cloud credential is stored anywhere a leak could reach. The owner's approval and the tag rule keep anyone else from deploying, and masked identifiers keep the public log from naming the project | GitHub's OIDC claims, environment rules and rulesets keep working as they do, and the deploy account's roles stay narrow enough that it can't read a key or change who may invoke a service | New | - | [deploy-to-cloud-run design](openspec/changes/deploy-to-cloud-run/design.md) |
+| Each release is proven on a smoke service with the guards off, then deployed to the public service as a revision with no traffic, checked at its tag's URL, and only then given the traffic; a deploy never changes ingress or invoker grants, and stops when the public service is shut down | A broken image or a guard that's off never serves a visitor, and a shutdown by the owner outlasts any tag. The candidate costs at most one extra instance during its check | Cloud Run accepts the service's ID token at a tag's URL, and keeps the request path's `X-Forwarded-For` behaviour change 3 measured | New | - | [deploy-to-cloud-run design](openspec/changes/deploy-to-cloud-run/design.md) |
+| The checks that depend on where the caller is, a served address answered and the sixth question in a minute limited, run from the owner's address through the proxy, while the runner checks only what holds anywhere | GitHub doesn't promise where its runners are, and from an unserved address the limit can't be reached, since the region check comes first | The owner runs the check at each release from an address in the US or Canada | New | - | [deploy-to-cloud-run design](openspec/changes/deploy-to-cloud-run/design.md) |
 
 ---
 

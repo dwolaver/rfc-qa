@@ -236,7 +236,10 @@ status, never an answer's text, an address or the URL. Its checks:
   - It costs five answers.
 
 The question is short and cheap to answer, chosen from the golden set's questions that the 2026-12-16
-index answers with a citation.
+index answers with a citation: `http-status-code-429`, "How should a server tell a client it is
+sending requests too fast?". All three v0.5.0 baseline runs cited its RFC first, and one answer
+through the local `rfc-serve` came back with 2 citations, from about 2,000 prompt tokens and 160
+answer tokens.
 
 *Alternative:* the runner learns its own address from an outside service and checks everything. That
 adds a lookup and a dependency, and from an unserved runner the limit still can't be checked.
@@ -245,8 +248,10 @@ adds a lookup and a dependency, and from an unserved runner the limit still can'
 
 `scripts/prune_images.py` reads `gcloud artifacts docker images list --format=json` on stdin, plus
 the digests the two services' revisions with traffic run. It prints the digests to delete: all but
-the three newest by creation time, never one in use. Attestation manifests go with their image, as
-`--delete-tags` deletes the version. Keeping the choice in a script lets tests cover it. Artifact
+the three newest by creation time, never one in use. The deploy builds with `--provenance=false`,
+so each push is one manifest rather than an index with an attestation beside it, and deleting a
+version deletes the whole image, leaving no untagged child behind. Keeping the choice in a script
+lets tests cover it. Artifact
 Registry's cleanup policies run on Google's schedule, not at once, and can't see which digests serve
 traffic.
 
@@ -260,8 +265,8 @@ The `release` environment holds these as secrets:
 
 GitHub masks any secret's value wherever it appears in a log, and the run.app address holds the
 project number, so the services' URLs are masked too. Commands run with `--quiet` and
-`--format=value(...)` where output is needed, and the script prints no answer text. The image's
-provenance attestation records the public repository and commit, as on the owner's machine.
+`--format=value(...)` where output is needed, and the script prints no answer text. The deploy's
+image carries no provenance attestation (decision 8); the tag it's pushed under names the release.
 
 ### 10. The grant check stays on the owner's machine
 
@@ -333,5 +338,4 @@ environment. Taking it all down follows the guide.
 
 ## Open Questions
 
-- Which golden-set question the checks ask. It's any short question that the current index answers
-  with a citation, and the choice changes nothing else.
+- None left. Which golden-set question the checks ask was settled during apply: see decision 7.

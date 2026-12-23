@@ -61,6 +61,17 @@ release come after the merge. The steps below use `v0.2.0` as the example versio
    git push origin v0.2.0
    ```
 
+   Pushing the tag starts the deploy to Cloud Run, which waits for the owner's approval in the
+   `release` environment: open the run under the repository's **Actions** tab and approve it. Only
+   the owner can push a `v*` tag, and only a tag on `main` is deployed. The deploy proves the image
+   on the smoke service, checks the public service's new revision before it takes any traffic, and
+   leaves the services as they were when any check fails, as [Cloud Run](cloud-run.md#a-release)
+   describes. Then check the guards from your own address, as
+   [Checking the guards](cloud-run.md#checking-the-guards-from-your-address) says.
+
+   A release candidate tag, such as `v0.8.0-rc.1`, deploys the same way, to try a deploy before the
+   release. It gets no GitHub release and no changelog section.
+
 8. **Publish the GitHub release**, with the version's changelog section as its notes. v0.1.0 was
    published as a pre-release, and `--prerelease` keeps that while the version is below 1.0:
 

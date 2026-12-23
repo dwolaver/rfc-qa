@@ -1,0 +1,223 @@
+name: Deploy
+
+# Deploys a release to Cloud Run: the smoke service first, then the public service, whose new revision
+# is checked with no traffic before it takes any. It runs only for a v* tag on main, once the owner
+# approves it in the release environment, and signs in through Workload Identity Federation with no
+# stored credential. See docs/cloud-run.md for the setup it needs.
+#
+# The repository is public, and so is this log. Every identifier comes from the environment's
+# secrets, so GitHub masks it, and the services' addresses are masked as soon as they're read. The
+# checks print outcomes only, never an answer's text, an address or a URL.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: release
+    defaults:
+      run:
+        # Named, so that each step runs with pipefail as well as -e.
+        shell: bash
+    env:
+      PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      # Not used by a command, but named here so that GitHub masks it: a run.app address can hold it.
+      PROJECT_NUMBER: ${{ secrets.GCP_PROJECT_NUMBER }}
+      BUCKET: ${{ secrets.GCP_INPUTS_BUCKET }}
+      REGION: us-central1
+      SMOKE: rfc-qa-smoke
+      PUBLIC: rfc-qa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so that the tag's commit can be found on main.
+          fetch-depth: 0
+
+      - name: Check that the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME isn't on main, so it isn't deployed."
+            exit 1
+          fi
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: "596.0.1"
+
+      # A deploy doesn't undo a shutdown: with the public service's ingress closed, nothing changes.
+      - name: Check that the public service isn't shut down
+        run: |
+          gcloud config set project "$PROJECT_ID" --quiet --no-user-output-enabled
+          gcloud config set run/region "$REGION" --quiet --no-user-output-enabled
+          if gcloud run services list --format="value(metadata.name)" | grep -qx "$PUBLIC"; then
+            ingress=$(gcloud run services describe "$PUBLIC" \
+              --format="value(metadata.annotations['run.googleapis.com/ingress'])")
+            if [ "$ingress" != "all" ]; then
+              echo "::error::$PUBLIC's ingress is '$ingress', not 'all': it's shut down, and a deploy doesn't undo a shutdown."
+              exit 1
+            fi
+            echo "PUBLIC_EXISTS=true" >> "$GITHUB_ENV"
+          else
+            echo "PUBLIC_EXISTS=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Download the index and its RFCs
+        run: |
+          mkdir -p "$RUNNER_TEMP/index" "$RUNNER_TEMP/rfcs"
+          gcloud storage cp "gs://$BUCKET/index/index.db" "$RUNNER_TEMP/index/" --no-user-output-enabled
+          gcloud storage cp "gs://$BUCKET/index/rfcs/*" "$RUNNER_TEMP/rfcs/" --no-user-output-enabled
+          echo "$(ls "$RUNNER_TEMP/rfcs" | wc -l) RFC files"
+
+      # The Dockerfile fails unless the index and the RFCs match docker/index.sha256 and
+      # docker/rfcs.sha256. No attestation, so each push is one image and deleting it leaves nothing.
+      - name: Build the image
+        run: |
+          echo "IMAGE_TAG=$REGION-docker.pkg.dev/$PROJECT_ID/rfc-qa/rfc-qa:$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          docker build --platform linux/amd64 --provenance=false \
+            --build-context index="$RUNNER_TEMP/index" \
+            --build-context rfcs="$RUNNER_TEMP/rfcs" \
+            --tag "$REGION-docker.pkg.dev/$PROJECT_ID/rfc-qa/rfc-qa:$GITHUB_REF_NAME" .
+
+      - name: Push the image
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet --no-user-output-enabled
+          docker push --quiet "$IMAGE_TAG"
+          image=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE_TAG")
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          echo "Pushed ${image#*@}"
+
+      - name: Deploy the smoke service
+        run: |
+          # No output: gcloud prints the service's address, which isn't masked yet.
+          gcloud run deploy "$SMOKE" --image="$IMAGE" --quiet \
+            --max-instances=1 --cpu-throttling --no-cpu-boost \
+            --execution-environment=gen2 --cpu=2 --memory=2Gi --port=8000 \
+            --startup-probe=httpGet.path=/health,httpGet.port=8000,periodSeconds=10,failureThreshold=12,timeoutSeconds=2 \
+            --service-account="rfc-qa-smoke-run@$PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets=ANTHROPIC_API_KEY=anthropic-api-key:latest \
+            --set-env-vars=RFC_QA_PUBLIC=0 --no-user-output-enabled
+          url=$(gcloud run services describe "$SMOKE" --format="value(status.url)")
+          echo "::add-mask::$url"
+          echo "SMOKE_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Get the smoke service's ID token
+        id: smoke-token
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_ACCOUNT }}
+          token_format: id_token
+          id_token_audience: ${{ env.SMOKE_URL }}
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Check the smoke service
+        env:
+          RFC_QA_ID_TOKEN: ${{ steps.smoke-token.outputs.id_token }}
+        run: python3 -I scripts/check_deploy.py "$SMOKE_URL" smoke
+
+      # A new revision with no traffic, checked at its tag's address before it serves. Cloud Run
+      # can't create a service with no traffic, so the first deploy gives its revision the traffic,
+      # while only the owner and the deploy account can invoke it, and checks it the same way.
+      - name: Deploy the public service
+        run: |
+          if [ "$PUBLIC_EXISTS" = true ]; then
+            candidate="--no-traffic --tag=candidate"
+          else
+            candidate=""
+          fi
+          # shellcheck disable=SC2086
+          gcloud run deploy "$PUBLIC" --image="$IMAGE" --quiet $candidate \
+            --max-instances=1 --cpu-throttling --no-cpu-boost \
+            --execution-environment=gen2 --cpu=2 --memory=2Gi --port=8000 \
+            --startup-probe=httpGet.path=/health,httpGet.port=8000,periodSeconds=10,failureThreshold=12,timeoutSeconds=2 \
+            --service-account="rfc-qa-run@$PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets=ANTHROPIC_API_KEY=anthropic-public-key:latest \
+            --set-env-vars=RFC_QA_PUBLIC=1 --no-user-output-enabled
+          gcloud run services describe "$PUBLIC" --format=json > "$RUNNER_TEMP/public.json"
+          python3 -I - "$RUNNER_TEMP/public.json" "$PUBLIC_EXISTS" > "$RUNNER_TEMP/public.txt" <<'EOF'
+          import json, sys
+          status = json.load(open(sys.argv[1]))["status"]
+          if sys.argv[2] == "true":
+              entry = next(t for t in status["traffic"] if t.get("tag") == "candidate")
+              print(status["url"], entry["url"], entry["revisionName"])
+          else:
+              print(status["url"], status["url"], status["latestReadyRevisionName"])
+          EOF
+          read -r url check_url revision < "$RUNNER_TEMP/public.txt"
+          echo "::add-mask::$url"
+          echo "::add-mask::$check_url"
+          {
+            echo "PUBLIC_URL=$url"
+            echo "CHECK_URL=$check_url"
+            echo "REVISION=$revision"
+          } >> "$GITHUB_ENV"
+
+      - name: Get the public service's ID token
+        id: public-token
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_ACCOUNT }}
+          token_format: id_token
+          id_token_audience: ${{ env.PUBLIC_URL }}
+          create_credentials_file: false
+          export_environment_variables: false
+
+      - name: Check the public revision's guards
+        env:
+          RFC_QA_ID_TOKEN: ${{ steps.public-token.outputs.id_token }}
+        run: python3 -I scripts/check_deploy.py "$CHECK_URL" guards
+
+      - name: Say that the new public service is unchecked
+        if: failure() && env.PUBLIC_EXISTS == 'false' && env.REVISION != ''
+        run: |
+          echo "::error::$PUBLIC was created by this deploy and holds an unchecked revision. Only the owner and the deploy account can invoke it."
+
+      - name: Remove the failed candidate's tag
+        if: failure() && env.PUBLIC_EXISTS == 'true' && env.REVISION != ''
+        run: gcloud run services update-traffic "$PUBLIC" --remove-tags=candidate --quiet --no-user-output-enabled
+
+      - name: Move the public service's traffic to the new revision
+        if: env.PUBLIC_EXISTS == 'true'
+        run: |
+          gcloud run services update-traffic "$PUBLIC" --to-revisions="$REVISION=100" --quiet --no-user-output-enabled
+          gcloud run services update-traffic "$PUBLIC" --remove-tags=candidate --quiet --no-user-output-enabled
+          echo "The new revision has all the traffic"
+
+      - name: Keep the newest three images
+        run: |
+          repo="$REGION-docker.pkg.dev/$PROJECT_ID/rfc-qa/rfc-qa"
+          in_use=()
+          for service in "$SMOKE" "$PUBLIC"; do
+            for revision in $(gcloud run services describe "$service" --format=json | python3 -I -c '
+          import json, sys
+          for entry in json.load(sys.stdin)["status"]["traffic"]:
+              if entry.get("percent", 0) > 0:
+                  print(entry["revisionName"])'); do
+              in_use+=("$(gcloud run revisions describe "$revision" --format="value(status.imageDigest)")")
+            done
+          done
+          gcloud artifacts docker images list "$repo" --format=json \
+            | python3 -I scripts/prune_images.py "${in_use[@]}" > "$RUNNER_TEMP/delete.txt"
+          while read -r digest; do
+            gcloud artifacts docker images delete "$repo@$digest" --delete-tags --quiet --no-user-output-enabled
+            echo "Deleted $digest"
+          done < "$RUNNER_TEMP/delete.txt"
