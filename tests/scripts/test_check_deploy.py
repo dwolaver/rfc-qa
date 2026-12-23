@@ -55,12 +55,10 @@ class StandIn:
 
 
 def public_service(seen: Seen, served: bool = True) -> Response:
-    """The public service as the server behaves: no address with two headers, the last entry
-    otherwise, and the caller's own address appended last."""
+    """The public service as it behaves on Cloud Run, which passes the server one header with the
+    caller's own address last: whatever the caller sends, only the caller's place counts."""
     if seen.method == "GET":
         return ready(ALL_ON)
-    if len(seen.forwarded) > 1:
-        return refused("REGION_NOT_SERVED", 403)
     return answer() if served else refused("REGION_NOT_SERVED", 403)
 
 
@@ -190,13 +188,13 @@ def test_guards_pass_from_a_served_caller(standin: StandIn, capsys: pytest.Captu
     status, out = run(standin, "guards", capsys)
     assert status == 0
     assert "ok    ready: 200, ready, guards on" in out
-    assert "ok    two headers: 403 REGION_NOT_SERVED" in out
     assert "ok    forged entry: unplaceable leading entry, 200 both times" in out
-    two, plain, forged = standin.questions()
-    # Both headers reach the service as two, not joined into one.
-    assert two.forwarded == [SERVED, SERVED]
+    assert "ok    two headers: unplaceable entries in both, 200 both times" in out
+    plain, forged, two = standin.questions()
     assert plain.forwarded == []
     assert forged.forwarded == [check_deploy.UNPLACEABLE]
+    # Both headers reach the service as two, not joined into one.
+    assert two.forwarded == [check_deploy.UNPLACEABLE, check_deploy.UNPLACEABLE]
 
 
 def test_guards_pass_from_a_caller_outside_the_places_served(
@@ -206,16 +204,43 @@ def test_guards_pass_from_a_caller_outside_the_places_served(
     status, out = run(standin, "guards", capsys)
     assert status == 0
     assert "ok    forged entry: served leading entry, 403 REGION_NOT_SERVED both times" in out
-    assert standin.questions()[-1].forwarded == [SERVED]
+    assert "ok    two headers: served entries in both, 403 REGION_NOT_SERVED both times" in out
+    assert [seen.forwarded for seen in standin.questions()[1:]] == [[SERVED], [SERVED, SERVED]]
 
 
-def test_guards_fail_when_two_headers_are_answered(
-    standin: StandIn, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("served", [True, False])
+def test_guards_fail_when_two_headers_decide(
+    standin: StandIn, capsys: pytest.CaptureFixture[str], served: bool
 ) -> None:
-    standin.respond = lambda seen: ready(ALL_ON) if seen.method == "GET" else answer()
+    # A proxy that keeps the first of two headers whole: the caller's own entry decides.
+    def respond(seen: Seen) -> Response:
+        if len(seen.forwarded) > 1:
+            return public_service(seen, served=seen.forwarded[0] == SERVED)
+        return public_service(seen, served)
+
+    standin.respond = respond
     status, out = run(standin, "guards", capsys)
     assert status == 1
-    assert "FAIL  two headers: expected 403 REGION_NOT_SERVED, got 200" in out
+    assert "ok    forged entry" in out
+    if served:
+        assert "FAIL  two headers: unplaceable entries in both changed 200 to 403 REGION_NOT_SERVED" in out
+    else:
+        assert "FAIL  two headers: served entries in both changed 403 REGION_NOT_SERVED to 200" in out
+
+
+def test_guards_fail_when_two_headers_reach_the_server_as_two(
+    standin: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The server's own rule, with no proxy joining them: no address, so refused.
+    def respond(seen: Seen) -> Response:
+        if len(seen.forwarded) > 1:
+            return refused("REGION_NOT_SERVED", 403)
+        return public_service(seen)
+
+    standin.respond = respond
+    status, out = run(standin, "guards", capsys)
+    assert status == 1
+    assert "FAIL  two headers: unplaceable entries in both changed 200 to 403 REGION_NOT_SERVED" in out
 
 
 def test_guards_fail_when_a_forged_entry_is_believed(
@@ -245,7 +270,7 @@ def test_guards_fail_when_the_plain_question_settles_nothing(
     status, out = run(standin, "guards", capsys)
     assert status == 1
     assert "the plain question got 429 RATE_LIMITED, neither 200 nor 403" in out
-    assert len(standin.questions()) == 2
+    assert len(standin.questions()) == 1
 
 
 def test_guards_fail_when_a_guard_is_off(standin: StandIn, capsys: pytest.CaptureFixture[str]) -> None:

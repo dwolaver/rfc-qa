@@ -10,14 +10,14 @@ log is public. It exits 1 when any check fails.
 
 - ``smoke``: ``/ready`` reports ready with every guard off, and the question is answered with a
   citation.
-- ``guards``: ``/ready`` reports ready with every guard on; a question with two ``X-Forwarded-For``
-  headers gets 403 ``REGION_NOT_SERVED``; and a forged leading entry gets the same status as none.
-  The forged entry is of the opposite kind to the first answer: an address no list places when the
-  question was answered, and the first address of the list of the places served when it was
-  refused, so the check holds wherever the caller is.
+- ``guards``: ``/ready`` reports ready with every guard on; a forged leading entry gets the same
+  status as none; and so do two ``X-Forwarded-For`` headers that each carry the forged entry. The
+  forged entry is of the opposite kind to the plain question's answer: an address no list places when
+  it was answered, and the first address of the list of the places served when it was refused, so
+  the check holds wherever the caller is.
 - ``limits``, from the owner's machine through the proxy: ``/ready`` reports every guard on, then the
-  question is asked six times. The first must be answered with a citation, the next four neither
-  refused nor limited, and the sixth must get 429 ``RATE_LIMITED`` with ``Retry-After``.
+  question is asked six times. The first must be answered with a citation, the next four each with a
+  200, and the sixth must get 429 ``RATE_LIMITED`` with ``Retry-After``.
 """
 
 import argparse
@@ -194,12 +194,6 @@ def check_smoke(client: Client, report: Report) -> None:
 def check_guards(client: Client, report: Report, served: str) -> None:
     if not check_ready(client, report, guards_on=True):
         return
-    reply = ask(client, [("X-Forwarded-For", served), ("X-Forwarded-For", served)])
-    if reply.status == 403 and error_code(reply) == "REGION_NOT_SERVED":
-        report.ok("two headers", "403 REGION_NOT_SERVED")
-    else:
-        report.fail("two headers", f"expected 403 REGION_NOT_SERVED, got {describe(reply)}")
-
     plain = ask(client)
     if plain.status == 200:
         kind, forged_address = "unplaceable", UNPLACEABLE
@@ -213,6 +207,14 @@ def check_guards(client: Client, report: Report, served: str) -> None:
         report.ok("forged entry", f"{kind} leading entry, {describe(plain)} both times")
     else:
         report.fail("forged entry", f"{kind} leading entry changed {describe(plain)} to {describe(forged)}")
+
+    # Cloud Run gives the server one header, so two must change nothing either. A server refusing
+    # two headers would also differ here: then they reach it as two, which needs looking into.
+    two = ask(client, [("X-Forwarded-For", forged_address), ("X-Forwarded-For", forged_address)])
+    if two.status == plain.status:
+        report.ok("two headers", f"{kind} entries in both, {describe(plain)} both times")
+    else:
+        report.fail("two headers", f"{kind} entries in both changed {describe(plain)} to {describe(two)}")
 
 
 def check_limits(client: Client, report: Report) -> None:

@@ -145,8 +145,8 @@ success.
 
 #### Scenario: Two X-Forwarded-For headers
 
-- **WHEN** the runner asks a question with two `X-Forwarded-For` headers
-- **THEN** it gets 403 `REGION_NOT_SERVED`
+- **WHEN** the runner asks the question again with two `X-Forwarded-For` headers, each carrying the forged entry of the opposite kind
+- **THEN** it gets the same status as the question without a header
 
 #### Scenario: A forged leading entry
 

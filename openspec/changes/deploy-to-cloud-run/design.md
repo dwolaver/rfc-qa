@@ -221,13 +221,16 @@ status, never an answer's text, an address or the URL. Its checks:
   least one citation.
 - **`guards`:**
   - `/ready` reports ready with `behind_proxy`, `region_check` and `visitor_limits` all true.
-  - A question with two `X-Forwarded-For` headers, sent with `http.client` so both reach the wire,
-    gets 403 `REGION_NOT_SERVED`. That's free: no model call.
   - The forged entry: the question is asked plainly, and its status noted. It's asked again with a
     leading `X-Forwarded-For` of the opposite kind: if the first was answered, `192.0.2.1`, which no
     country list places; if it was refused, the first address of the committed served list. Both
-    statuses must match. That holds wherever the runner is, and costs at most two answers on the
-    public key.
+    statuses must match.
+  - Two headers: the question is asked a third time with two `X-Forwarded-For` headers, sent with
+    `http.client` so both reach the wire, each carrying that same forged entry. The status must
+    match the plain question's too. Cloud Run passes the server one header with its own entry last,
+    as rc.1 showed (see Risks), so the visitor's text must change nothing. Were two headers ever to
+    reach the server, it would refuse the question, and the check would fail and need looking into.
+  - That holds wherever the runner is, and costs at most three answers on the public key.
 - **`limits`**, for the owner's machine:
   - `/ready` first, so that a cold start isn't counted in the minute.
   - Then the question six times, one after another. The first must be answered with a citation,
@@ -284,9 +287,12 @@ The roadmap's "CD checks every read grant" is met by the change, not by each run
 
 The workflow can run only from `main`'s history, so the owner merges first, with the
 `merge-before-archive` label. Then:
-1. The owner pushes `v0.8.0-rc.1` and approves the deploy. The runner's checks must pass.
+1. The owner pushes `v0.8.0-rc.1` and approves the deploy. It created both services, and failed
+   only the first form of the two-header check (see Risks). After the fix, `v0.8.0-rc.2` must pass
+   every check, and, as the first deploy to an existing `rfc-qa`, prove the candidate and its
+   promotion.
 2. The owner runs `check_deploy.py limits` through the proxy.
-3. Setting `rfc-qa`'s ingress to internal and pushing `v0.8.0-rc.2` must stop at the shutdown check,
+3. Setting `rfc-qa`'s ingress to internal and pushing `v0.8.0-rc.3` must stop at the shutdown check,
    before building. Then the owner sets ingress back to all; the service stays IAM only.
 4. The results go into the guide's measurements and this design, in the archive's pull request.
 
@@ -295,7 +301,11 @@ The workflow can run only from `main`'s history, so the owner merges first, with
 - [Cloud Run joins two `X-Forwarded-For` headers into one before the container sees them] → The
   two-header check then fails on the first deploy, and the candidate never takes traffic. Record
   what Cloud Run does, and drop or change the check in this change, before archive. Don't loosen
-  the server.
+  the server. **It happened:** at `v0.8.0-rc.1`, a question with two headers, each carrying a
+  served address, was answered rather than refused, so the server saw one header. The check was
+  first written to expect a 403; it now sends the forged entry in both headers and expects the
+  plain question's status, which tests what matters, that the visitor's text decides nothing. The
+  server is unchanged.
 - [The candidate's ID token is refused at its tag URL] → Cloud Run accepts the service's URL as the
   audience for its tagged URLs. If it doesn't, add the tag URL as a custom audience while applying.
   This is checked on the first proving deploy.
