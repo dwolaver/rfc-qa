@@ -230,6 +230,9 @@ def check_limits(client: Client, report: Report) -> None:
         if number == 1 and not is_cited_answer(reply):
             report.fail("limits", f"question 1 got no cited answer ({describe(reply)})")
             return
+        if number <= LIMIT_PER_MINUTE and reply.status != 200:
+            report.fail("limits", f"question {number} got {describe(reply)}, not an answer")
+            return
     elapsed = time.monotonic() - started
     if reply.status == 429 and error_code(reply) == "RATE_LIMITED" and "retry-after" in reply.headers:
         report.ok("limits", f"questions 1-5 answered, 6 got 429 RATE_LIMITED, in {elapsed:.0f} s")

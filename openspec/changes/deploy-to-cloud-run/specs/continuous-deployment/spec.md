@@ -189,7 +189,7 @@ release.
 #### Scenario: From a served address
 
 - **WHEN** the owner runs the check from an address in the US or Canada
-- **THEN** the first question is answered with a citation, the next four are not refused or limited, and the sixth gets 429 `RATE_LIMITED` with `Retry-After`
+- **THEN** the first question is answered with a citation, the next four are each answered with a 200, and the sixth gets 429 `RATE_LIMITED` with `Retry-After`
 
 #### Scenario: Already limited
 

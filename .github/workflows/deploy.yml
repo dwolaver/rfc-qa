@@ -66,7 +66,9 @@ jobs:
         run: |
           gcloud config set project "$PROJECT_ID" --quiet --no-user-output-enabled
           gcloud config set run/region "$REGION" --quiet --no-user-output-enabled
-          if gcloud run services list --format="value(metadata.name)" | grep -qx "$PUBLIC"; then
+          # Listed on its own line, so a failed listing fails the step rather than reading as "absent".
+          services=$(gcloud run services list --format="value(metadata.name)")
+          if grep -qx "$PUBLIC" <<< "$services"; then
             ingress=$(gcloud run services describe "$PUBLIC" \
               --format="value(metadata.annotations['run.googleapis.com/ingress'])")
             if [ "$ingress" != "all" ]; then
@@ -125,6 +127,7 @@ jobs:
           service_account: ${{ secrets.GCP_DEPLOY_ACCOUNT }}
           token_format: id_token
           id_token_audience: ${{ env.SMOKE_URL }}
+          id_token_include_email: true
           create_credentials_file: false
           export_environment_variables: false
 
@@ -178,6 +181,7 @@ jobs:
           service_account: ${{ secrets.GCP_DEPLOY_ACCOUNT }}
           token_format: id_token
           id_token_audience: ${{ env.PUBLIC_URL }}
+          id_token_include_email: true
           create_credentials_file: false
           export_environment_variables: false
 

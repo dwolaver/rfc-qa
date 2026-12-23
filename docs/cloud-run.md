@@ -473,7 +473,7 @@ python3 scripts/check_deploy.py http://127.0.0.1:8091 limits
 ```
 
 It checks that `/ready` reports every guard on, then asks one question six times: the first must
-be answered with a citation, the next four neither refused nor limited, and the sixth must get 429
+be answered with a citation, the next four each answered with a 200, and the sixth must get 429
 `RATE_LIMITED` with `Retry-After`. It costs five answers with the public key. When your address
 already has questions counted in the last minute, it says so and fails; wait a minute and run it
 again.

@@ -1400,7 +1400,8 @@ flowchart TD
   with `--no-user-output-enabled`.
 - Federation trades the run's GitHub token for one of `rfc-qa-deploy`, which the provider allows
   only for the repository's ID, the `release` environment and a tag. A further `auth` step gets an
-  ID token for each service, with that service's URL as its audience; `check_deploy.py` sends it
+  ID token for each service, with that service's URL as its audience and the account's email as a
+  claim; `check_deploy.py` sends it
   as `RFC_QA_ID_TOKEN`.
 - The deploy stops before building when `rfc-qa` exists and its ingress isn't `all`, and passes no
   `--allow-unauthenticated`, `--no-allow-unauthenticated` or `--ingress`, so a deploy never undoes a

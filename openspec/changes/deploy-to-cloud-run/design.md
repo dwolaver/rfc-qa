@@ -90,8 +90,9 @@ A principal set on the repository's ID is granted Workload Identity User on `rfc
 exchange needs the Security Token Service, `sts.googleapis.com`, which joins the allowed services.
 The workflow uses `google-github-actions/auth` to get an access token for gcloud and docker. Cloud
 Run accepts an ID token only for the service it was issued for, so the workflow gets one ID token for
-each service, right after deploying it, with that service's URL as its audience, from a further
-`auth` step. The candidate's checks use the public service's token at the candidate's tag URL.
+each service, right after deploying it, with that service's URL as its audience and the account's
+email among its claims, from a further `auth` step. The candidate's checks use the public service's
+token at the candidate's tag URL.
 
 *Alternative:* direct federation to the resources without a service account. It works for some
 roles, but Cloud Run's deploy needs to act as each runtime account, and an account makes the
@@ -230,7 +231,7 @@ status, never an answer's text, an address or the URL. Its checks:
 - **`limits`**, for the owner's machine:
   - `/ready` first, so that a cold start isn't counted in the minute.
   - Then the question six times, one after another. The first must be answered with a citation,
-    the next four must not be 403 or 429, and the sixth must be 429 `RATE_LIMITED` with
+    the next four must each be answered with a 200, and the sixth must be 429 `RATE_LIMITED` with
     `Retry-After`.
   - A 429 before the sixth fails with "already limited: wait a minute".
   - It costs five answers.

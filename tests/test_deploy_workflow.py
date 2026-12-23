@@ -79,7 +79,14 @@ def shutdown_check_late(text: str) -> list[str]:
     download = next((i for i, line in enumerate(lines) if "gcloud storage cp" in line), None)
     if check is None or build is None or download is None:
         return ["missing the shutdown check, the download or the build"]
-    return [] if check < download < build else ["the shutdown check comes after the download or build"]
+    problems = [] if check < download < build else ["the shutdown check comes after the download or build"]
+    # In a condition or a pipe, a failed listing would read as "no public service" and skip the check.
+    listings = [line.strip() for line in lines if "gcloud run services list" in line]
+    if not listings or not all(
+        re.fullmatch(r"\w+=\$\(gcloud run services list [^|]*\)", line) for line in listings
+    ):
+        problems.append("the services listing isn't a command of its own")
+    return problems
 
 
 def written_identifiers(text: str) -> list[str]:
@@ -164,6 +171,15 @@ BREAKS: list[tuple[str, Callable[[str], str]]] = [
         lambda t: (
             t.replace("run.googleapis.com/ingress", "run.googleapis.com/other")
             + "\n      - run: echo run.googleapis.com/ingress\n"
+        ),
+    ),
+    (
+        "shutdown check",
+        lambda t: swap(
+            t,
+            'services=$(gcloud run services list --format="value(metadata.name)")\n'
+            '          if grep -qx "$PUBLIC" <<< "$services"; then',
+            'if gcloud run services list --format="value(metadata.name)" | grep -qx "$PUBLIC"; then',
         ),
     ),
     ("identifiers", lambda t: swap(t, "${{ secrets.GCP_PROJECT_ID }}", "rfc-qa-123456")),

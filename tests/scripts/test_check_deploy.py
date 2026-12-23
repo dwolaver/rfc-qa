@@ -326,6 +326,24 @@ def test_limits_fail_when_the_first_answer_has_no_citation(
     assert len(standin.questions()) == 1
 
 
+def test_limits_fail_when_a_later_question_fails(
+    standin: StandIn, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def respond(seen: Seen) -> Response:
+        if seen.method == "GET":
+            return ready(ALL_ON)
+        if len(standin.questions()) == 3:
+            return 500, {}, {"error": {"code": "INTERNAL", "message": "failed"}}
+        return answer()
+
+    standin.respond = respond
+    status, out = run(standin, "limits", capsys)
+    assert status == 1
+    assert "question 3 got 500" in out
+    assert "not an answer" in out
+    assert len(standin.questions()) == 3
+
+
 # --- the token, the connection and the arguments ------------------------------------------------------
 
 
