@@ -365,7 +365,7 @@ Once approved it:
    question, which must be answered with a citation.
 5. Deploys `rfc-qa` by the same digest, with `RFC_QA_PUBLIC=1` and the public key, as a revision
    with no traffic, tagged `candidate`. Through the tag's own address it checks that `/ready`
-   reports every guard on, and that a forged leading entry gets the same answer as none, in one
+   reports every guard on, and that a forged leading entry gets the same status as none, in one
    `X-Forwarded-For` header and in two.
 6. Moves all of `rfc-qa`'s traffic to the new revision, and removes the tag.
 7. Deletes all but the newest three images, never one a serving revision runs.
@@ -611,7 +611,7 @@ So only the last entry can be trusted: a visitor can put anything in the others.
 
 A request with two `X-Forwarded-For` headers reaches the container as one: the first deploy's
 check sent two, and the server, which refuses a question with two, answered it. Each deploy now
-checks that two headers carrying a forged entry get the same answer as none.
+checks that two headers carrying a forged entry get the same status as none.
 
 ### The cold start
 
