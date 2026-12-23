@@ -43,6 +43,17 @@ All notable changes to this project are recorded here. The format follows
 - The list of the places served, the United States and Canada, committed in `docker/countries/` and
   shipped in the image, built from DB-IP's IP to Country Lite database by
   `scripts/build_country_list.py`. The page and the image's licences credit DB-IP.
+- A deploy to Cloud Run on each release: pushing a `v*` tag on `main` and approving it in the
+  `release` environment builds the image with the index from a private bucket, proves it on a
+  smoke service, and checks the public service's new revision before it takes any traffic. It signs
+  in through Workload Identity Federation, with no stored credential, and never changes who may
+  reach a service, so it doesn't undo a shutdown. [Cloud Run](docs/cloud-run.md#a-release) and
+  [Releasing](docs/releasing.md) describe it.
+- `scripts/check_deploy.py`, the deploy's checks of a running service: the smoke service's cited
+  answer, the public service's guards, and, from the owner's own address through the proxy, the
+  per-visitor limit. It needs only Python's standard library, and prints no answer, address or URL.
+- `scripts/prune_images.py`, which chooses the registry's images a deploy deletes: all but the
+  newest three, never one in use.
 
 ### Changed
 
@@ -71,6 +82,14 @@ All notable changes to this project are recorded here. The format follows
 - Step 8 of the [roadmap](docs/roadmap.md#step-8-cloud--cd) has a new change 4, a hard deadline on
   a model call, since the first deploy found that a reply that trickles holds a question's slot past
   the 436 s bound. The later changes move up one.
+- [Cloud Run](docs/cloud-run.md) sets up CD once by hand: a second project for the bucket of the
+  index and its RFCs, a runtime account and key for each of the smoke and public services, the
+  deploy's account and federation, the `release` environment and the tag rule, and checking the
+  guards from your own address. The public key is made by hand in the Claude Console, since
+  Anthropic's Admin API can't create keys, rather than by CD.
+- Step 8 of the [roadmap](docs/roadmap.md#step-8-cloud--cd) splits CD in two: change 6 deploys to
+  Cloud Run, and change 7 adds the Azure proof. Going public becomes change 8 and the release
+  change 9.
 - **Breaking:** `llm.anthropic.timeout_seconds` is 15 by default, from 60, and limits each try's
   wait for a connection or data, under the new deadline on the whole call. A `query.toml` without
   `llm.anthropic.deadline_seconds` is refused: add it. The bound `rfc-serve` states at startup is
