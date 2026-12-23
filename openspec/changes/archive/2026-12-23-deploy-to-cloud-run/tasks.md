@@ -156,19 +156,19 @@ identifies the project in the repository.
   the server one header. Change that check to expect the plain question's status with the forged
   entry in both headers, as the design's Risks say, in a pull request of its own before the next
   deploy. Verify with the tests of task 1.2.
-- [ ] 7.1 The owner pushes `v0.8.0-rc.2` on `main` and approves the deploy. Verify that:
+- [x] 7.1 The owner pushes `v0.8.0-rc.2` on `main` and approves the deploy. Verify that:
   - the run passes, with `rfc-qa`'s new revision checked as the candidate and then given the
     traffic;
   - both services run the pushed digest;
   - `rfc-qa`'s `/ready` reports the three guards on;
   - each service's IAM policy is as before;
   - the log shows no identifier unmasked and no answer text.
-- [ ] 7.2 The owner runs `scripts/check_deploy.py limits` through `gcloud run services proxy rfc-qa`.
+- [x] 7.2 The owner runs `scripts/check_deploy.py limits` through `gcloud run services proxy rfc-qa`.
   Verify that the first question is answered with a citation and the sixth gets 429 `RATE_LIMITED`.
-- [ ] 7.3 Set `rfc-qa`'s ingress to internal, push `v0.8.0-rc.3` and approve it. Verify that it
+- [x] 7.3 Set `rfc-qa`'s ingress to internal, push `v0.8.0-rc.3` and approve it. Verify that it
   fails at the shutdown check, before building, and leaves both services unchanged. Then set ingress
   back to all.
-- [ ] 7.4 Record what the proof found in `docs/cloud-run.md`'s measurements, including what Cloud
+- [x] 7.4 Record what the proof found in `docs/cloud-run.md`'s measurements, including what Cloud
   Run does with two `X-Forwarded-For` headers, and in this design. Verify that the docs tests pass.
 
 ## Workflow follow-up

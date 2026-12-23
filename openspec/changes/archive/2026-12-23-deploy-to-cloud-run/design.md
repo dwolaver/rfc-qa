@@ -296,6 +296,25 @@ The workflow can run only from `main`'s history, so the owner merges first, with
    before building. Then the owner sets ingress back to all; the service stays IAM only.
 4. The results go into the guide's measurements and this design, in the archive's pull request.
 
+What it found, on 2026-12-23:
+- `v0.8.0-rc.2`'s first run failed the smoke question with 504 `TIMED_OUT`. The server's log line
+  had retrieval at 1,603 ms, then `MODEL_UNAVAILABLE`, Anthropic not answering within the 30-second
+  deadline after one try, on a warm instance. `rfc-qa` was untouched. The run, started again,
+  passed: the smoke answer had 2 citations; the candidate reported every guard on, and both forms
+  of the forged entry got 200, as the runner's address is unplaceable; then the candidate took all
+  the traffic and lost its tag. Both services ran the pushed digest, both IAM policies stayed empty,
+  and the log showed no identifier unmasked and no answer text. The run took 2 min 51 s: 53 s
+  building, 14 s pushing, 31 s and 17 s deploying the two services. The registry held three images,
+  rc.1's, rc.2's and the failed run's build, so pruning deleted none.
+- `limits` through the proxy: `/ready` reported the guards on; questions 1 to 5 were answered,
+  each in 1.1 to 1.4 s with 2,002 prompt tokens and 146 to 164 answer tokens; the sixth got 429
+  `RATE_LIMITED` in 2.5 ms. It took 7 s, and five answers with the public key.
+- `v0.8.0-rc.3`, with ingress internal, failed at the shutdown check 12 s into the job, saying the
+  service is shut down, with every later step skipped. Both services kept their revisions and the
+  registry its three images. Ingress went back to all, and an anonymous request got 403 again.
+- Every run's log has `gcloud`'s warning that the Cloud Resource Manager API is disabled. It's not
+  among the project's services, and nothing needs it.
+
 ## Risks / Trade-offs
 
 - [Cloud Run joins two `X-Forwarded-For` headers into one before the container sees them] → The
@@ -308,10 +327,11 @@ The workflow can run only from `main`'s history, so the owner merges first, with
   server is unchanged.
 - [The candidate's ID token is refused at its tag URL] → Cloud Run accepts the service's URL as the
   audience for its tagged URLs. If it doesn't, add the tag URL as a custom audience while applying.
-  This is checked on the first proving deploy.
+  This is checked on the first proving deploy. **It held:** `v0.8.0-rc.2`'s candidate accepted the
+  token at its tag's URL.
 - [Five answers take longer than a minute] → Warm answers take a few seconds, and `limits` warms
   the instance first. If the sixth isn't limited because the first left the window, the check says
-  so, rather than passing.
+  so, rather than passing. On Cloud Run the six took 7 seconds.
 - [The real index is pushed beyond the owner's machine for the first time] → It goes only to a
   bucket in a project of its own that only the owner and the deploy account can read, and to a
   registry that only they and the boundary's service agents can read. The grant check runs before
@@ -320,7 +340,11 @@ The workflow can run only from `main`'s history, so the owner merges first, with
   can invoke the service then, and public access opens only in change 9, after checked deploys. A
   failed first check fails the deploy and says the service holds an unchecked revision.
 - [Logs of a public repository] → Identifiers are masked secrets, and the script prints outcomes
-  only. Read the first run's log for anything unmasked before the proof is recorded.
+  only. Read the first run's log for anything unmasked before the proof is recorded. The logs of
+  rc.1 and rc.2 named no identifier and held no answer text.
+- [A slow answer from Anthropic fails the smoke check] → The deploy stops before the public service
+  changes, and the owner runs it again. A retry inside the check would hide a real slowdown. **It
+  happened** at `v0.8.0-rc.2`'s first run, and the run passed when started again.
 - [GitHub-hosted runners are shared machines] → The runner holds a short-lived token and the
   index only during the job. The token can't read keys or change access.
 - [The candidate briefly makes two instances] → Spend is bounded by the cap and the minutes a check
