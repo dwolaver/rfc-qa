@@ -11,8 +11,8 @@
   Verify with tests in `tests/scripts/test_check_deploy.py` against a local stand-in server:
   - each check passing;
   - each way each check fails, including an answer without a citation, a guard reported off, a
-    second header that is answered, a forged entry that changes the status, and a 429 before the
-    sixth question;
+    forged entry that changes the status in one header or in two, and a 429 before the sixth
+    question;
   - two `X-Forwarded-For` headers reach the stand-in as two;
   - the forged entry's kind follows the first status;
   - the token is sent only when set;
@@ -152,15 +152,20 @@ identifies the project in the repository.
 
 ## 7. The proof, after merge
 
-- [ ] 7.1 The owner pushes `v0.8.0-rc.1` on `main` and approves the deploy. Verify that:
-  - the run passes;
+- [x] 7.0 `v0.8.0-rc.1` created both services, and failed only the two-header check: Cloud Run gave
+  the server one header. Change that check to expect the plain question's status with the forged
+  entry in both headers, as the design's Risks say, in a pull request of its own before the next
+  deploy. Verify with the tests of task 1.2.
+- [ ] 7.1 The owner pushes `v0.8.0-rc.2` on `main` and approves the deploy. Verify that:
+  - the run passes, with `rfc-qa`'s new revision checked as the candidate and then given the
+    traffic;
   - both services run the pushed digest;
   - `rfc-qa`'s `/ready` reports the three guards on;
   - each service's IAM policy is as before;
   - the log shows no identifier unmasked and no answer text.
 - [ ] 7.2 The owner runs `scripts/check_deploy.py limits` through `gcloud run services proxy rfc-qa`.
   Verify that the first question is answered with a citation and the sixth gets 429 `RATE_LIMITED`.
-- [ ] 7.3 Set `rfc-qa`'s ingress to internal, push `v0.8.0-rc.2` and approve it. Verify that it
+- [ ] 7.3 Set `rfc-qa`'s ingress to internal, push `v0.8.0-rc.3` and approve it. Verify that it
   fails at the shutdown check, before building, and leaves both services unchanged. Then set ingress
   back to all.
 - [ ] 7.4 Record what the proof found in `docs/cloud-run.md`'s measurements, including what Cloud

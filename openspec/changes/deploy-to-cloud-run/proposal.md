@@ -31,8 +31,8 @@ and an Azure failure never holds it up.
   question with a citation before the public service changes.
 - **Then the public service, checked before it serves:** `rfc-qa` runs with `RFC_QA_PUBLIC=1` and
   the public key. The new revision gets no traffic until the runner has checked it through its tag's
-  address. `/ready` must report all three guards on, two `X-Forwarded-For` headers must be refused,
-  and a forged leading entry must get the same status as no forged entry. Only then does it take
+  address. `/ready` must report all three guards on, and a forged leading entry must get the same
+  status as no forged entry, both in one `X-Forwarded-For` header and in two. Only then does it take
   the traffic. The one exception is the first deploy. Cloud Run can't create a service with no
   traffic, so that revision takes the traffic first and is checked before the deploy succeeds.
   Only the owner and the deploy account can invoke it then, and visitors can't reach the service
@@ -97,7 +97,7 @@ and an Azure failure never holds it up.
   - the tag ruleset.
 
   The owner creates the public key in the Claude Console.
-- **Cost:** a deploy makes one answer with the smoke key, and at most two with the public key. The
+- **Cost:** a deploy makes one answer with the smoke key, and at most three with the public key. The
   owner's check makes about six. Together that's a few cents. Storage for three images in the
   registry and one index in the bucket costs well under a dollar a month, and idle services cost
   nothing.

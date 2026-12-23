@@ -1411,9 +1411,10 @@ flowchart TD
   unchecked revision.
 - `scripts/check_deploy.py BASE_URL CHECK` uses only the standard library and prints one line per
   check, never an answer, an address or a URL. `smoke` checks `/ready` with every guard off and one
-  cited answer. `guards` checks `/ready` with every guard on, that two `X-Forwarded-For` headers get
-  403 `REGION_NOT_SERVED`, and that a forged leading entry of the opposite kind, `UNPLACEABLE` after
-  an answer or the committed list's first address after a refusal, gets the same status. `limits`,
+  cited answer. `guards` checks `/ready` with every guard on, and that a forged leading entry of the
+  opposite kind, `UNPLACEABLE` after an answer or the committed list's first address after a
+  refusal, gets the same status as the plain question, both in one `X-Forwarded-For` header and in
+  each of two. `limits`,
   which the owner runs through the proxy, asks `QUESTION` six times and expects the sixth to get 429
   `RATE_LIMITED` with `Retry-After`.
 - `scripts/prune_images.py` reads `gcloud artifacts docker images list --format=json` and the
