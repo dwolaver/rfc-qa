@@ -384,19 +384,22 @@ Its changes are in this order, because each depends on the ones before it:
    `--region-list`, from a list built from DB-IP's free country database and committed to the
    repository, and limits each visitor with `--visitor-limits`. The image's `RFC_QA_PUBLIC=1` turns
    all three on, and `/ready` reports them. The public key's workspace has its $5 limit, 10 requests
-   a minute and emails at $2 and $4. It's proven in tests only; change 6 checks it on Cloud Run.
+   a minute and emails at $2 and $4. It was proven in tests, then on Cloud Run by change 6.
 6. **CD to Cloud Run,** proven with a prerelease tag. A `v*` tag on `main`, approved in the
    `release` environment, deploys through Workload Identity Federation, with no stored credential.
    The index and its RFCs come from a private bucket in a project of its own, and the image is built
    on GitHub's runner. A smoke service, with the guards off and the smoke key, must answer with a
    citation first. The public service then gets `RFC_QA_PUBLIC=1` and its own key, and each new
    revision is checked with no traffic before it serves. Every check that doesn't depend on where
-   the caller is runs on the runner, in every deploy: `/ready`'s `guards` are all true, two
-   `X-Forwarded-For` headers are refused, and a forged leading entry changes nothing. GitHub doesn't
+   the caller is runs on the runner, in every deploy: `/ready`'s `guards` are all true, and a forged
+   leading entry changes nothing, in one `X-Forwarded-For` header or in two. GitHub doesn't
    promise where its runners are, so the checks that do depend on it run from the owner's US
    address, when the deploy is proven and at each release: a question is answered, and the sixth in
    a minute gets 429. The change checks every read grant, inherited ones included, on the registry
    and the bucket. It merges before it's archived, as a deploy can only be proven after merge.
+   Done: proven with `v0.8.0-rc.1` to `rc.3`, which found that Cloud Run passes two
+   `X-Forwarded-For` headers on as one, and showed that a deploy stops when the service is shut
+   down.
 7. **The Azure proof:** CD also deploys each release to Azure Container Apps, asks one question and
    tears it all down. It's never public, and its failure doesn't block the public deploy. It was
    split from change 6 so that each stays small enough to review.

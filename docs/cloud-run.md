@@ -368,7 +368,7 @@ Once approved it:
    reports every guard on, and that a forged leading entry gets the same status as none, in one
    `X-Forwarded-For` header and in two.
 6. Moves all of `rfc-qa`'s traffic to the new revision, and removes the tag.
-7. Deletes all but the newest three images, never one a serving revision runs.
+7. Deletes all but the newest three images, never an image a serving revision runs.
 
 Cloud Run can't create a service with no traffic, so the deploy that creates `rfc-qa` gives its
 first revision the traffic and checks it the same way. Only the owner and the deploy can invoke it
@@ -598,9 +598,9 @@ gcloud projects delete "$INPUTS_PROJECT_ID"
 ## What was measured
 
 Measured in December 2026 on the private service, at 2 vCPU and 2 GiB in the second-generation
-environment. The design of `first-private-deploy`, among the
-[archived changes](../openspec/changes/archive/), has the method and the raw numbers. Cloud Run may
-change, so check again before relying on any of this.
+environment. The designs of `first-private-deploy` and `deploy-to-cloud-run`, among the
+[archived changes](../openspec/changes/archive/), have the method and the raw numbers. Cloud Run
+may change, so check again before relying on any of this.
 
 ### The visitor's address
 
@@ -648,3 +648,30 @@ method, the full URL with any query string, the status, the sizes, the latency, 
 referrer when one is sent, and the visitor's address. The server's own line for a question has its
 length, timings, token counts and outcome, but not the question, the address or the user agent.
 Both stay 30 days in the project's `_Default` log bucket.
+
+### The deploy
+
+The deploy was proven with three release candidates:
+
+- **`v0.8.0-rc.1`** created both services, so its first revision of `rfc-qa` took the traffic
+  unchecked, and failed only the first form of the two-header check, as
+  [above](#the-visitors-address).
+- **`v0.8.0-rc.2`** was the first deploy to an existing `rfc-qa`. Its first run failed the smoke
+  question with 504 `TIMED_OUT`: retrieval took 1.6 seconds, then Anthropic didn't answer within the
+  call's 30-second deadline. Nothing past the smoke service changed. Run again, it passed every
+  check: the candidate was checked at its tag's address, with the service's ID token, and then given
+  the traffic. The whole run took under 3 minutes, a minute of it building and pushing the image.
+  With three images in the registry, pruning deleted none.
+- **`v0.8.0-rc.3`**, pushed with `rfc-qa`'s ingress set to internal, stopped at the shutdown check
+  12 seconds into the job, before downloading anything, and left both services and the registry
+  as they were.
+
+So a slow answer from Anthropic can fail a deploy at the smoke check. The public service is left as
+it was, and running the deploy again is enough.
+
+From the owner's address through the proxy, `limits` took 7 seconds: each of the five answers took
+1.1 to 1.4 seconds, and the sixth question got 429 `RATE_LIMITED` in 2.5 milliseconds, without a
+call to the model.
+
+Each run's log has a warning from `gcloud` that the Cloud Resource Manager API is disabled. It isn't
+among the 14 services [the project](#the-project) keeps on, and nothing in the deploy needs it.
