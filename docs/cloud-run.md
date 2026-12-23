@@ -368,7 +368,7 @@ Once approved it:
    reports every guard on, and that a forged leading entry gets the same status as none, in one
    `X-Forwarded-For` header and in two.
 6. Moves all of `rfc-qa`'s traffic to the new revision, and removes the tag.
-7. Deletes all but the newest three images, never one a serving revision runs.
+7. Deletes all but the newest three images, never an image a serving revision runs.
 
 Cloud Run can't create a service with no traffic, so the deploy that creates `rfc-qa` gives its
 first revision the traffic and checks it the same way. Only the owner and the deploy can invoke it

@@ -33,7 +33,7 @@ Container Scanning SHALL stay off.
 - **WHEN** the image is built to be pushed to the project's registry
 - **THEN** it's built outside Google Cloud and pushed, and not built by a Google Cloud service
 
-### Requirement: Accept only the owner until the public deploy
+### Requirement: Accept only the owner and the deploy until the public deploy
 
 Until the public deploy, each service SHALL accept a request only from a caller with a role that can
 invoke it. Only the owner and the deploy account SHALL hold such a role, apart from Cloud Run's own

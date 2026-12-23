@@ -64,7 +64,7 @@ NOT be able to read a secret's value or change who may invoke a service.
 
 #### Scenario: Reading the deploy account's grants
 
-- **WHEN** every policy that can grant the deploy account a role is read, each ancestor's included
+- **WHEN** every policy that can grant the deploy account a role is read, including each ancestor's
 - **THEN** its roles are those listed, on the registry, the bucket, the project's Cloud Run and the two runtime accounts, and none grants reading a secret's value or setting an IAM policy
 
 ### Requirement: Build from the private bucket's checked inputs
@@ -96,8 +96,8 @@ fail unless they match the hashes committed in the repository.
 ### Requirement: Push once and deploy by digest
 
 A deploy SHALL push the image once and SHALL deploy both services by that image's digest. After a
-deploy succeeds, the registry SHALL keep only the three newest images, and never delete one a
-revision with traffic runs.
+deploy succeeds, the registry SHALL keep only the three newest images, and never delete an image
+that a revision with traffic runs.
 
 #### Scenario: The services after a deploy
 
@@ -107,7 +107,7 @@ revision with traffic runs.
 #### Scenario: A fourth image
 
 - **WHEN** a deploy succeeds and the registry holds more than three images
-- **THEN** the oldest are deleted until three remain, none of them one a revision with traffic runs
+- **THEN** the oldest are deleted until three remain, but never an image that a revision with traffic runs
 
 #### Scenario: A failed deploy
 
